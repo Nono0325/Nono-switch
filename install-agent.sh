@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  Rack Master - 受控端節點 Agent (Worker Agent) 一行指令自動化安裝腳本
+#  Rack Master - 受控端節點 Agent (Worker Agent) 極速一行指令自動化安裝腳本
 #  支援環境: NVIDIA Jetson (Xavier / Orin / Nano) / Raspberry Pi / Ubuntu / Debian
 #  GitHub: https://github.com/Nono0325/Nono-switch
 # ==============================================================================
@@ -27,7 +27,7 @@ echo "        受控運算節點 (Worker Agent) 一鍵自動化安裝程式     
 echo "================================================================================"
 echo -e "${NC}"
 
-REPO_URL="https://github.com/Nono0325/Nono-switch.git"
+RAW_BASE="https://raw.githubusercontent.com/Nono0325/Nono-switch/main"
 INSTALL_DIR="${HOME}/rack-agent"
 CURRENT_USER="$(whoami)"
 HOSTNAME="$(hostname)"
@@ -35,7 +35,7 @@ AGENT_ID="$(echo "${HOSTNAME}" | tr '[:upper:]' '[:lower:]' | tr '-' '_')"
 AGENT_NAME="${HOSTNAME}"
 AGENT_PORT="9100"
 
-echo -e "${BLUE}[1/5] 檢查系統環境與安裝基本依賴...${NC}"
+echo -e "${BLUE}[1/5] 檢查系統環境 (Python3, Curl, 基礎工具)...${NC}"
 if [ "$EUID" -eq 0 ]; then
     SUDO_CMD=""
 else
@@ -47,37 +47,24 @@ else
     fi
 fi
 
-# 自動檢測並修復損壞的 apt lists 快取 (針對 Jetson 常見的 Splitting up into data and signature failed)
-UPDATE_OUTPUT=$($SUDO_CMD apt-get update 2>&1 || true)
-if echo "$UPDATE_OUTPUT" | grep -iq "splitting up.*into data and signature failed"; then
-    echo -e "${YELLOW}  👉 檢測到系統 apt 快取清單損壞，正在自動修復 (清空 /var/lib/apt/lists/)...${NC}"
-    $SUDO_CMD rm -rf /var/lib/apt/lists/*
-    $SUDO_CMD mkdir -p /var/lib/apt/lists/partial
-    $SUDO_CMD apt-get clean
-    echo -e "${YELLOW}  👉 重新整理軟體源中...${NC}"
-    $SUDO_CMD apt-get update -qq 2>/dev/null || true
-    echo -e "${GREEN}✓ apt 損壞清單已自動修復完畢！${NC}"
-fi
-
-# 安裝基本工具 (若已存在則自動略過)
+# 智慧檢查必備工具 (若已存在則完全不跑 apt，避免被慢速/損壞的遠端軟體源卡住)
 MISSING_PKGS=""
-for pkg in git curl python3 python3-pip; do
+for pkg in curl python3; do
     if ! command -v "$pkg" >/dev/null 2>&1; then
         MISSING_PKGS="$MISSING_PKGS $pkg"
     fi
 done
 
 if [ -n "$MISSING_PKGS" ]; then
-    echo -e "${YELLOW}  正在安裝必要系統套件: $MISSING_PKGS ...${NC}"
-    $SUDO_CMD apt-get install -y --no-install-recommends $MISSING_PKGS 2>/dev/null || true
+    echo -e "${YELLOW}  正在快速安裝缺失基礎套件: $MISSING_PKGS ...${NC}"
+    $SUDO_CMD apt-get install -y --no-install-recommends $MISSING_PKGS 2>/dev/null || {
+        echo -e "${YELLOW}  正在以 5 秒超時限制更新本地清單...${NC}"
+        $SUDO_CMD apt-get update -o Acquire::http::Timeout=5 -o Acquire::https::Timeout=5 -qq 2>/dev/null || true
+        $SUDO_CMD apt-get install -y --no-install-recommends $MISSING_PKGS 2>/dev/null || true
+    }
+else
+    echo -e "${GREEN}✓ 系統已具備 Python3 與 Curl，立即跳過耗時的軟體庫更新！${NC}"
 fi
-
-# 嘗試安裝 python3-venv 或 virtualenv
-if ! python3 -m venv --help >/dev/null 2>&1; then
-    $SUDO_CMD apt-get install -y python3-venv 2>/dev/null || $SUDO_CMD apt-get install -y python3-virtualenv 2>/dev/null || true
-fi
-
-echo -e "${GREEN}✓ 系統環境與基礎工具準備完成！${NC}"
 
 echo -e "\n${BLUE}[2/5] 自動檢測硬體平台類型...${NC}"
 AGENT_TYPE="rpi_worker"
@@ -102,48 +89,44 @@ else
 fi
 
 echo -e "\n${BLUE}[3/5] 下載最新 Agent 程式碼至 ${INSTALL_DIR}...${NC}"
-TEMP_CLONE="/tmp/rack_agent_clone_$$"
-rm -rf "$TEMP_CLONE"
-git clone --depth 1 "$REPO_URL" "$TEMP_CLONE" -q
-
 mkdir -p "${INSTALL_DIR}"
-if [ "$AGENT_TYPE" = "jetson" ]; then
-    cp "$TEMP_CLONE/agents/jetson/agent.py" "${INSTALL_DIR}/agent.py"
-    cp "$TEMP_CLONE/agents/jetson/requirements.txt" "${INSTALL_DIR}/requirements.txt"
-else
-    cp "$TEMP_CLONE/agents/rpi_worker/agent.py" "${INSTALL_DIR}/agent.py"
-    cp "$TEMP_CLONE/agents/rpi_worker/requirements.txt" "${INSTALL_DIR}/requirements.txt"
-fi
-rm -rf "$TEMP_CLONE"
 
-echo -e "\n${BLUE}[4/5] 建立專屬 Python 虛擬環境並安裝套件...${NC}"
+if [ "$AGENT_TYPE" = "jetson" ]; then
+    curl -fsSL "${RAW_BASE}/agents/jetson/agent.py" -o "${INSTALL_DIR}/agent.py"
+    curl -fsSL "${RAW_BASE}/agents/jetson/requirements.txt" -o "${INSTALL_DIR}/requirements.txt"
+else
+    curl -fsSL "${RAW_BASE}/agents/rpi_worker/agent.py" -o "${INSTALL_DIR}/agent.py"
+    curl -fsSL "${RAW_BASE}/agents/rpi_worker/requirements.txt" -o "${INSTALL_DIR}/requirements.txt"
+fi
+echo -e "${GREEN}✓ Agent 核心代碼下載完成！${NC}"
+
+echo -e "\n${BLUE}[4/5] 安裝 Python 依賴環境...${NC}"
 cd "${INSTALL_DIR}"
 
-# 優先使用系統 python3 避免 Conda 環境干擾
+# 優先使用系統原生 Python 避免 Conda (base) 環境干擾
 PYTHON_BIN="/usr/bin/python3"
 if [ ! -x "$PYTHON_BIN" ]; then
-    PYTHON_BIN="$(which python3 || which python)"
+    PYTHON_BIN="$(command -v python3 || command -v python)"
 fi
 
+echo -e "  使用 Python 直譯器: ${CYAN}${PYTHON_BIN}${NC}"
+
+# 嘗試建立獨立 venv，若系統未安裝 python3-venv 則優雅回退至使用者模式 pip
 VENV_SUCCESS=false
-if "$PYTHON_BIN" -m venv venv 2>/dev/null; then
-    VENV_SUCCESS=true
-elif python3 -m virtualenv venv 2>/dev/null; then
-    VENV_SUCCESS=true
-elif virtualenv -p "$PYTHON_BIN" venv 2>/dev/null; then
+if "$PYTHON_BIN" -m venv "${INSTALL_DIR}/venv" 2>/dev/null; then
     VENV_SUCCESS=true
 fi
 
 if [ "$VENV_SUCCESS" = true ]; then
-    PIP_BIN="${INSTALL_DIR}/venv/bin/pip"
     PY_EXEC="${INSTALL_DIR}/venv/bin/python"
-    $PIP_BIN install --upgrade pip -q 2>/dev/null || true
-    $PIP_BIN install -r requirements.txt -q
-    echo -e "${GREEN}✓ Agent 獨立虛擬環境與相依套件安裝完成！${NC}"
+    PIP_EXEC="${INSTALL_DIR}/venv/bin/pip"
+    echo -e "  正在安裝依賴套件至虛擬環境..."
+    $PIP_EXEC install -r requirements.txt psutil -q 2>/dev/null || $PIP_EXEC install -r requirements.txt psutil
+    echo -e "${GREEN}✓ 虛擬環境配置成功！${NC}"
 else
-    echo -e "${YELLOW}  (提示: 虛擬環境建立受限，改以 Python 使用者模式安裝套件)${NC}"
+    echo -e "${YELLOW}  (提示: 未安裝 python3-venv，改以使用者 pip 模式直接安裝)${NC}"
     PY_EXEC="$PYTHON_BIN"
-    "$PYTHON_BIN" -m pip install --user -r requirements.txt -q 2>/dev/null || "$PYTHON_BIN" -m pip install -r requirements.txt -q 2>/dev/null || true
+    "$PYTHON_BIN" -m pip install --user -r requirements.txt psutil -q 2>/dev/null || "$PYTHON_BIN" -m pip install -r requirements.txt psutil -q 2>/dev/null || true
 fi
 
 echo -e "\n${BLUE}[5/5] 配置 systemd 常駐系統服務 (開機自啟)...${NC}"
