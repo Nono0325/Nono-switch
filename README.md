@@ -46,13 +46,19 @@ cd ~/rack-master && bash update.sh
 
 ---
 
-## 專案目錄結構
+## 專案目錄與架構分層 (伺服器與監聽完全解耦)
+
+系統核心已完整重構為**「伺服器端 (Server)」**與**「監聽端 (Listener / Agent)」**兩大獨立職責模組：
 
 ```text
 NAS/
-├── master/                      # [樹莓派 4 控制主機]
+├── install.sh                   # [安裝程式] 一行指令自動化全新安裝腳本
+├── update.sh                    # [更新程式] 一行指令自動備份與平滑更新腳本
+├── master/                      # [主控中心 - 樹莓派 4]
+│   ├── main.py                  # 🚀 統一主入口 (協同伺服器與監聽器一鍵啟動)
+│   ├── server.py                # 🖥️ 【伺服器端】FastAPI Web API、WebSocket 推播、Web SSH 與靜態前端
+│   ├── listener.py              # 📡 【監聽端】UDP 9102 自動發現、CM754交換機與叢集節點健康採集守護
 │   ├── config.yaml              # 全設備動態註冊、Tailscale、Pi-hole、HA 與 GPIO 設定
-│   ├── main.py                  # FastAPI 主服務 (REST API + WebSocket + Web SSH + 前端託管)
 │   ├── requirements.txt         # 主機相依套件
 │   ├── services/
 │   │   ├── collector.py         # 定時異步彙整全機架節點與 NAS 指標
@@ -66,16 +72,29 @@ NAS/
 │   └── static/
 │       └── index.html           # 1U 機架式視覺化 Web 儀表板 (Vue 3 + Tailwind + xterm.js)
 │
-└── agents/                      # [受控端輕量化 Agent]
-    ├── jetson/                  # 適用於 Jetson Nano & Jetson AGX Xavier
-    │   ├── agent.py             # 輕量 Agent (jtop、PCIe SSD/HDD 識別、nvpmodel切換)
+└── agents/                      # 🛰️ 【受控端硬體監聽 Agent】(監聽 Port 9100)
+    ├── jetson/                  # 適用於 Jetson Nano & Jetson AGX Xavier (jtop + PCIe NAS)
+    │   ├── agent.py             # 輕量 Agent 監聽服務
     │   ├── jetson-rack-agent.service
     │   └── requirements.txt
-    └── rpi_worker/              # 適用於樹莓派節點
-        ├── agent.py             # 輕量 Agent (CPU/RAM/磁碟/溫度/重啟)
+    └── rpi_worker/              # 適用於樹莓派節點 (CPU/RAM/磁碟/溫度)
+        ├── agent.py             # 輕量 Agent 監聽服務
         ├── rpi-worker-agent.service
         └── requirements.txt
 ```
+
+---
+
+## 靈活運行模式
+
+您可以依需求選擇**整合運行**或**獨立運行**：
+
+| 運行模式 | 執行指令 | 說明 |
+| :--- | :--- | :--- |
+| **整合模式 (預設)** | `python master/main.py` | 同時啟動 Web API 伺服器與背景監聽/採集任務（開機 systemd 服務使用此模式） |
+| **獨立伺服器模式** | `python master/server.py` | 僅啟動 Web 伺服器、API 與前端頁面（提供 RESTful 端點與 WebSocket 轉發） |
+| **獨立監聽模式** | `python master/listener.py` | 僅啟動 UDP 9102 廣播監聽與 CM754/節點健康採集背景守護行程 |
+| **受控端節點監聽** | `python agents/jetson/agent.py` 或 `rpi_worker` | 部署於 Jetson / Pi 運算節點，監聽 9100 端口並匯報硬體指標 |
 
 ---
 
