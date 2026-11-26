@@ -1,12 +1,20 @@
 import os
+import sys
 import subprocess
 import socket
 import json
 import threading
 import time
-import psutil
-from fastapi import FastAPI, HTTPException
-import uvicorn
+import urllib.parse
+import http.server
+import socketserver
+
+# 嘗試載入可選的高階套件，若環境缺少 (如 Python 3.6 Jetson Nano 未裝 pip) 則自動無縫降級
+try:
+    import psutil
+    HAS_PSUTIL = True
+except ImportError:
+    HAS_PSUTIL = False
 
 try:
     from jtop import jtop
@@ -14,7 +22,12 @@ try:
 except ImportError:
     HAS_JTOP = False
 
-app = FastAPI(title="Jetson Rack Agent & NAS Storage Hub")
+try:
+    from fastapi import FastAPI, HTTPException
+    import uvicorn
+    HAS_FASTAPI = True
+except ImportError:
+    HAS_FASTAPI = False
 
 HOSTNAME = socket.gethostname()
 
@@ -47,6 +60,13 @@ def detect_jetson_model():
                         {"id": 1, "name": "15W"},
                         {"id": 2, "name": "7W"}
                     ]
+                elif "nano" in content.lower():
+                    model_name = "Jetson Nano"
+                    dev_id = "jetson_nano"
+                    modes = [
+                        {"id": 0, "name": "10W MAXN"},
+                        {"id": 1, "name": "5W"}
+                    ]
         except Exception:
             pass
     elif "xavier" in HOSTNAME.lower():
@@ -58,12 +78,69 @@ def detect_jetson_model():
             {"id": 2, "name": "15W"},
             {"id": 3, "name": "10W"}
         ]
+    elif "nano" in HOSTNAME.lower():
+        model_name = "Jetson Nano"
+        dev_id = "jetson_nano"
+        modes = [
+            {"id": 0, "name": "10W MAXN"},
+            {"id": 1, "name": "5W"}
+        ]
+
+    # 支援透過環境變數覆寫
+    env_id = os.environ.get("AGENT_ID")
+    env_name = os.environ.get("AGENT_NAME")
+    if env_id:
+        dev_id = env_id
+    if env_name:
+        model_name = env_name
 
     return dev_id, model_name, modes
 
 DEVICE_ID, DEVICE_NAME, AVAILABLE_POWER_MODES = detect_jetson_model()
 PORT = int(os.environ.get("AGENT_PORT", 9100))
 BEACON_PORT = 9102
+
+def get_cpu_load():
+    """無 psutil 時讀取系統負載百分比"""
+    try:
+        with open("/proc/loadavg", "r") as f:
+            parts = f.read().split()
+            load1 = float(parts[0])
+            cores = os.cpu_count() or 4
+            return min(100.0, round((load1 / cores) * 100, 1))
+    except Exception:
+        return 0.0
+
+def get_mem_info():
+    """無 psutil 時讀取記憶體資訊"""
+    try:
+        meminfo = {}
+        with open("/proc/meminfo", "r") as f:
+            for line in f:
+                parts = line.split(":")
+                if len(parts) == 2:
+                    meminfo[parts[0].strip()] = int(parts[1].split()[0])
+        total_kb = meminfo.get("MemTotal", 1024 * 1024)
+        avail_kb = meminfo.get("MemAvailable", meminfo.get("MemFree", 0))
+        used_kb = total_kb - avail_kb
+        return {
+            "total_gb": round(total_kb / (1024 * 1024), 2),
+            "used_gb": round(used_kb / (1024 * 1024), 2),
+            "percent": round((used_kb / total_kb) * 100, 1)
+        }
+    except Exception:
+        return {"total_gb": 4.0, "used_gb": 1.0, "percent": 25.0}
+
+def get_disk_percent(path="/"):
+    """無 psutil 時讀取磁碟使用率"""
+    try:
+        vfs = os.statvfs(path)
+        total = vfs.f_blocks * vfs.f_frsize
+        free = vfs.f_bavail * vfs.f_frsize
+        used = total - free
+        return round((used / total) * 100, 1) if total > 0 else 0.0
+    except Exception:
+        return 0.0
 
 def scan_storage_devices():
     """動態掃描所有 PCIe NVMe SSD 與 SATA HDD"""
@@ -106,10 +183,17 @@ def scan_storage_devices():
 
                     if mount and os.path.exists(mount):
                         try:
-                            usage = psutil.disk_usage(mount)
-                            part_used = usage.used
-                            part_free = usage.free
-                            percent = usage.percent
+                            if HAS_PSUTIL:
+                                usage = psutil.disk_usage(mount)
+                                part_used = usage.used
+                                part_free = usage.free
+                                percent = usage.percent
+                            else:
+                                vfs = os.statvfs(mount)
+                                part_total = vfs.f_blocks * vfs.f_frsize
+                                part_free = vfs.f_bavail * vfs.f_frsize
+                                part_used = part_total - part_free
+                                percent = round((part_used / part_total) * 100, 1) if part_total > 0 else 0
                             dev_used += part_used
                         except Exception:
                             pass
@@ -142,7 +226,7 @@ def scan_storage_devices():
                     "partitions": partitions
                 })
     except Exception:
-        # Mock 示範資料
+        # Mock 示範資料 (測試環境或無實體磁碟時)
         disks = [
             {
                 "name": "nvme0n1",
@@ -184,7 +268,7 @@ def scan_storage_devices():
 def udp_beacon_loop():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-    
+
     beacon_data = {
         "id": DEVICE_ID,
         "name": DEVICE_NAME,
@@ -204,7 +288,6 @@ def udp_beacon_loop():
 
 threading.Thread(target=udp_beacon_loop, daemon=True).start()
 
-@app.get("/api/status")
 def get_status():
     """回報動態硬體指標、可用功耗模式與硬體能力"""
     data = {
@@ -220,6 +303,24 @@ def get_status():
         "fan_speed": 0,
         "nvpmodel": "MAXN"
     }
+
+    # CPU 與 記憶體指標
+    if HAS_PSUTIL:
+        try:
+            data["cpu_percent"] = psutil.cpu_percent(interval=None)
+            mem = psutil.virtual_memory()
+            data["memory"] = {
+                "total_gb": round(mem.total / (1024**3), 2),
+                "used_gb": round(mem.used / (1024**3), 2),
+                "percent": mem.percent
+            }
+            data["disk_percent"] = psutil.disk_usage("/").percent
+        except Exception:
+            pass
+    else:
+        data["cpu_percent"] = get_cpu_load()
+        data["memory"] = get_mem_info()
+        data["disk_percent"] = get_disk_percent("/")
 
     if HAS_JTOP:
         try:
@@ -237,44 +338,165 @@ def get_status():
         except Exception:
             pass
 
-    try:
-        thermal_path = "/sys/devices/virtual/thermal/thermal_zone0/temp"
-        if os.path.exists(thermal_path):
-            with open(thermal_path, "r") as f:
-                data["temp_c"] = round(int(f.read().strip()) / 1000.0, 1)
-        gpu_load_path = "/sys/devices/gpu.0/load"
-        if os.path.exists(gpu_load_path):
+    # 無 jtop 時從 Linux sysfs 讀取溫度與 GPU 負載
+    for temp_p in ["/sys/devices/virtual/thermal/thermal_zone0/temp", "/sys/class/thermal/thermal_zone0/temp"]:
+        if os.path.exists(temp_p):
+            try:
+                with open(temp_p, "r") as f:
+                    data["temp_c"] = round(int(f.read().strip()) / 1000.0, 1)
+                    break
+            except Exception:
+                pass
+
+    gpu_load_path = "/sys/devices/gpu.0/load"
+    if os.path.exists(gpu_load_path):
+        try:
             with open(gpu_load_path, "r") as f:
                 data["gpu_util"] = round(int(f.read().strip()) / 10.0, 1)
-    except Exception:
-        pass
+        except Exception:
+            pass
 
     return data
 
-@app.get("/api/nas/storage")
-def get_nas_storage():
-    return scan_storage_devices()
-
-@app.post("/api/power-mode/{mode_id}")
-def set_power_mode(mode_id: int):
+def apply_power_mode(mode_id: int):
+    """執行 nvpmodel 切換功耗模式"""
     import shutil
     if shutil.which("nvpmodel"):
         res = os.system(f"sudo nvpmodel -m {mode_id}")
         if res == 0:
             return {"status": "success", "mode_id": mode_id}
-        raise HTTPException(status_code=500, detail="nvpmodel 切換失敗")
-    # 開發或非 Jetson 原生環境 (如測試環境) 自動降級
+        raise RuntimeError("nvpmodel 切換失敗")
     return {"status": "success", "mode_id": mode_id, "mock": True}
 
-@app.post("/api/reboot")
-def reboot():
+def trigger_reboot():
     subprocess.Popen(["sudo", "systemctl", "reboot"])
     return {"status": "rebooting"}
 
-@app.post("/api/poweroff")
-def poweroff():
+def trigger_poweroff():
     subprocess.Popen(["sudo", "systemctl", "poweroff"])
     return {"status": "powering_off"}
 
+# -------------------------------------------------------------
+# 模式 A: FastAPI 原生模式 (若系統有安裝 FastAPI + Uvicorn)
+# -------------------------------------------------------------
+if HAS_FASTAPI:
+    app = FastAPI(title="Jetson Rack Agent & NAS Storage Hub")
+
+    @app.get("/api/status")
+    def api_get_status():
+        return get_status()
+
+    @app.get("/api/nas/storage")
+    def api_get_nas_storage():
+        return scan_storage_devices()
+
+    @app.post("/api/power-mode/{mode_id}")
+    def api_set_power_mode(mode_id: int):
+        try:
+            return apply_power_mode(mode_id)
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.post("/api/reboot")
+    def api_reboot():
+        return trigger_reboot()
+
+    @app.post("/api/poweroff")
+    def api_poweroff():
+        return trigger_poweroff()
+else:
+    # 模式 B: ASGI 相容 Callable (無 FastAPI 時仍支援 ASGI 伺服器)
+    async def app(scope, receive, send):
+        if scope["type"] == "http":
+            path = scope.get("path", "")
+            method = scope.get("method", "GET")
+            status_code = 200
+            if method == "GET" and path == "/api/status":
+                body = json.dumps(get_status()).encode("utf-8")
+            elif method == "GET" and path == "/api/nas/storage":
+                body = json.dumps(scan_storage_devices()).encode("utf-8")
+            elif method == "POST" and path == "/api/reboot":
+                body = json.dumps(trigger_reboot()).encode("utf-8")
+            elif method == "POST" and path == "/api/poweroff":
+                body = json.dumps(trigger_poweroff()).encode("utf-8")
+            elif method == "POST" and path.startswith("/api/power-mode/"):
+                try:
+                    m_id = int(path.split("/")[-1])
+                    body = json.dumps(apply_power_mode(m_id)).encode("utf-8")
+                except Exception as e:
+                    status_code = 500
+                    body = json.dumps({"detail": str(e)}).encode("utf-8")
+            else:
+                status_code = 404
+                body = json.dumps({"error": "Not Found"}).encode("utf-8")
+
+            await send({
+                "type": "http.response.start",
+                "status": status_code,
+                "headers": [
+                    [b"content-type", b"application/json; charset=utf-8"],
+                    [b"content-length", str(len(body)).encode("ascii")],
+                ],
+            })
+            await send({"type": "http.response.body", "body": body})
+
+# -------------------------------------------------------------
+# 模式 C: Python 標準庫原生輕量 HTTP 伺服器 (零外部依賴守護)
+# -------------------------------------------------------------
+class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+class JetsonHTTPHandler(http.server.BaseHTTPRequestHandler):
+    def send_json(self, data, status_code=200):
+        body = json.dumps(data).encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        parsed = urllib.parse.urlparse(self.path)
+        if parsed.path == "/api/status":
+            self.send_json(get_status())
+        elif parsed.path == "/api/nas/storage":
+            self.send_json(scan_storage_devices())
+        else:
+            self.send_json({"error": "Not Found", "path": parsed.path}, status_code=404)
+
+    def do_POST(self):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        if path == "/api/reboot":
+            self.send_json(trigger_reboot())
+        elif path == "/api/poweroff":
+            self.send_json(trigger_poweroff())
+        elif path.startswith("/api/power-mode/"):
+            try:
+                mode_id = int(path.split("/")[-1])
+                res = apply_power_mode(mode_id)
+                self.send_json(res)
+            except Exception as e:
+                self.send_json({"detail": str(e)}, status_code=500)
+        else:
+            self.send_json({"error": "Not Found", "path": path}, status_code=404)
+
+    def log_message(self, format, *args):
+        pass
+
 if __name__ == "__main__":
-    uvicorn.run("agent:app", host="0.0.0.0", port=PORT, reload=False)
+    if HAS_FASTAPI:
+        try:
+            uvicorn.run(app, host="0.0.0.0", port=PORT, reload=False)
+            sys.exit(0)
+        except Exception as e:
+            print(f"Uvicorn 啟動異常 ({e})，平滑降級至標準庫 HTTP 服務...")
+
+    print(f"🚀 以 Python 原生標準庫輕量 HTTP 伺服器啟動 (零外部依賴，監聽 0.0.0.0:{PORT})...")
+    server = ThreadedHTTPServer(("0.0.0.0", PORT), JetsonHTTPHandler)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass

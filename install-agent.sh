@@ -2,6 +2,7 @@
 # ==============================================================================
 #  Rack Master - 受控端節點 Agent (Worker Agent) 極速一行指令自動化安裝腳本
 #  支援環境: NVIDIA Jetson (Xavier / Orin / Nano) / Raspberry Pi / Ubuntu / Debian
+#  相容規格: Python 3.6 ~ 3.12+ (內建零依賴原生標準庫降級引擎，絕不崩潰)
 #  GitHub: https://github.com/Nono0325/Nono-switch
 # ==============================================================================
 
@@ -100,33 +101,43 @@ else
 fi
 echo -e "${GREEN}✓ Agent 核心代碼下載完成！${NC}"
 
-echo -e "\n${BLUE}[4/5] 安裝 Python 依賴環境...${NC}"
+echo -e "\n${BLUE}[4/5] 準備 Python 執行環境...${NC}"
 cd "${INSTALL_DIR}"
 
-# 優先使用系統原生 Python 避免 Conda (base) 環境干擾
 PYTHON_BIN="/usr/bin/python3"
 if [ ! -x "$PYTHON_BIN" ]; then
     PYTHON_BIN="$(command -v python3 || command -v python)"
 fi
-
 echo -e "  使用 Python 直譯器: ${CYAN}${PYTHON_BIN}${NC}"
 
-# 嘗試建立獨立 venv，若系統未安裝 python3-venv 則優雅回退至使用者模式 pip
+# 清理任何殘留損壞的虛擬環境
+rm -rf "${INSTALL_DIR}/venv" 2>/dev/null || true
+
+# 嘗試建立獨立 venv (若系統具備完整 python3-venv 與 ensurepip)
 VENV_SUCCESS=false
-if "$PYTHON_BIN" -m venv "${INSTALL_DIR}/venv" 2>/dev/null; then
-    VENV_SUCCESS=true
+if "$PYTHON_BIN" -m venv "${INSTALL_DIR}/venv" >/dev/null 2>&1; then
+    if [ -x "${INSTALL_DIR}/venv/bin/pip" ]; then
+        VENV_SUCCESS=true
+    else
+        rm -rf "${INSTALL_DIR}/venv" 2>/dev/null || true
+    fi
 fi
 
 if [ "$VENV_SUCCESS" = true ]; then
     PY_EXEC="${INSTALL_DIR}/venv/bin/python"
     PIP_EXEC="${INSTALL_DIR}/venv/bin/pip"
     echo -e "  正在安裝依賴套件至虛擬環境..."
-    $PIP_EXEC install -r requirements.txt psutil -q 2>/dev/null || $PIP_EXEC install -r requirements.txt psutil
-    echo -e "${GREEN}✓ 虛擬環境配置成功！${NC}"
+    $PIP_EXEC install -r requirements.txt psutil -q 2>/dev/null || $PIP_EXEC install psutil -q 2>/dev/null || true
+    echo -e "${GREEN}✓ 獨立虛擬環境配置成功！${NC}"
 else
-    echo -e "${YELLOW}  (提示: 未安裝 python3-venv，改以使用者 pip 模式直接安裝)${NC}"
+    # 檢查原生是否有 pip
+    if "$PYTHON_BIN" -m pip --version >/dev/null 2>&1; then
+        echo -e "${YELLOW}  (提示: 未使用 venv，改以使用者 pip 模式安裝)...${NC}"
+        "$PYTHON_BIN" -m pip install --user -r requirements.txt psutil -q 2>/dev/null || "$PYTHON_BIN" -m pip install --user psutil -q 2>/dev/null || true
+    else
+        echo -e "${GREEN}  ✓ 啟用 Python 原生標準庫輕量模式 (零外部依賴，相容 Python 3.6+ / Jetson / Pi！)${NC}"
+    fi
     PY_EXEC="$PYTHON_BIN"
-    "$PYTHON_BIN" -m pip install --user -r requirements.txt psutil -q 2>/dev/null || "$PYTHON_BIN" -m pip install -r requirements.txt psutil -q 2>/dev/null || true
 fi
 
 echo -e "\n${BLUE}[5/5] 配置 systemd 常駐系統服務 (開機自啟)...${NC}"
@@ -175,6 +186,8 @@ if $SUDO_CMD systemctl is-active --quiet rack-agent.service; then
     echo -e "  🔄 自動局域網廣播 : 已啟用 UDP 9102 自動信標 (Beacon)，中控主機會自動發現本節點！"
     echo -e "${GREEN}================================================================================${NC}\n"
 else
-    echo -e "${RED}[警告] Agent 服務啟動狀態異常，請執行: sudo journalctl -u rack-agent.service -n 20${NC}"
+    echo -e "\n${RED}[警告] Agent 服務啟動狀態異常！即時日誌診斷如下:${NC}"
+    $SUDO_CMD journalctl -u rack-agent.service -n 15 --no-pager 2>/dev/null || true
+    echo -e "${YELLOW}提示: 您可手動執行 '${PY_EXEC} ${INSTALL_DIR}/agent.py' 查看詳細調試輸出。${NC}\n"
     exit 1
 fi
