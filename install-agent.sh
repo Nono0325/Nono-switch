@@ -47,16 +47,44 @@ else
     fi
 fi
 
-$SUDO_CMD apt-get update -qq
-$SUDO_CMD apt-get install -y -qq git python3 python3-pip python3-venv curl iproute2 >/dev/null 2>&1
-echo -e "${GREEN}✓ 系統基礎套件安裝完成！${NC}"
+# 自動檢測並修復損壞的 apt lists 快取 (針對 Jetson 常見的 Splitting up into data and signature failed)
+UPDATE_OUTPUT=$($SUDO_CMD apt-get update 2>&1 || true)
+if echo "$UPDATE_OUTPUT" | grep -iq "splitting up.*into data and signature failed"; then
+    echo -e "${YELLOW}  👉 檢測到系統 apt 快取清單損壞，正在自動修復 (清空 /var/lib/apt/lists/)...${NC}"
+    $SUDO_CMD rm -rf /var/lib/apt/lists/*
+    $SUDO_CMD mkdir -p /var/lib/apt/lists/partial
+    $SUDO_CMD apt-get clean
+    echo -e "${YELLOW}  👉 重新整理軟體源中...${NC}"
+    $SUDO_CMD apt-get update -qq 2>/dev/null || true
+    echo -e "${GREEN}✓ apt 損壞清單已自動修復完畢！${NC}"
+fi
+
+# 安裝基本工具 (若已存在則自動略過)
+MISSING_PKGS=""
+for pkg in git curl python3 python3-pip; do
+    if ! command -v "$pkg" >/dev/null 2>&1; then
+        MISSING_PKGS="$MISSING_PKGS $pkg"
+    fi
+done
+
+if [ -n "$MISSING_PKGS" ]; then
+    echo -e "${YELLOW}  正在安裝必要系統套件: $MISSING_PKGS ...${NC}"
+    $SUDO_CMD apt-get install -y --no-install-recommends $MISSING_PKGS 2>/dev/null || true
+fi
+
+# 嘗試安裝 python3-venv 或 virtualenv
+if ! python3 -m venv --help >/dev/null 2>&1; then
+    $SUDO_CMD apt-get install -y python3-venv 2>/dev/null || $SUDO_CMD apt-get install -y python3-virtualenv 2>/dev/null || true
+fi
+
+echo -e "${GREEN}✓ 系統環境與基礎工具準備完成！${NC}"
 
 echo -e "\n${BLUE}[2/5] 自動檢測硬體平台類型...${NC}"
 AGENT_TYPE="rpi_worker"
 IS_JETSON=false
 
 if [ -f "/proc/device-tree/model" ]; then
-    DT_MODEL="$(cat /proc/device-tree/model | tr -d '\0')"
+    DT_MODEL="$(cat /proc/device-tree/model 2>/dev/null | tr -d '\0')"
     if echo "$DT_MODEL" | grep -iq "jetson\|tegra\|nvidia"; then
         IS_JETSON=true
     fi
@@ -88,14 +116,35 @@ else
 fi
 rm -rf "$TEMP_CLONE"
 
-echo -e "\n${BLUE}[4/5] 建立專屬 Python 虛擬環境 (venv) 並安裝依賴...${NC}"
+echo -e "\n${BLUE}[4/5] 建立專屬 Python 虛擬環境並安裝套件...${NC}"
 cd "${INSTALL_DIR}"
-if [ ! -d "venv" ]; then
-    python3 -m venv venv
+
+# 優先使用系統 python3 避免 Conda 環境干擾
+PYTHON_BIN="/usr/bin/python3"
+if [ ! -x "$PYTHON_BIN" ]; then
+    PYTHON_BIN="$(which python3 || which python)"
 fi
-venv/bin/pip install --upgrade pip -q
-venv/bin/pip install -r requirements.txt -q
-echo -e "${GREEN}✓ Agent 依賴套件安裝成功！${NC}"
+
+VENV_SUCCESS=false
+if "$PYTHON_BIN" -m venv venv 2>/dev/null; then
+    VENV_SUCCESS=true
+elif python3 -m virtualenv venv 2>/dev/null; then
+    VENV_SUCCESS=true
+elif virtualenv -p "$PYTHON_BIN" venv 2>/dev/null; then
+    VENV_SUCCESS=true
+fi
+
+if [ "$VENV_SUCCESS" = true ]; then
+    PIP_BIN="${INSTALL_DIR}/venv/bin/pip"
+    PY_EXEC="${INSTALL_DIR}/venv/bin/python"
+    $PIP_BIN install --upgrade pip -q 2>/dev/null || true
+    $PIP_BIN install -r requirements.txt -q
+    echo -e "${GREEN}✓ Agent 獨立虛擬環境與相依套件安裝完成！${NC}"
+else
+    echo -e "${YELLOW}  (提示: 虛擬環境建立受限，改以 Python 使用者模式安裝套件)${NC}"
+    PY_EXEC="$PYTHON_BIN"
+    "$PYTHON_BIN" -m pip install --user -r requirements.txt -q 2>/dev/null || "$PYTHON_BIN" -m pip install -r requirements.txt -q 2>/dev/null || true
+fi
 
 echo -e "\n${BLUE}[5/5] 配置 systemd 常駐系統服務 (開機自啟)...${NC}"
 SERVICE_FILE="/etc/systemd/system/rack-agent.service"
@@ -113,7 +162,7 @@ WorkingDirectory=${INSTALL_DIR}
 Environment=AGENT_ID=${AGENT_ID}
 Environment=AGENT_NAME=${AGENT_NAME}
 Environment=AGENT_PORT=${AGENT_PORT}
-ExecStart=${INSTALL_DIR}/venv/bin/python agent.py
+ExecStart=${PY_EXEC} agent.py
 Restart=always
 RestartSec=3
 Environment=PYTHONUNBUFFERED=1

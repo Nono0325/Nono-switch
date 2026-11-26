@@ -46,9 +46,33 @@ else
 fi
 
 # 更新軟體源並安裝基本依賴
-$SUDO_CMD apt-get update -qq
-$SUDO_CMD apt-get install -y -qq git python3 python3-pip python3-venv curl iproute2 >/dev/null 2>&1
-echo -e "${GREEN}✓ 系統依賴 (git, python3, venv, curl) 安裝完成！${NC}"
+UPDATE_OUTPUT=$($SUDO_CMD apt-get update 2>&1 || true)
+if echo "$UPDATE_OUTPUT" | grep -iq "splitting up.*into data and signature failed"; then
+    echo -e "${YELLOW}  👉 檢測到系統 apt 快取清單損壞，正在自動修復 (清空 /var/lib/apt/lists/)...${NC}"
+    $SUDO_CMD rm -rf /var/lib/apt/lists/*
+    $SUDO_CMD mkdir -p /var/lib/apt/lists/partial
+    $SUDO_CMD apt-get clean
+    echo -e "${YELLOW}  👉 重新整理軟體源中...${NC}"
+    $SUDO_CMD apt-get update -qq 2>/dev/null || true
+    echo -e "${GREEN}✓ apt 損壞清單已自動修復完畢！${NC}"
+fi
+
+MISSING_PKGS=""
+for pkg in git curl python3 python3-pip; do
+    if ! command -v "$pkg" >/dev/null 2>&1; then
+        MISSING_PKGS="$MISSING_PKGS $pkg"
+    fi
+done
+
+if [ -n "$MISSING_PKGS" ]; then
+    echo -e "${YELLOW}  正在安裝必要系統套件: $MISSING_PKGS ...${NC}"
+    $SUDO_CMD apt-get install -y --no-install-recommends $MISSING_PKGS 2>/dev/null || true
+fi
+
+if ! python3 -m venv --help >/dev/null 2>&1; then
+    $SUDO_CMD apt-get install -y python3-venv 2>/dev/null || $SUDO_CMD apt-get install -y python3-virtualenv 2>/dev/null || true
+fi
+echo -e "${GREEN}✓ 系統依賴 (git, python3, venv, curl) 準備完成！${NC}"
 
 echo -e "\n${BLUE}[2/5] 下載 / 部署專案程式碼至 ${INSTALL_DIR}...${NC}"
 # 若已有舊設定檔，先安全備份
