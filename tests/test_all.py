@@ -134,8 +134,9 @@ async def run_all_tests():
             disks_count = len(data_nas.get("disks", []))
             total_cap_tb = data_nas.get("summary", {}).get("total_capacity_tb", 0)
 
-            record_test("Jetson Agent (/api/status)", res_status.status_code == 200 and "gpu_util" in data_status,
-                        f"型號: {data_status.get('name')}, GPU: {data_status.get('gpu_util')}%, 溫度: {data_status.get('temp_c')}°C")
+            has_cpu_ram_net = ("cpu_percent" in data_status) and ("memory" in data_status) and ("network" in data_status)
+            record_test("Jetson Agent (/api/status)", res_status.status_code == 200 and "gpu_util" in data_status and has_cpu_ram_net,
+                        f"型號: {data_status.get('name')}, CPU: {data_status.get('cpu_percent')}%, RAM: {data_status.get('memory', {}).get('percent')}%, 網路: ↓{data_status.get('network', {}).get('rx_speed')}")
             record_test("Jetson PCIe NAS 儲存掃描 (/api/nas/storage)", res_nas.status_code == 200 and disks_count > 0,
                         f"自動識別 {disks_count} 顆 PCIe 實體硬碟 (SSD/HDD 自動分類)，總容量: {total_cap_tb} TB")
             record_test("Jetson 功耗模式切換 (/api/power-mode/0)", res_power.status_code == 200, "MAXN 模式切換響應正常")
@@ -152,8 +153,9 @@ async def run_all_tests():
             res_rpi = client_rpi.get("/api/status")
             data_rpi = res_rpi.json()
 
-            record_test("樹莓派 4 4G Worker Agent (/api/status)", res_rpi.status_code == 200 and "cpu_percent" in data_rpi,
-                        f"CPU: {data_rpi.get('cpu_percent')}%, RAM: {data_rpi.get('memory', {}).get('percent')}%, 磁碟狀態正常")
+            has_rpi_cpu_ram_net = ("cpu_percent" in data_rpi) and ("memory" in data_rpi) and ("network" in data_rpi)
+            record_test("樹莓派 4 4G Worker Agent (/api/status)", res_rpi.status_code == 200 and has_rpi_cpu_ram_net,
+                        f"CPU: {data_rpi.get('cpu_percent')}%, RAM: {data_rpi.get('memory', {}).get('percent')}%, 網路: ↓{data_rpi.get('network', {}).get('rx_speed')}")
     except Exception as e:
         record_test("樹莓派 4 4G Worker Agent 測試", False, str(e))
 
@@ -170,6 +172,9 @@ async def run_all_tests():
             d["online"] = True
             d["category"] = "算力" if "gpu" in d.get("capabilities", []) else "節點"
             d["gpu_util"] = 35
+            d["cpu_percent"] = 15.0
+            d["memory"] = {"total_gb": 8.0, "used_gb": 2.4, "percent": 30.0}
+            d["network"] = {"rx_speed": "45.0 KB/s", "tx_speed": "12.0 KB/s", "sparkline": [10, 15, 20, 25, 30, 22, 18, 25]}
             d["temp_c"] = 48.5
             d["power_w"] = 22.4
             if "pcie_nas" in d.get("capabilities", []):
@@ -207,6 +212,13 @@ async def run_all_tests():
                             f"虛擬專網 IP: {s_data['tailscale'].get('ipv4')}")
                 record_test("Master 聚合檢查: Home Assistant 智慧家庭", has_ha and "switches" in s_data["homeassistant"],
                             f"實體設備: {len(s_data['homeassistant'].get('switches', []))} 個開關")
+
+                all_nodes_have_metrics = all(
+                    ("cpu_percent" in n) and ("memory" in n) and ("network" in n) and ("sparkline" in n.get("network", {}))
+                    for n in s_data.get("nodes", {}).values()
+                )
+                record_test("Master 聚合檢查: 全節點 CPU/RAM/網路波動支援", all_nodes_have_metrics,
+                            f"全部 {len(s_data.get('nodes', {}))} 個節點皆具備完整 CPU、RAM 與即時網路波動 Sparkline")
 
                 # 3. 獨立模組 API 測試
                 r_nas_overview = client_master.get("/api/nas/overview")

@@ -182,8 +182,8 @@
                             </div>
 
                             <!-- 交換機連接埠面板 -->
-                            <div v-if="dev.ports && dev.ports.length" class="bg-slate-900/80 p-4 rounded-lg border border-slate-800 mb-4">
-                                <div class="text-xs text-slate-400 mb-3 flex flex-wrap justify-between items-center gap-2 font-mono">
+                            <div v-if="dev.ports && dev.ports.length" class="bg-slate-900/80 p-4 rounded-lg border border-slate-800 mb-4 space-y-3">
+                                <div class="text-xs text-slate-400 flex flex-wrap justify-between items-center gap-2 font-mono">
                                     <div class="flex flex-wrap items-center gap-2">
                                         <span class="text-white font-semibold">連接埠即時面板 ({{ dev.ports.length }} Ports)</span>
                                         <span v-if="dev.mac" class="text-[10px] text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">MAC: {{ dev.mac }}</span>
@@ -194,6 +194,63 @@
                                         <span>{{ dev.chipset || '網管交換晶片' }}</span>
                                     </div>
                                 </div>
+
+                                <!-- 交換機 CPU 負載, RAM 緩衝, ICMP 延遲 -->
+                                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                    <div class="bg-slate-950/70 p-2.5 rounded-lg border border-slate-800 text-center">
+                                        <div class="text-[11px] text-slate-400 mb-0.5">交換晶片負載</div>
+                                        <div class="text-base font-bold font-mono text-indigo-400">{{ dev.cpu_percent !== undefined ? dev.cpu_percent : 12 }}%</div>
+                                        <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden mt-1">
+                                            <div class="h-full bg-indigo-500 rounded-full transition-all duration-500" :style="{ width: Math.min(100, (dev.cpu_percent || 12)) + '%' }"></div>
+                                        </div>
+                                    </div>
+                                    <div class="bg-slate-950/70 p-2.5 rounded-lg border border-slate-800 text-center">
+                                        <div class="text-[11px] text-slate-400 mb-0.5">緩衝區佔用 (RAM)</div>
+                                        <div class="text-base font-bold font-mono text-sky-400">{{ dev.memory?.percent || 32 }}%</div>
+                                        <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden mt-1">
+                                            <div class="h-full bg-sky-500 rounded-full transition-all duration-500" :style="{ width: Math.min(100, (dev.memory?.percent || 32)) + '%' }"></div>
+                                        </div>
+                                    </div>
+                                    <div class="bg-slate-950/70 p-2.5 rounded-lg border border-slate-800 text-center col-span-2 sm:col-span-1">
+                                        <div class="text-[11px] text-slate-400 mb-0.5">ICMP 連線延遲</div>
+                                        <div class="text-base font-bold font-mono text-emerald-400">{{ dev.latency_ms !== null && dev.latency_ms !== undefined ? dev.latency_ms + ' ms' : '--' }}</div>
+                                        <div class="text-[10px] text-slate-500 mt-1">全雙工線速轉發</div>
+                                    </div>
+                                </div>
+
+                                <!-- 交換機即時總頻寬與波動趨勢 -->
+                                <div class="bg-slate-950/70 p-2.5 rounded-lg border border-slate-800">
+                                    <div class="flex items-center justify-between mb-1">
+                                        <div class="flex items-center gap-1.5">
+                                            <span class="w-2 h-2 rounded-full" :class="dev.online ? 'bg-emerald-400 led-pulse' : 'bg-slate-600'"></span>
+                                            <span class="text-xs text-slate-300 font-semibold">交換機總傳輸 (即時波動)</span>
+                                        </div>
+                                        <div class="flex items-center gap-3 text-xs font-mono">
+                                            <span class="text-emerald-400 font-bold flex items-center gap-1">
+                                                <svg class="w-3 h-3 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3"></path></svg>
+                                                {{ dev.network?.rx_speed || '0 B/s' }}
+                                            </span>
+                                            <span class="text-sky-400 font-bold flex items-center gap-1">
+                                                <svg class="w-3 h-3 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18"></path></svg>
+                                                {{ dev.network?.tx_speed || '0 B/s' }}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <div class="w-full h-8 relative flex items-end">
+                                        <svg class="w-full h-full overflow-hidden" preserveAspectRatio="none" viewBox="0 0 100 28">
+                                            <defs>
+                                                <linearGradient :id="'wave-sw-' + dev.id" x1="0" y1="0" x2="0" y2="1">
+                                                    <stop offset="0%" stop-color="#10b981" stop-opacity="0.45" />
+                                                    <stop offset="100%" stop-color="#10b981" stop-opacity="0.0" />
+                                                </linearGradient>
+                                            </defs>
+                                            <path :d="generateSparklineArea(dev.network?.sparkline)" :fill="'url(#wave-sw-' + dev.id + ')'" />
+                                            <path :d="generateSparklinePath(dev.network?.sparkline)" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                                        </svg>
+                                    </div>
+                                </div>
+
+                                <!-- 9 個實體端口 -->
                                 <div class="grid grid-cols-3 sm:grid-cols-5 md:grid-cols-9 gap-2">
                                     <div v-for="p in dev.ports" :key="p.port"
                                          class="p-2 rounded border flex flex-col items-center justify-between text-center transition"
@@ -210,31 +267,78 @@
                                 </div>
                             </div>
 
-                            <!-- 運算節點各項指標 -->
-                            <div v-else class="grid grid-cols-2 sm:grid-cols-3 gap-3 mb-4">
-                                <div v-if="dev.gpu_util !== undefined" class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
-                                    <div class="text-xs text-slate-400 mb-1">GPU 負載</div>
-                                    <div class="text-xl font-bold font-mono text-emerald-400">{{ dev.gpu_util }}%</div>
+                            <!-- 運算節點各項指標 (CPU, RAM, GPU, 溫度, 功耗, 即時網路波動) -->
+                            <div v-else class="space-y-3 mb-4">
+                                <div class="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                                    <div v-if="dev.gpu_util !== undefined" class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
+                                        <div class="text-xs text-slate-400 mb-1">GPU 負載</div>
+                                        <div class="text-xl font-bold font-mono text-emerald-400">{{ dev.gpu_util }}%</div>
+                                        <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden mt-1.5">
+                                            <div class="h-full bg-emerald-500 rounded-full transition-all duration-500" :style="{ width: Math.min(100, (dev.gpu_util || 0)) + '%' }"></div>
+                                        </div>
+                                    </div>
+                                    <div class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
+                                        <div class="text-xs text-slate-400 mb-1">CPU 負載</div>
+                                        <div class="text-xl font-bold font-mono text-indigo-400">{{ dev.cpu_percent !== undefined ? dev.cpu_percent : 0 }}%</div>
+                                        <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden mt-1.5">
+                                            <div class="h-full bg-indigo-500 rounded-full transition-all duration-500" :style="{ width: Math.min(100, (dev.cpu_percent || 0)) + '%' }"></div>
+                                        </div>
+                                    </div>
+                                    <div class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
+                                        <div class="text-xs text-slate-400 mb-1">記憶體 ({{ dev.memory?.used_gb || 0 }}/{{ dev.memory?.total_gb || 0 }}G)</div>
+                                        <div class="text-xl font-bold font-mono text-sky-400">{{ dev.memory?.percent || 0 }}%</div>
+                                        <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden mt-1.5">
+                                            <div class="h-full bg-sky-500 rounded-full transition-all duration-500" :style="{ width: Math.min(100, (dev.memory?.percent || 0)) + '%' }"></div>
+                                        </div>
+                                    </div>
+                                    <div v-if="dev.temp_c !== undefined && dev.temp_c !== null" class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
+                                        <div class="text-xs text-slate-400 mb-1">核心溫度</div>
+                                        <div class="text-xl font-bold font-mono" :class="getTempColor(dev.temp_c)">{{ dev.temp_c }}°C</div>
+                                        <div class="text-[10px] text-slate-500 mt-1">熱溫監控</div>
+                                    </div>
+                                    <div v-if="dev.power_w !== undefined && dev.power_w > 0" class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
+                                        <div class="text-xs text-slate-400 mb-1">即時功耗</div>
+                                        <div class="text-xl font-bold font-mono text-amber-400">{{ dev.power_w }} W</div>
+                                        <div class="text-[10px] text-slate-500 mt-1">PMIC 功率</div>
+                                    </div>
+                                    <div v-if="dev.fan_speed !== undefined && dev.fan_speed > 0" class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
+                                        <div class="text-xs text-slate-400 mb-1">風扇速度</div>
+                                        <div class="text-xl font-bold font-mono text-sky-300">{{ dev.fan_speed }}%</div>
+                                        <div class="text-[10px] text-slate-500 mt-1">PWM 轉速</div>
+                                    </div>
                                 </div>
-                                <div v-if="dev.cpu_percent !== undefined" class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
-                                    <div class="text-xs text-slate-400 mb-1">CPU 負載</div>
-                                    <div class="text-xl font-bold font-mono text-indigo-400">{{ dev.cpu_percent }}%</div>
-                                </div>
-                                <div v-if="dev.memory" class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
-                                    <div class="text-xs text-slate-400 mb-1">記憶體 ({{ dev.memory.used_gb }}/{{ dev.memory.total_gb }}G)</div>
-                                    <div class="text-xl font-bold font-mono text-sky-400">{{ dev.memory.percent }}%</div>
-                                </div>
-                                <div v-if="dev.temp_c !== undefined && dev.temp_c !== null" class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
-                                    <div class="text-xs text-slate-400 mb-1">核心溫度</div>
-                                    <div class="text-xl font-bold font-mono" :class="getTempColor(dev.temp_c)">{{ dev.temp_c }}°C</div>
-                                </div>
-                                <div v-if="dev.power_w !== undefined && dev.power_w > 0" class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
-                                    <div class="text-xs text-slate-400 mb-1">即時功耗</div>
-                                    <div class="text-xl font-bold font-mono text-amber-400">{{ dev.power_w }} W</div>
-                                </div>
-                                <div v-if="dev.fan_speed !== undefined && dev.fan_speed > 0" class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
-                                    <div class="text-xs text-slate-400 mb-1">風扇速度</div>
-                                    <div class="text-xl font-bold font-mono text-sky-300">{{ dev.fan_speed }}%</div>
+
+                                <!-- 節點即時網路吞吐與波動趨勢 -->
+                                <div class="bg-slate-900/50 p-2.5 rounded-lg border border-slate-800">
+                                    <div class="flex items-center justify-between mb-1">
+                                        <div class="flex items-center gap-1.5">
+                                            <span class="w-2 h-2 rounded-full" :class="dev.online ? 'bg-emerald-400 led-pulse' : 'bg-slate-600'"></span>
+                                            <span class="text-xs text-slate-300 font-semibold">網路即時吞吐 (波動)</span>
+                                        </div>
+                                        <div class="flex items-center gap-3 text-xs font-mono">
+                                            <span class="text-emerald-400 font-bold flex items-center gap-1">
+                                                <svg class="w-3 h-3 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3"></path></svg>
+                                                {{ dev.network?.rx_speed || '0 B/s' }}
+                                            </span>
+                                            <span class="text-sky-400 font-bold flex items-center gap-1">
+                                                <svg class="w-3 h-3 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18"></path></svg>
+                                                {{ dev.network?.tx_speed || '0 B/s' }}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <!-- 即時波動 Sparkline 迷你波形圖 -->
+                                    <div class="w-full h-8 relative flex items-end">
+                                        <svg class="w-full h-full overflow-hidden" preserveAspectRatio="none" viewBox="0 0 100 28">
+                                            <defs>
+                                                <linearGradient :id="'wave-dev-' + dev.id" x1="0" y1="0" x2="0" y2="1">
+                                                    <stop offset="0%" stop-color="#10b981" stop-opacity="0.45" />
+                                                    <stop offset="100%" stop-color="#10b981" stop-opacity="0.0" />
+                                                </linearGradient>
+                                            </defs>
+                                            <path :d="generateSparklineArea(dev.network?.sparkline)" :fill="'url(#wave-dev-' + dev.id + ')'" />
+                                            <path :d="generateSparklinePath(dev.network?.sparkline)" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                                        </svg>
+                                    </div>
                                 </div>
                             </div>
 
@@ -730,16 +834,36 @@
                                     <th class="p-3">設備名稱</th>
                                     <th class="p-3">分類</th>
                                     <th class="p-3">動態 IP:端口</th>
+                                    <th class="p-3">CPU</th>
+                                    <th class="p-3">記憶體</th>
+                                    <th class="p-3">即時網路 (波動)</th>
                                     <th class="p-3">動態能力 (Capabilities)</th>
                                     <th class="p-3">狀態</th>
                                     <th class="p-3 text-right">操作</th>
                                 </tr>
                             </thead>
-                            <tbody class="divide-y divide-slate-800">
+                            <tbody class="divide-y border-slate-800">
                                 <tr v-for="dev in allDevices" :key="dev.id" class="hover:bg-slate-900/40">
-                                    <td class="p-3 font-semibold text-white">{{ dev.name }}</td>
+                                    <td class="p-3 font-semibold text-white">
+                                        <div class="flex items-center gap-1.5">
+                                            <span>{{ dev.name }}</span>
+                                            <span v-if="dev.type === 'master'" class="text-[9px] px-1 py-0.2 bg-sky-500/20 text-sky-300 rounded font-normal">主機</span>
+                                        </div>
+                                    </td>
                                     <td class="p-3 text-slate-400">{{ dev.category || dev.type }}</td>
                                     <td class="p-3 text-sky-400">{{ dev.ip ? (dev.ip + ':' + (dev.port || 9100)) : '--' }}</td>
+                                    <td class="p-3 font-bold text-indigo-400">
+                                        {{ dev.cpu_percent !== undefined ? dev.cpu_percent + '%' : '--' }}
+                                    </td>
+                                    <td class="p-3 text-sky-300 font-semibold">
+                                        {{ dev.memory ? dev.memory.percent + '%' : '--' }}
+                                    </td>
+                                    <td class="p-3">
+                                        <div class="flex flex-col text-[11px] font-mono">
+                                            <span class="text-emerald-400 font-semibold">↓ {{ dev.network?.rx_speed || '--' }}</span>
+                                            <span class="text-sky-400 font-semibold">↑ {{ dev.network?.tx_speed || '--' }}</span>
+                                        </div>
+                                    </td>
                                     <td class="p-3">
                                         <div class="flex flex-wrap gap-1">
                                             <span v-for="cap in (dev.capabilities || [])" :key="cap"
@@ -947,6 +1071,9 @@
                                     <th class="p-3">設備 ID</th>
                                     <th class="p-3">分類</th>
                                     <th class="p-3">IP 位址 : 端口</th>
+                                    <th class="p-3">CPU</th>
+                                    <th class="p-3">記憶體</th>
+                                    <th class="p-3">即時網路 (波動)</th>
                                     <th class="p-3">SSH 預設帳號</th>
                                     <th class="p-3">即時狀態</th>
                                     <th class="p-3 text-right">操作</th>
@@ -968,6 +1095,18 @@
                                     </td>
                                     <td class="p-3 font-mono font-bold text-sky-400">
                                         {{ dev.ip ? dev.ip + ':' + (dev.port || 9100) : '--' }}
+                                    </td>
+                                    <td class="p-3 font-bold text-indigo-400">
+                                        {{ dev.cpu_percent !== undefined ? dev.cpu_percent + '%' : '--' }}
+                                    </td>
+                                    <td class="p-3 text-sky-300 font-semibold">
+                                        {{ dev.memory ? dev.memory.percent + '%' : '--' }}
+                                    </td>
+                                    <td class="p-3">
+                                        <div class="flex flex-col text-[11px] font-mono">
+                                            <span class="text-emerald-400 font-semibold">↓ {{ dev.network?.rx_speed || '--' }}</span>
+                                            <span class="text-sky-400 font-semibold">↑ {{ dev.network?.tx_speed || '--' }}</span>
+                                        </div>
                                     </td>
                                     <td class="p-3 text-slate-300">{{ dev.ssh_user || (dev.id === 'master_pi' ? 'nono-pi4-4g-02' : (dev.id === 'rpi_4g_ha' ? 'nono-pi4-4g' : 'root')) }}</td>
                                     <td class="p-3">
@@ -1750,6 +1889,30 @@
                     }
                 }
 
+                function generateSparklinePath(points) {
+                    if (!points || !Array.isArray(points) || points.length < 2) {
+                        return "M 0 24 L 100 24";
+                    }
+                    const maxVal = Math.max(...points, 10);
+                    const minVal = 0;
+                    const range = maxVal - minVal || 1;
+                    const stepX = 100 / (points.length - 1);
+
+                    return points.map((val, idx) => {
+                        const x = idx * stepX;
+                        const y = Math.max(2, 24 - ((val - minVal) / range) * 20);
+                        return `${idx === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
+                    }).join(' ');
+                }
+
+                function generateSparklineArea(points) {
+                    if (!points || !Array.isArray(points) || points.length < 2) {
+                        return "M 0 24 L 100 24 L 100 28 L 0 28 Z";
+                    }
+                    const linePath = generateSparklinePath(points);
+                    return `${linePath} L 100 28 L 0 28 Z`;
+                }
+
                 onMounted(() => {
                     fetchInitialData();
                     fetchSettings();
@@ -1781,6 +1944,8 @@
                     getCategoryBadgeClass,
                     getTempColor,
                     calcPercent,
+                    generateSparklinePath,
+                    generateSparklineArea,
                     copyText,
                     copyYamlSnippet,
                     toggleHaEntity,
