@@ -293,7 +293,9 @@
                                     </div>
                                     <div v-if="dev.temp_c !== undefined && dev.temp_c !== null" class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
                                         <div class="text-xs text-slate-400 mb-1">核心溫度</div>
-                                        <div class="text-xl font-bold font-mono" :class="getTempColor(dev.temp_c)">{{ dev.temp_c }}°C</div>
+                                        <div class="text-xl font-bold font-mono" :class="getTempColor(dev.temp_c)">
+                                            {{ (typeof dev.temp_c === 'object' && dev.temp_c !== null) ? (dev.temp_c.temp || 0) : dev.temp_c }}°C
+                                        </div>
                                         <div class="text-[10px] text-slate-500 mt-1">熱溫監控</div>
                                     </div>
                                     <div v-if="dev.power_w !== undefined && dev.power_w > 0" class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
@@ -376,11 +378,11 @@
                                 </div>
                             </div>
 
-                            <!-- PCIe 轉接 NAS 摘要 -->
-                            <div v-if="dev.storage" class="mb-4 bg-slate-900/40 p-3 rounded-lg border border-slate-800 text-xs">
+                            <!-- PCIe 轉接 NAS 摘要 (僅當該節點確實外接實體硬碟時顯示) -->
+                            <div v-if="dev.storage && dev.storage.disks && dev.storage.disks.length > 0" class="mb-4 bg-slate-900/40 p-3 rounded-lg border border-slate-800 text-xs">
                                 <div class="flex justify-between items-center mb-1">
                                     <span class="text-sky-300 font-semibold">PCIe NAS 轉接</span>
-                                    <span class="font-mono text-slate-400">{{ dev.storage.disks?.length || 0 }} 顆硬碟 ({{ dev.storage.summary?.total_capacity_tb || 0 }} TB)</span>
+                                    <span class="font-mono text-slate-400">{{ dev.storage.disks.length }} 顆硬碟 ({{ dev.storage.summary?.total_capacity_tb || 0 }} TB)</span>
                                 </div>
                             </div>
                         </div>
@@ -1523,8 +1525,13 @@
                 }
 
                 function getTempColor(temp) {
-                    if (temp >= 75) return 'text-rose-400';
-                    if (temp >= 55) return 'text-amber-400';
+                    if (typeof temp === 'object' && temp !== null) {
+                        temp = temp.temp || 0;
+                    }
+                    const num = parseFloat(temp);
+                    if (isNaN(num)) return 'text-slate-400';
+                    if (num >= 75) return 'text-rose-400';
+                    if (num >= 55) return 'text-amber-400';
                     return 'text-emerald-400';
                 }
 
@@ -1639,12 +1646,22 @@
 
                 function openSsh(devId, devName) {
                     currentSshTarget.value = { id: devId, name: devName };
-                    if (devId === 'master_pi') {
+                    const dev = allDevices.value.find(d => d.id === devId);
+                    if (dev && dev.ssh_user) {
+                        sshUsername.value = dev.ssh_user;
+                        sshPassword.value = dev.ssh_pass || '50915133';
+                    } else if (devId === 'master_pi' || devId.includes('4g-02') || devId.includes('4g_02')) {
                         sshUsername.value = 'nono-pi4-4g-02';
                         sshPassword.value = '50915133';
-                    } else if (devId === 'rpi_4g_ha' || devId === 'nono_pi4_4g') {
+                    } else if (devId === 'rpi_4g_ha' || devId.includes('4g')) {
                         sshUsername.value = 'nono-pi4-4g';
                         sshPassword.value = '50915133';
+                    } else if (devId.includes('nano')) {
+                        sshUsername.value = 'nono-jetson-nano';
+                        sshPassword.value = '50915133';
+                    } else if (devId.includes('xavier') || devId.includes('agx') || devId === 'ubuntu') {
+                        sshUsername.value = 'mark';
+                        sshPassword.value = 'ingrenn';
                     } else {
                         sshUsername.value = 'root';
                         sshPassword.value = '50915133';

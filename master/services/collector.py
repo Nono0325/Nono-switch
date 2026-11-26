@@ -225,6 +225,20 @@ class MetricsCollector:
                 caps = result.get("capabilities", [])
                 result["category"] = self.assign_category(caps, result.get("type", ""))
 
+                # 溫度防禦處理 (防止為 dict 或非數值)
+                if isinstance(result.get("temp_c"), dict):
+                    result["temp_c"] = round(float(result["temp_c"].get("temp", 0)), 1)
+                elif result.get("temp_c") is not None:
+                    try:
+                        result["temp_c"] = round(float(result["temp_c"]), 1)
+                    except Exception:
+                        result["temp_c"] = 0.0
+
+                # 若節點無任何外接實體硬碟，清空 storage 避免誤顯
+                if "storage" in result and isinstance(result["storage"], dict):
+                    if not result["storage"].get("disks"):
+                        result["storage"] = None
+
                 # 確保 CPU, RAM, Network 結構完整
                 if "cpu_percent" not in result or result["cpu_percent"] is None:
                     result["cpu_percent"] = 5.0

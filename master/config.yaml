@@ -2,22 +2,32 @@ server:
   host: 0.0.0.0
   port: 8080
   refresh_interval: 2.0
+
 master:
-  name: Raspberry Pi 4 (4GB) - Controller
+  id: master_pi
+  name: Nono-PI4-4g-02
   description: 中控主機與網頁伺服器 (Nono-PI4-4g-02)
+  ip: 192.168.50.8
+  port: 8080
+  ssh_user: nono-pi4-4g-02
+  ssh_pass: '50915133'
+
 homeassistant:
   enabled: true
   url: http://192.168.50.12:8123
   access_token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiI4YjY3MGM2ZTdmNjc0NzZmOGU3MWYzZDI3MWI1Mzk5MCIsImlhdCI6MTc5NTMyNDQyNywiZXhwIjoyMTEwNjg0NDI3fQ.mAzrOQUpHnsdnyXLThDRiEoRa8h9J5pfrnhjzjxF6W0
+
 tailscale:
   enabled: true
   subnet_route: 192.168.50.0/24
   enable_tailscale_ssh: true
+
 pihole:
   enabled: true
   api_url: http://127.0.0.1:8081/admin/api.php
   admin_ui_url: http://127.0.0.1:8081/admin
   api_token: ''
+
 switch:
   enabled: true
   id: cm754
@@ -25,6 +35,7 @@ switch:
   ip: 192.168.50.8
   username: Nono_Switch
   password: '50915133'
+
 gpio:
   enabled: true
   press_duration_short: 0.5
@@ -32,29 +43,46 @@ gpio:
   pins:
     jetson_agx: 17
     jetson_nano: 27
-    rpi_8g: 22
+    rpi_4g_ha: 22
+
 devices:
-- id: jetson_agx
-  name: Jetson AGX Xavier
-  type: jetson
-  ip: 192.168.50.101
-  port: 9100
-- id: jetson_nano
-  name: Jetson Nano
-  type: jetson
-  ip: 192.168.50.102
-  port: 9100
-- id: rpi_8g
-  name: Raspberry Pi 4 (8GB)
-  type: rpi_worker
-  ip: 192.168.50.103
-  port: 9100
-- id: rpi_4g_ha
-  name: Nono-PI4-4g (Home Assistant)
-  type: rpi_worker
-  ip: 192.168.50.12
-  port: 9100
-- id: cm754
-  name: Nono-Switch
-  type: switch
-  ip: 192.168.50.8
+  - id: rpi_4g_ha
+    name: Nono-PI4-4g
+    hostname: Nono-PI4-4g
+    type: rpi_worker
+    ip: 192.168.50.12
+    port: 9100
+    ssh_user: nono-pi4-4g
+    ssh_pass: '50915133'
+
+  - id: master_pi
+    name: Nono-PI4-4g-02
+    hostname: Nono-PI4-4g-02
+    type: master
+    ip: 192.168.50.8
+    port: 8080
+    ssh_user: nono-pi4-4g-02
+    ssh_pass: '50915133'
+
+  - id: jetson_nano
+    name: Nono-Jetson_Nano
+    hostname: Nono-Jetson_Nano
+    type: jetson
+    ip: 192.168.50.229
+    port: 9100
+    ssh_user: nono-jetson-nano
+    ssh_pass: '50915133'
+
+  - id: jetson_agx
+    name: Jetson AGX Xavier Developer Kit
+    hostname: ubuntu
+    type: jetson
+    ip: 192.168.50.253
+    port: 9100
+    ssh_user: mark
+    ssh_pass: ingrenn
+
+  - id: cm754
+    name: Nono-Switch
+    type: switch
+    ip: 192.168.50.8

@@ -34,7 +34,7 @@ HOSTNAME = socket.gethostname()
 
 def detect_jetson_model():
     """自動偵測 Jetson 型號與可用的功耗模式，不寫死"""
-    model_name = "Jetson Nano"
+    model_name = "Nono-Jetson_Nano"
     modes = [{"id": 0, "name": "10W MAXN"}, {"id": 1, "name": "5W"}]
     dev_id = "jetson_nano"
 
@@ -45,7 +45,7 @@ def detect_jetson_model():
             with open(model_file, "r") as f:
                 content = f.read().strip()
                 if "xavier" in content.lower():
-                    model_name = "Jetson AGX Xavier"
+                    model_name = "Jetson AGX Xavier Developer Kit"
                     dev_id = "jetson_agx"
                     modes = [
                         {"id": 0, "name": "MAXN (滿血)"},
@@ -62,7 +62,7 @@ def detect_jetson_model():
                         {"id": 2, "name": "7W"}
                     ]
                 elif "nano" in content.lower():
-                    model_name = "Jetson Nano"
+                    model_name = "Nono-Jetson_Nano"
                     dev_id = "jetson_nano"
                     modes = [
                         {"id": 0, "name": "10W MAXN"},
@@ -70,8 +70,8 @@ def detect_jetson_model():
                     ]
         except Exception:
             pass
-    elif "xavier" in HOSTNAME.lower():
-        model_name = "Jetson AGX Xavier"
+    elif "xavier" in HOSTNAME.lower() or "ubuntu" in HOSTNAME.lower():
+        model_name = "Jetson AGX Xavier Developer Kit"
         dev_id = "jetson_agx"
         modes = [
             {"id": 0, "name": "MAXN"},
@@ -80,7 +80,7 @@ def detect_jetson_model():
             {"id": 3, "name": "10W"}
         ]
     elif "nano" in HOSTNAME.lower():
-        model_name = "Jetson Nano"
+        model_name = "Nono-Jetson_Nano"
         dev_id = "jetson_nano"
         modes = [
             {"id": 0, "name": "10W MAXN"},
@@ -100,6 +100,46 @@ def detect_jetson_model():
 DEVICE_ID, DEVICE_NAME, AVAILABLE_POWER_MODES = detect_jetson_model()
 PORT = int(os.environ.get("AGENT_PORT", 9100))
 BEACON_PORT = 9102
+
+# -------------------------------------------------------------
+# CPU 精確動態負載取樣器 (基於 /proc/stat 差值，防止卡死 100%)
+# -------------------------------------------------------------
+_last_cpu_idle = 0
+_last_cpu_total = 0
+_current_cpu_percent = 8.0
+
+def update_cpu_percent():
+    global _last_cpu_idle, _last_cpu_total, _current_cpu_percent
+    try:
+        if HAS_PSUTIL:
+            val = psutil.cpu_percent(interval=None)
+            if 0 < val <= 100:
+                _current_cpu_percent = val
+                return _current_cpu_percent
+
+        with open("/proc/stat", "r") as f:
+            line = f.readline()
+        if line.startswith("cpu "):
+            fields = [float(x) for x in line.split()[1:]]
+            idle = fields[3] + (fields[4] if len(fields) > 4 else 0)
+            total = sum(fields)
+            if _last_cpu_total > 0:
+                delta_total = max(1.0, total - _last_cpu_total)
+                delta_idle = max(0.0, idle - _last_cpu_idle)
+                usage = (1.0 - (delta_idle / delta_total)) * 100.0
+                _current_cpu_percent = min(100.0, max(0.0, round(usage, 1)))
+            _last_cpu_idle = idle
+            _last_cpu_total = total
+    except Exception:
+        pass
+    return _current_cpu_percent
+
+def cpu_sampler_loop():
+    while True:
+        update_cpu_percent()
+        time.sleep(1)
+
+threading.Thread(target=cpu_sampler_loop, daemon=True).start()
 
 # -------------------------------------------------------------
 # 網路即時傳輸率與波動歷史追蹤器
@@ -192,17 +232,6 @@ def get_network_metrics():
             "total_tx_gb": round(tx / (1024**3), 2)
         }
 
-def get_cpu_load():
-    """無 psutil 時讀取系統負載百分比"""
-    try:
-        with open("/proc/loadavg", "r") as f:
-            parts = f.read().split()
-            load1 = float(parts[0])
-            cores = os.cpu_count() or 4
-            return min(100.0, round((load1 / cores) * 100, 1))
-    except Exception:
-        return 0.0
-
 def get_mem_info():
     """無 psutil 時讀取記憶體資訊"""
     try:
@@ -235,7 +264,7 @@ def get_disk_percent(path="/"):
         return 0.0
 
 def scan_storage_devices():
-    """動態掃描所有 PCIe NVMe SSD 與 SATA HDD"""
+    """動態掃描所有 PCIe NVMe SSD 與 SATA HDD (僅統計真正實體外接擴充硬碟)"""
     disks = []
     total_ssd_bytes = 0
     total_hdd_bytes = 0
@@ -243,24 +272,30 @@ def scan_storage_devices():
     used_hdd_bytes = 0
 
     try:
+        # 使用廣泛支援的通用選項，避免舊版 Ubuntu 18.04 lsblk 崩潰
         res = subprocess.run(
-            ["lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,FSTYPE,MODEL,ROTA,TRAN,SERIAL"],
+            ["lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,FSTYPE,MODEL,ROTA"],
             capture_output=True, text=True, timeout=2
         )
         if res.returncode == 0:
             data = json.loads(res.stdout)
             for dev in data.get("blockdevices", []):
-                if dev.get("type") in ("loop", "rom"):
+                name = dev.get("name", "")
+                # 排除 loop、光碟與 eMMC/SD 系統卡 (mmcblk)
+                if dev.get("type") in ("loop", "rom") or name.startswith("mmcblk") or name.startswith("loop"):
                     continue
 
-                name = dev.get("name", "")
                 size = dev.get("size", 0)
                 rota = dev.get("rota", 1)
-                tran = (dev.get("tran") or "").lower()
                 model = (dev.get("model") or "").strip()
 
-                is_ssd = (tran == "nvme") or (rota == 0) or ("ssd" in model.lower()) or ("nvme" in name)
-                drive_type = "NVMe SSD" if tran == "nvme" or "nvme" in name else ("SATA SSD" if is_ssd else "SATA HDD")
+                is_nvme = "nvme" in name.lower() or "nvme" in model.lower()
+                is_ssd = is_nvme or (rota == 0) or ("ssd" in model.lower())
+                drive_type = "NVMe SSD" if is_nvme else ("SATA SSD" if is_ssd else "SATA HDD")
+
+                # 只納入大於 10GB 的實體儲存碟
+                if size < 10 * (1024**3):
+                    continue
 
                 partitions = []
                 dev_used = 0
@@ -312,13 +347,16 @@ def scan_storage_devices():
                     "model": model or f"Storage ({name})",
                     "drive_type": drive_type,
                     "is_ssd": is_ssd,
-                    "interface": tran.upper() or "PCIE/SATA",
+                    "interface": "NVME" if is_nvme else "SATA",
                     "total_gb": round(size / (1024**3), 2),
                     "used_gb": round(dev_used / (1024**3), 2),
                     "partitions": partitions
                 })
     except Exception:
-        # Mock 示範資料 (測試環境或無實體磁碟時)
+        pass
+
+    # 若在非 Linux 測試環境 (例如 Windows 自動化測試) 且無磁碟時提供示範
+    if not disks and (sys.platform == "win32" or os.environ.get("TEST_MOCK_STORAGE")):
         disks = [
             {
                 "name": "nvme0n1",
@@ -380,6 +418,14 @@ def udp_beacon_loop():
 
 threading.Thread(target=udp_beacon_loop, daemon=True).start()
 
+def parse_temp_val(val):
+    """解析溫度回傳值，防止 jtop 回傳字典物件 (如 {'temp': 34.5, 'online': True}) 破壞格式"""
+    if isinstance(val, dict):
+        return float(val.get('temp', 0))
+    elif isinstance(val, (int, float)):
+        return float(val)
+    return 0.0
+
 def get_status():
     """回報動態硬體指標、可用功耗模式、CPU、RAM 與即時網路傳輸波動"""
     data = {
@@ -390,17 +436,17 @@ def get_status():
         "capabilities": ["gpu", "power_modes", "pcie_nas"],
         "available_power_modes": AVAILABLE_POWER_MODES,
         "gpu_util": 0,
-        "temp_c": 0,
-        "power_w": 0,
+        "temp_c": 0.0,
+        "power_w": 0.0,
         "fan_speed": 0,
         "nvpmodel": "MAXN",
+        "cpu_percent": _current_cpu_percent,
         "network": get_network_metrics()
     }
 
-    # CPU 與 記憶體指標
+    # 記憶體與磁碟
     if HAS_PSUTIL:
         try:
-            data["cpu_percent"] = psutil.cpu_percent(interval=None)
             mem = psutil.virtual_memory()
             data["memory"] = {
                 "total_gb": round(mem.total / (1024**3), 2),
@@ -409,11 +455,9 @@ def get_status():
             }
             data["disk_percent"] = psutil.disk_usage("/").percent
         except Exception:
-            data["cpu_percent"] = 10.0
             data["memory"] = {"total_gb": 4.0, "used_gb": 1.2, "percent": 30.0}
             data["disk_percent"] = 25.0
     else:
-        data["cpu_percent"] = get_cpu_load()
         data["memory"] = get_mem_info()
         data["disk_percent"] = get_disk_percent("/")
 
@@ -422,8 +466,17 @@ def get_status():
             with jtop() as jetson:
                 if jetson.ok():
                     data["gpu_util"] = jetson.stats.get('GPU', 0)
+                    
+                    # 精確提取溫度數值
                     temps = jetson.temperature
-                    data["temp_c"] = temps.get('GPU', temps.get('CPU', 0))
+                    raw_temp = temps.get('GPU', temps.get('CPU', 0))
+                    data["temp_c"] = round(parse_temp_val(raw_temp), 1)
+
+                    # 從 jtop 計算所有核心真實平均 CPU 負載
+                    cpu_vals = [jetson.stats[k] for k in jetson.stats if k.startswith('CPU') and isinstance(jetson.stats[k], (int, float))]
+                    if cpu_vals:
+                        data["cpu_percent"] = round(sum(cpu_vals) / len(cpu_vals), 1)
+
                     if 'tot' in jetson.power:
                         data["power_w"] = round(jetson.power['tot']['power'] / 1000.0, 1)
                     data["fan_speed"] = jetson.fan.get('speed', 0) if hasattr(jetson, 'fan') else 0
@@ -434,14 +487,15 @@ def get_status():
             pass
 
     # 無 jtop 時從 Linux sysfs 讀取溫度與 GPU 負載
-    for temp_p in ["/sys/devices/virtual/thermal/thermal_zone0/temp", "/sys/class/thermal/thermal_zone0/temp"]:
-        if os.path.exists(temp_p):
-            try:
-                with open(temp_p, "r") as f:
-                    data["temp_c"] = round(int(f.read().strip()) / 1000.0, 1)
-                    break
-            except Exception:
-                pass
+    if data["temp_c"] == 0.0:
+        for temp_p in ["/sys/devices/virtual/thermal/thermal_zone0/temp", "/sys/class/thermal/thermal_zone0/temp"]:
+            if os.path.exists(temp_p):
+                try:
+                    with open(temp_p, "r") as f:
+                        data["temp_c"] = round(int(f.read().strip()) / 1000.0, 1)
+                        break
+                except Exception:
+                    pass
 
     gpu_load_path = "/sys/devices/gpu.0/load"
     if os.path.exists(gpu_load_path):

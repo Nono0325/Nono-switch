@@ -120,16 +120,44 @@ def get_network_metrics():
             "total_tx_gb": round(tx / (1024**3), 2)
         }
 
-def get_cpu_load():
-    """無 psutil 時讀取系統負載百分比"""
+_last_cpu_idle = 0
+_last_cpu_total = 0
+_current_cpu_percent = 5.0
+
+def update_cpu_percent():
+    global _last_cpu_idle, _last_cpu_total, _current_cpu_percent
     try:
-        with open("/proc/loadavg", "r") as f:
-            parts = f.read().split()
-            load1 = float(parts[0])
-            cores = os.cpu_count() or 4
-            return min(100.0, round((load1 / cores) * 100, 1))
+        if HAS_PSUTIL:
+            val = psutil.cpu_percent(interval=None)
+            if 0 < val <= 100:
+                _current_cpu_percent = val
+                return _current_cpu_percent
+        with open("/proc/stat", "r") as f:
+            line = f.readline()
+        if line.startswith("cpu "):
+            fields = [float(x) for x in line.split()[1:]]
+            idle = fields[3] + (fields[4] if len(fields) > 4 else 0)
+            total = sum(fields)
+            if _last_cpu_total > 0:
+                delta_total = max(1.0, total - _last_cpu_total)
+                delta_idle = max(0.0, idle - _last_cpu_idle)
+                usage = (1.0 - (delta_idle / delta_total)) * 100.0
+                _current_cpu_percent = min(100.0, max(0.0, round(usage, 1)))
+            _last_cpu_idle = idle
+            _last_cpu_total = total
     except Exception:
-        return 0.0
+        pass
+    return _current_cpu_percent
+
+def cpu_sampler_loop():
+    while True:
+        update_cpu_percent()
+        time.sleep(1)
+
+threading.Thread(target=cpu_sampler_loop, daemon=True).start()
+
+def get_cpu_load():
+    return _current_cpu_percent
 
 def get_mem_info():
     """無 psutil 時讀取記憶體資訊"""

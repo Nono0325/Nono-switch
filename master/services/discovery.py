@@ -25,14 +25,25 @@ class DeviceRegistry:
         if not dev_id:
             return
         async with self.lock:
-            existing = self.devices.get(dev_id, {})
-            # 更新或自動調整 IP 與特徵
+            # IP 智慧綁定: 若發現的 IP 屬於已設定的種子設備，自動繼承其專屬名稱與 SSH 認證配置
+            target_id = dev_id
+            for cid, cdev in self.devices.items():
+                if cdev.get("ip") and cdev.get("ip") == info.get("ip"):
+                    target_id = cid
+                    info["name"] = cdev.get("name", info.get("name"))
+                    if "ssh_user" in cdev:
+                        info["ssh_user"] = cdev["ssh_user"]
+                    if "ssh_pass" in cdev:
+                        info["ssh_pass"] = cdev["ssh_pass"]
+                    break
+
+            existing = self.devices.get(target_id, {})
+            info["id"] = target_id
             info["last_seen"] = time.time()
             info["online"] = True
-            # 合併原有動態指標
             info["metrics"] = existing.get("metrics", {})
-            self.devices[dev_id] = info
-            logger.info(f"[自動發現] 註冊/更新設備: {info.get('name')} ({dev_id}) @ {info.get('ip')}:{info.get('port')}")
+            self.devices[target_id] = {**existing, **info}
+            logger.info(f"[自動發現] 註冊/更新設備: {self.devices[target_id].get('name')} ({target_id}) @ {info.get('ip')}:{info.get('port')}")
 
     async def add_or_update(self, info: dict):
         dev_id = info.get("id")
