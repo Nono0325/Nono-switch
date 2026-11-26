@@ -238,7 +238,18 @@ async def run_all_tests():
                     r_scan = client_master.post("/api/discovery/scan?subnet=192.168.1")
                     record_test("Master API: /api/discovery/scan", r_scan.status_code == 200 and r_scan.json().get("status") == "scanning", "局域網背景掃描觸發正常")
 
-                # 6. 前端靜態網頁託管驗證
+                # 6. 系統版本與一鍵更新 API
+                r_ver = client_master.get("/api/system/version")
+                ver_data = r_ver.json() if r_ver.status_code == 200 else {}
+                record_test("Master API: /api/system/version", r_ver.status_code == 200 and "commit" in ver_data,
+                            f"Git 版本正常: {ver_data.get('commit')} (分支: {ver_data.get('branch')})")
+
+                r_upd = client_master.post("/api/system/update")
+                upd_data = r_upd.json() if r_upd.status_code == 200 else {}
+                record_test("Master API: /api/system/update", r_upd.status_code == 200 and upd_data.get("status") == "success",
+                            f"一鍵更新介面調用正常: {upd_data.get('message')}")
+
+                # 7. 前端靜態網頁託管驗證
                 r_ui = client_master.get("/")
                 record_test("前端 Web 儀表板託管 (index.html)", r_ui.status_code == 200 and "RACK MASTER" in r_ui.text,
                             f"首頁載入成功 (檔案大小: {len(r_ui.text)} 字元，包含 Vue 3、Tailwind、xterm.js)")

@@ -11,6 +11,41 @@
 
 ---
 
+## ⚡ 快速安裝與一鍵更新
+
+### 1. 一行指令全新安裝 (One-line Install)
+在任何全新或乾淨的 Raspberry Pi / Debian / Ubuntu 終端機中執行以下指令，系統將全自動安裝相依套件、建立 Python 虛擬環境、拉取最新代碼並註冊為開機自啟 systemd 服務：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install.sh | bash
+```
+
+安裝完成後終端機將自動顯示區網訪問網址，例如：`http://192.168.50.105:8080/`
+
+---
+
+### 2. 一鍵更新系統 (One-click Update)
+
+#### 方式 A：終端機一行指令更新
+在主機終端機中隨時執行以下指令，將**安全保留您原有的設備設定 (`config.yaml`)**，自動同步 GitHub 最新程式碼、更新依賴並平滑重啟服務：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/update.sh | bash
+```
+
+或者進入專案目錄直接執行：
+```bash
+cd ~/rack-master && bash update.sh
+```
+
+#### 方式 B：Web 儀表板一鍵線上更新
+1. 打開瀏覽器進入控制中心：`http://192.168.50.105:8080/`
+2. 切換至頂部 **`⚙️ 系統設定`** 標籤頁。
+3. 滾動至下方 **「🚀 系統維護、版本與一鍵線上更新」** 區塊。
+4. 點擊 **`🚀 一鍵線上更新系統`** 按鈕，系統將自動從 GitHub 拉取最新版本、熱重啟服務並在倒數後自動重新整理頁面！
+
+---
+
 ## 專案目錄結構
 
 ```text

@@ -1,4 +1,8 @@
 import os
+import sys
+import subprocess
+import platform
+import logging
 import asyncio
 import yaml
 import httpx
@@ -7,6 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse
 import uvicorn
+
+logger = logging.getLogger("RackMaster.Main")
 
 from services.gpio_controller import GPIOController
 from services.discovery import DeviceRegistry, DiscoveryService
@@ -356,6 +362,73 @@ async def save_services(payload: dict):
 
     save_config(config)
     return {"status": "success", "message": "基礎服務設定已更新並立即套用"}
+
+@app.get("/api/system/version")
+async def get_system_version():
+    """獲取當前系統 Git 版本與 Commit 資訊"""
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    commit = "latest"
+    commit_date = ""
+    commit_msg = "Rack Master Controller"
+    branch = "main"
+    try:
+        res = subprocess.run(
+            ["git", "log", "-1", "--format=%h|%cd|%s", "--date=short"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=3
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            parts = res.stdout.strip().split("|", 2)
+            commit = parts[0]
+            if len(parts) > 1: commit_date = parts[1]
+            if len(parts) > 2: commit_msg = parts[2]
+            
+        b_res = subprocess.run(
+            ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            timeout=2
+        )
+        if b_res.returncode == 0 and b_res.stdout.strip():
+            branch = b_res.stdout.strip()
+    except Exception as e:
+        logger.warning(f"Failed to get git version: {e}")
+
+    return {
+        "commit": commit,
+        "date": commit_date,
+        "message": commit_msg,
+        "branch": branch,
+        "repo_url": "https://github.com/Nono0325/Nono-switch",
+        "install_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install.sh | bash",
+        "update_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/update.sh | bash"
+    }
+
+@app.post("/api/system/update")
+async def trigger_system_update():
+    """觸發系統一鍵更新 (Git Pull + 依賴更新 + 服務平滑重啟)"""
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    update_script = os.path.join(repo_root, "update.sh")
+    
+    if os.path.exists(update_script) and platform.system().lower() != "windows":
+        cmd = f"nohup bash '{update_script}' > /tmp/rack_master_update.log 2>&1 &"
+        subprocess.Popen(cmd, shell=True, cwd=repo_root)
+        return {
+            "status": "success",
+            "message": "已成功觸發一鍵自動化更新！服務將在數秒內拉取最新版本並重新啟動。"
+        }
+    else:
+        try:
+            res = subprocess.run(["git", "pull", "origin", "main"], cwd=repo_root, capture_output=True, text=True, timeout=15)
+            return {
+                "status": "success",
+                "message": f"代碼已拉取更新: {res.stdout.strip() or '已是最新版'}"
+            }
+        except Exception as e:
+            return {"status": "error", "detail": str(e)}
 
 static_dir = os.path.join(os.path.dirname(__file__), "static")
 if os.path.exists(static_dir):
