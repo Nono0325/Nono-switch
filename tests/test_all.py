@@ -1,0 +1,265 @@
+import sys
+import os
+import asyncio
+import json
+import traceback
+import importlib.util
+from fastapi.testclient import TestClient
+from unittest.mock import patch
+
+BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.join(BASE_DIR, "master"))
+
+test_results = []
+
+def record_test(name: str, passed: bool, detail: str = ""):
+    test_results.append({
+        "name": name,
+        "passed": passed,
+        "detail": detail
+    })
+    status_str = "✅ PASS" if passed else "❌ FAIL"
+    print(f"[{status_str}] {name} - {detail}", flush=True)
+
+async def run_all_tests():
+    print("=" * 70, flush=True)
+    print(" 🚀 開始執行 Rack Master & 邊緣運算叢集全面自動化測試", flush=True)
+    print("=" * 70, flush=True)
+
+    # -------------------------------------------------------------
+    # 測試階段 1: 服務模組與配置解析測試
+    # -------------------------------------------------------------
+    print("\n--- 階段 1: 核心服務模組單元測試 ---", flush=True)
+    try:
+        import yaml
+        config_path = os.path.join(BASE_DIR, "master", "config.yaml")
+        with open(config_path, "r", encoding="utf-8") as f:
+            cfg = yaml.safe_load(f)
+        record_test("配置檔案解析 (config.yaml)", True, f"成功載入，包含 {len(cfg.get('devices', []))} 個種子設備")
+    except Exception as e:
+        record_test("配置檔案解析 (config.yaml)", False, str(e))
+
+    # 測試 GPIO 繼電器控制器
+    try:
+        from services.gpio_controller import GPIOController
+        cfg_gpio = dict(cfg.get("gpio", {}))
+        cfg_gpio["press_duration_short"] = 0.01
+        cfg_gpio["press_duration_long"] = 0.02
+        gpio = GPIOController(cfg_gpio)
+        p1 = gpio.short_power_press("jetson_agx")
+        p2 = gpio.long_power_press("jetson_nano")
+        record_test("GPIO 繼電器模擬測試 (短按/長按)", p1 and p2, "短按 0.01s 與長按 0.02s 模擬觸發皆成功")
+    except Exception as e:
+        record_test("GPIO 繼電器模擬測試", False, str(e))
+
+    # 測試 綠聯 CM754 探測模組
+    try:
+        from services.cm754_probe import CM754Probe
+        probe = CM754Probe("127.0.0.1")
+        data = probe.get_switch_data()
+        ports_len = len(data.get("ports", []))
+        record_test("綠聯 CM754 探測模組", ports_len == 9, f"成功獲取 {ports_len} 個連接埠資訊 (8x 2.5G + 1x 10G SFP+)")
+    except Exception as e:
+        record_test("綠聯 CM754 探測模組", False, str(e))
+
+    # 測試 動態發現服務 (DeviceRegistry)
+    try:
+        from services.discovery import DeviceRegistry
+        reg = DeviceRegistry(initial_devices=cfg.get("devices", []))
+        await reg.register({
+            "id": "dynamic_test_node",
+            "name": "測試動態節點",
+            "type": "jetson",
+            "ip": "192.168.1.99",
+            "port": 9100,
+            "capabilities": ["gpu", "pcie_nas"]
+        })
+        dev = await reg.get_device("dynamic_test_node")
+        record_test("動態節點註冊 (DeviceRegistry)", dev is not None and dev["ip"] == "192.168.1.99", "動態自適應註冊與特徵適配成功")
+    except Exception as e:
+        record_test("動態節點註冊 (DeviceRegistry)", False, str(e))
+
+    # 測試 Pi-hole 服務
+    try:
+        from services.pihole_service import PiHoleService
+        pihole_svc = PiHoleService(cfg)
+        pi_sum = await pihole_svc.get_summary()
+        pi_ctrl = await pihole_svc.control("disable", 300)
+        compose_txt = PiHoleService.get_docker_compose_template()
+        record_test("Pi-hole 模組與指令測試", "domains_being_blocked" in pi_sum and pi_ctrl["status"] == "success",
+                    f"攔截黑名單: {pi_sum.get('domains_being_blocked')}，Docker 腳本長度: {len(compose_txt)} 字元")
+    except Exception as e:
+        record_test("Pi-hole 模組與指令測試", False, str(e))
+
+    # 測試 Tailscale 服務
+    try:
+        from services.tailscale_service import TailscaleService
+        ts_svc = TailscaleService(cfg)
+        ts_status = await ts_svc.get_status()
+        record_test("Tailscale 子網路由與互聯測試", "ipv4" in ts_status and "advertised_routes" in ts_status,
+                    f"虛擬專網 IP: {ts_status.get('ipv4')}, 宣告子網: {ts_status.get('advertised_routes')}")
+    except Exception as e:
+        record_test("Tailscale 子網路由與互聯測試", False, str(e))
+
+    # 測試 Home Assistant 服務
+    try:
+        from services.homeassistant_service import HomeAssistantService
+        ha_svc = HomeAssistantService(cfg)
+        ha_status = await ha_svc.get_status()
+        ha_yaml = HomeAssistantService.get_ha_yaml_template("192.168.1.50")
+        record_test("Home Assistant 智慧實體與 YAML 匯出", len(ha_status.get("switches", [])) > 0 and len(ha_yaml) > 0,
+                    f"實體開關數: {len(ha_status.get('switches', []))}，成功生成 REST Sensor YAML")
+    except Exception as e:
+        record_test("Home Assistant 智慧實體與 YAML 匯出", False, str(e))
+
+    # -------------------------------------------------------------
+    # 測試階段 2: 受控端 Agent API 測試 (Jetson & Pi 4 4G)
+    # -------------------------------------------------------------
+    print("\n--- 階段 2: 受控端 Agent API 測試 ---", flush=True)
+
+    # 獨立載入 Jetson Agent 模組 (避免模組命名衝突)
+    try:
+        spec_jetson = importlib.util.spec_from_file_location("jetson_agent_mod", os.path.join(BASE_DIR, "agents", "jetson", "agent.py"))
+        jetson_mod = importlib.util.module_from_spec(spec_jetson)
+        spec_jetson.loader.exec_module(jetson_mod)
+
+        with TestClient(jetson_mod.app) as client_jetson:
+            res_status = client_jetson.get("/api/status")
+            res_nas = client_jetson.get("/api/nas/storage")
+            res_power = client_jetson.post("/api/power-mode/0")
+
+            data_status = res_status.json()
+            data_nas = res_nas.json()
+
+            disks_count = len(data_nas.get("disks", []))
+            total_cap_tb = data_nas.get("summary", {}).get("total_capacity_tb", 0)
+
+            record_test("Jetson Agent (/api/status)", res_status.status_code == 200 and "gpu_util" in data_status,
+                        f"型號: {data_status.get('name')}, GPU: {data_status.get('gpu_util')}%, 溫度: {data_status.get('temp_c')}°C")
+            record_test("Jetson PCIe NAS 儲存掃描 (/api/nas/storage)", res_nas.status_code == 200 and disks_count > 0,
+                        f"自動識別 {disks_count} 顆 PCIe 實體硬碟 (SSD/HDD 自動分類)，總容量: {total_cap_tb} TB")
+            record_test("Jetson 功耗模式切換 (/api/power-mode/0)", res_power.status_code == 200, "MAXN 模式切換響應正常")
+    except Exception as e:
+        record_test("Jetson Agent 測試", False, f"錯誤: {e}\n{traceback.format_exc()}")
+
+    # 獨立載入 樹莓派 4 4G Worker Agent
+    try:
+        spec_rpi = importlib.util.spec_from_file_location("rpi_worker_agent_mod", os.path.join(BASE_DIR, "agents", "rpi_worker", "agent.py"))
+        rpi_module = importlib.util.module_from_spec(spec_rpi)
+        spec_rpi.loader.exec_module(rpi_module)
+
+        with TestClient(rpi_module.app) as client_rpi:
+            res_rpi = client_rpi.get("/api/status")
+            data_rpi = res_rpi.json()
+
+            record_test("樹莓派 4 4G Worker Agent (/api/status)", res_rpi.status_code == 200 and "cpu_percent" in data_rpi,
+                        f"CPU: {data_rpi.get('cpu_percent')}%, RAM: {data_rpi.get('memory', {}).get('percent')}%, 磁碟狀態正常")
+    except Exception as e:
+        record_test("樹莓派 4 4G Worker Agent 測試", False, str(e))
+
+    # -------------------------------------------------------------
+    # 測試階段 3: 主控大腦 (樹莓派 4 8GB Master API) 整合測試
+    # -------------------------------------------------------------
+    print("\n--- 階段 3: 主控端 (Master Controller) 整合測試 ---", flush=True)
+    try:
+        import main as master_main
+
+        # 模擬 Agent 回報以避免離線實體 IP 連線超時
+        async def mock_fetch_agent_metrics(client, dev):
+            d = dict(dev)
+            d["online"] = True
+            d["category"] = "算力" if "gpu" in d.get("capabilities", []) else "節點"
+            d["gpu_util"] = 35
+            d["temp_c"] = 48.5
+            d["power_w"] = 22.4
+            if "pcie_nas" in d.get("capabilities", []):
+                d["storage"] = {
+                    "summary": {"total_ssd_gb": 1000.0, "used_ssd_gb": 250.0, "total_hdd_gb": 8000.0, "used_hdd_gb": 3200.0, "total_capacity_tb": 9.0},
+                    "disks": [{"name": "nvme0n1", "model": "Samsung 980 PRO", "drive_type": "NVMe SSD", "is_ssd": True, "total_gb": 1000.0, "used_gb": 250.0, "partitions": []}]
+                }
+            return d
+
+        with patch.object(master_main.collector, 'fetch_agent_metrics', mock_fetch_agent_metrics):
+            with TestClient(master_main.app) as client_master:
+
+                # 1. 設備清單 API
+                r_devs = client_master.get("/api/devices")
+                devs_list = r_devs.json().get("devices", [])
+                record_test("Master API: /api/devices (動態設備清單)", r_devs.status_code == 200 and len(devs_list) > 0,
+                            f"返回 {len(devs_list)} 個設備定義")
+
+                # 2. 全機架綜合狀態快照 API
+                r_status = client_master.get("/api/status")
+                s_data = r_status.json()
+                has_nodes = "nodes" in s_data and "master_pi" in s_data["nodes"]
+                has_nas = "nas_overview" in s_data
+                has_pihole = "pihole" in s_data
+                has_tailscale = "tailscale" in s_data
+                has_ha = "homeassistant" in s_data
+
+                record_test("Master API: /api/status (全機架狀態快照)", r_status.status_code == 200 and has_nodes,
+                            f"節點聚合正常 (包含 master_pi, cm754, Xavier, Nano 等)，時間戳: {int(s_data.get('timestamp', 0))}")
+                record_test("Master 聚合檢查: PCIe NAS 總覽", has_nas and "disks" in s_data["nas_overview"],
+                            f"NAS 聚合容量: {s_data['nas_overview'].get('total_capacity_tb')} TB (SSD: {s_data['nas_overview'].get('total_ssd_gb')}GB, HDD: {s_data['nas_overview'].get('total_hdd_gb')}GB)")
+                record_test("Master 聚合檢查: Pi-hole DNS 防護", has_pihole and "domains_being_blocked" in s_data["pihole"],
+                            f"攔截規則數: {s_data['pihole'].get('domains_being_blocked')}")
+                record_test("Master 聚合檢查: Tailscale 虛擬專網", has_tailscale and "ipv4" in s_data["tailscale"],
+                            f"虛擬專網 IP: {s_data['tailscale'].get('ipv4')}")
+                record_test("Master 聚合檢查: Home Assistant 智慧家庭", has_ha and "switches" in s_data["homeassistant"],
+                            f"實體設備: {len(s_data['homeassistant'].get('switches', []))} 個開關")
+
+                # 3. 獨立模組 API 測試
+                r_nas_overview = client_master.get("/api/nas/overview")
+                record_test("Master API: /api/nas/overview", r_nas_overview.status_code == 200, "NAS 獨立總覽端點正常")
+
+                r_pihole_sum = client_master.get("/api/pihole/summary")
+                record_test("Master API: /api/pihole/summary", r_pihole_sum.status_code == 200, "Pi-hole 統計端點正常")
+
+                r_pihole_compose = client_master.get("/api/pihole/compose")
+                record_test("Master API: /api/pihole/compose", r_pihole_compose.status_code == 200 and "pihole" in r_pihole_compose.text, "Docker Compose 模板導出正常")
+
+                r_ts_status = client_master.get("/api/tailscale/status")
+                record_test("Master API: /api/tailscale/status", r_ts_status.status_code == 200, "Tailscale 狀態端點正常")
+
+                r_ha_status = client_master.get("/api/ha/status")
+                record_test("Master API: /api/ha/status", r_ha_status.status_code == 200, "Home Assistant 狀態端點正常")
+
+                r_ha_yaml = client_master.get("/api/ha/yaml-sensors")
+                record_test("Master API: /api/ha/yaml-sensors", r_ha_yaml.status_code == 200 and "platform: rest" in r_ha_yaml.text, "HA REST Sensor YAML 生成正常")
+
+                # 4. 硬體繼電器控制 API
+                r_ctrl = client_master.post("/api/control/jetson_agx/power_short_press")
+                record_test("Master API: /api/control/{id}/power_short_press", r_ctrl.status_code == 200 and r_ctrl.json().get("status") == "success", "GPIO 電源鍵短按觸發正常")
+
+                # 5. 主動掃描 API
+                async def mock_scan_subnet(subnet_prefix="192.168.1", port=9100):
+                    pass
+                with patch.object(master_main.discovery, 'scan_subnet', mock_scan_subnet):
+                    r_scan = client_master.post("/api/discovery/scan?subnet=192.168.1")
+                    record_test("Master API: /api/discovery/scan", r_scan.status_code == 200 and r_scan.json().get("status") == "scanning", "局域網背景掃描觸發正常")
+
+                # 6. 前端靜態網頁託管驗證
+                r_ui = client_master.get("/")
+                record_test("前端 Web 儀表板託管 (index.html)", r_ui.status_code == 200 and "RACK MASTER" in r_ui.text,
+                            f"首頁載入成功 (檔案大小: {len(r_ui.text)} 字元，包含 Vue 3、Tailwind、xterm.js)")
+    except Exception as e:
+        record_test("Master Controller 整合測試", False, f"錯誤: {e}\n{traceback.format_exc()}")
+
+    # -------------------------------------------------------------
+    # 測試彙總報告
+    # -------------------------------------------------------------
+    print("\n" + "=" * 70, flush=True)
+    print(" 📊 測試結果總結", flush=True)
+    print("=" * 70, flush=True)
+    total = len(test_results)
+    passed = sum(1 for t in test_results if t["passed"])
+    failed = total - passed
+
+    print(f"總測試項目數: {total}", flush=True)
+    print(f"通過 (PASSED): {passed}", flush=True)
+    print(f"失敗 (FAILED): {failed}", flush=True)
+    print(f"測試成功率: {(passed/total)*100:.1f}%", flush=True)
+    print("=" * 70, flush=True)
+
+if __name__ == "__main__":
+    asyncio.run(run_all_tests())

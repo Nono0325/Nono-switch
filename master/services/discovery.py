@@ -1,0 +1,140 @@
+import asyncio
+import socket
+import json
+import logging
+import time
+import httpx
+
+logger = logging.getLogger("RackMaster.Discovery")
+
+class DeviceRegistry:
+    """動態設備註冊表 (支援動態發現、自動適配、免寫死 IP)"""
+    def __init__(self, initial_devices: list = None):
+        # 內存動態設備列表: id -> device_info
+        self.devices = {}
+        self.lock = asyncio.Lock()
+        if initial_devices:
+            for d in initial_devices:
+                dev_copy = dict(d)
+                dev_copy["online"] = False
+                dev_copy["last_seen"] = time.time()
+                self.devices[dev_copy["id"]] = dev_copy
+
+    async def register(self, info: dict):
+        dev_id = info.get("id")
+        if not dev_id:
+            return
+        async with self.lock:
+            existing = self.devices.get(dev_id, {})
+            # 更新或自動調整 IP 與特徵
+            info["last_seen"] = time.time()
+            info["online"] = True
+            # 合併原有動態指標
+            info["metrics"] = existing.get("metrics", {})
+            self.devices[dev_id] = info
+            logger.info(f"[自動發現] 註冊/更新設備: {info.get('name')} ({dev_id}) @ {info.get('ip')}:{info.get('port')}")
+
+    async def add_or_update(self, info: dict):
+        dev_id = info.get("id")
+        if not dev_id:
+            return
+        async with self.lock:
+            existing = self.devices.get(dev_id, {})
+            merged = {**existing, **info}
+            merged["last_seen"] = time.time()
+            self.devices[dev_id] = merged
+            logger.info(f"[手動設定] 儲存/更新設備: {merged.get('name')} ({dev_id}) @ {merged.get('ip')}:{merged.get('port')}")
+
+    async def remove_device(self, dev_id: str):
+        async with self.lock:
+            if dev_id in self.devices:
+                del self.devices[dev_id]
+                logger.info(f"[手動設定] 移除設備: {dev_id}")
+
+    async def get_all_devices(self):
+        async with self.lock:
+            return list(self.devices.values())
+
+    async def get_device(self, dev_id: str):
+        async with self.lock:
+            return self.devices.get(dev_id)
+
+    async def update_metrics(self, dev_id: str, metrics: dict):
+        async with self.lock:
+            if dev_id in self.devices:
+                self.devices[dev_id]["metrics"] = metrics
+                self.devices[dev_id]["last_seen"] = time.time()
+                self.devices[dev_id]["online"] = metrics.get("online", True)
+
+    async def prune_stale(self, timeout_secs: float = 30.0):
+        """將超過超時時間未通訊的動態設備標記為離線"""
+        now = time.time()
+        async with self.lock:
+            for dev_id, dev in self.devices.items():
+                if dev.get("type") != "master" and (now - dev.get("last_seen", 0)) > timeout_secs:
+                    dev["online"] = False
+                    if "metrics" in dev:
+                        dev["metrics"]["online"] = False
+
+class DiscoveryService:
+    def __init__(self, registry: DeviceRegistry, broadcast_port: int = 9102):
+        self.registry = registry
+        self.broadcast_port = broadcast_port
+        self.running = False
+
+    async def start_udp_listener(self):
+        """啟動 UDP 廣播監聽器，接收來自受控端 Agent 的自動回報 Beacon"""
+        self.running = True
+        loop = asyncio.get_running_loop()
+        
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        try:
+            sock.bind(("", self.broadcast_port))
+            sock.setblocking(False)
+            logger.info(f"UDP 自動發現監聽器已在 0.0.0.0:{self.broadcast_port} 啟動")
+        except Exception as e:
+            logger.error(f"UDP 監聽綁定失敗: {e}")
+            return
+
+        while self.running:
+            try:
+                data, addr = await loop.sock_recvfrom(sock, 4096)
+                msg = json.loads(data.decode("utf-8"))
+                # 如果訊息中沒帶 IP，則取 UDP 來源 IP
+                if not msg.get("ip"):
+                    msg["ip"] = addr[0]
+                await self.registry.register(msg)
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                await asyncio.sleep(0.5)
+
+    async def scan_subnet(self, subnet_prefix: str = "192.168.1", port: int = 9100):
+        """主動非同步掃描局域網 1~254，探測未主動廣播的 Agent"""
+        logger.info(f"開始掃描網段: {subnet_prefix}.1 ~ 254 (Port: {port})...")
+        
+        async def check_host(ip: str):
+            url = f"http://{ip}:{port}/api/status"
+            try:
+                async with httpx.AsyncClient(timeout=0.6) as client:
+                    res = await client.get(url)
+                    if res.status_code == 200:
+                        data = res.json()
+                        dev_id = data.get("id", f"node_{ip.replace('.', '_')}")
+                        info = {
+                            "id": dev_id,
+                            "name": data.get("name", f"Node ({ip})"),
+                            "type": data.get("type", "generic"),
+                            "ip": ip,
+                            "port": port,
+                            "capabilities": data.get("capabilities", [])
+                        }
+                        await self.registry.register(info)
+            except Exception:
+                pass
+
+        tasks = [check_host(f"{subnet_prefix}.{i}") for i in range(1, 255)]
+        await asyncio.gather(*tasks)
+        logger.info("局域網掃描完成")

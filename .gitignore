@@ -1,0 +1,45 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Pytest & tests
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Environments
+.env
+.venv
+env/
+venv/
+ENV/
+
+# Temporary debug & capture scripts
+capture_*.py
+check_*.py
+debug_*.py
+extract_*.py
+probe_*.py
+fix_*.py
+inspect_*.py
+test_chrome_debug.py
+test_dom.py
+test_local_dom.py
+test_ha_auth.py
+test_ha_service.py
+test_settings_api.py
+take_final_shot.py
+create_long_token.py
+ha_long_token.txt
+
+# Media and screenshots
+*.png
+*.jpg
+*.jpeg
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

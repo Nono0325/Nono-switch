@@ -1,0 +1,14 @@
+[Unit]
+Description=Jetson Rack Lightweight Agent
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/jetson/agents/jetson
+ExecStart=/usr/bin/python3 agent.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

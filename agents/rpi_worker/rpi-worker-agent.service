@@ -1,0 +1,14 @@
+[Unit]
+Description=Raspberry Pi 4 Worker Lightweight Agent
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/home/pi/agents/rpi_worker
+ExecStart=/usr/bin/python3 agent.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
