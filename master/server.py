@@ -321,6 +321,10 @@ session bpp:i:32
             "message": commit_msg,
             "branch": branch,
             "repo_url": "https://github.com/Nono0325/Nono-switch",
+            "install_master_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install.sh | bash",
+            "update_master_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/update.sh | bash",
+            "install_agent_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install-agent.sh | bash",
+            "update_agent_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/update-agent.sh | bash",
             "install_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install.sh | bash",
             "update_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/update.sh | bash"
         }

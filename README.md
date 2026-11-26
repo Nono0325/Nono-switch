@@ -13,8 +13,8 @@
 
 ## ⚡ 快速安裝與一鍵更新
 
-### 1. 一行指令全新安裝 (One-line Install)
-在任何全新或乾淨的 Raspberry Pi / Debian / Ubuntu 終端機中執行以下指令，系統將全自動安裝相依套件、建立 Python 虛擬環境、拉取最新代碼並註冊為開機自啟 systemd 服務：
+### 1. 💻 控制端 / 中控主機 (Master) 一行指令安裝
+在樹莓派 4（或任何 Debian / Ubuntu 主機）終端機中執行以下指令，系統將全自動安裝主控端相依套件、建立 Python 虛擬環境、拉取最新代碼並註冊為開機自啟 `rack-master.service`：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install.sh | bash
@@ -24,27 +24,29 @@ curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install.s
 
 ---
 
-### 2. 一鍵更新系統 (One-click Update)
-
-#### 方式 A：終端機一行指令更新
-在主機終端機中隨時執行以下指令，將**安全保留您原有的設備設定 (`config.yaml`)**，自動同步 GitHub 最新程式碼、更新依賴並平滑重啟服務：
+### 2. 🛰️ 受控端 / 運算節點 (Worker Agent) 一行指令安裝
+在任何運算節點（**NVIDIA Jetson AGX Xavier / Nano** 或**樹莓派 Worker**）終端機中執行以下指令，程式會**自動檢測硬體平台型號**，自動適配安裝對應的輕量 Agent 並註冊為開機自啟 `rack-agent.service`（自動開啟 UDP 廣播，中控端將自動發現）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/update.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install-agent.sh | bash
 ```
-
-或者進入專案目錄直接執行：
-```bash
-cd ~/rack-master && bash update.sh
-```
-
-#### 方式 B：Web 儀表板一鍵線上更新
-1. 打開瀏覽器進入控制中心：`http://192.168.50.105:8080/`
-2. 切換至頂部 **`⚙️ 系統設定`** 標籤頁。
-3. 滾動至下方 **「🚀 系統維護、版本與一鍵線上更新」** 區塊。
-4. 點擊 **`🚀 一鍵線上更新系統`** 按鈕，系統將自動從 GitHub 拉取最新版本、熱重啟服務並在倒數後自動重新整理頁面！
 
 ---
+
+### 3. 🔄 一鍵更新系統 (One-click Update)
+
+#### 🔹 控制端 (Master) 更新：
+- **終端機一行指令**（安全保留您原有的 `config.yaml` 設備設定）：
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/update.sh | bash
+  ```
+- **Web 儀表板一鍵線上更新**：進入網頁 `http://192.168.50.105:8080/` → 點選 `⚙️ 系統設定` → 點擊 `🚀 一鍵線上更新系統` 即可！
+
+#### 🔹 受控端 (Agent) 更新：
+在受控節點終端機輸入：
+```bash
+curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/update-agent.sh | bash
+```
 
 ## 專案目錄與架構分層 (伺服器與監聽完全解耦)
 
