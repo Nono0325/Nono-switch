@@ -60,6 +60,12 @@ if [ -d "venv" ] && [ -x "venv/bin/pip" ]; then
 fi
 
 echo -e "\n${BLUE}[3/3] 平滑重啟 Agent 服務...${NC}"
+CURRENT_USER="$(whoami)"
+if [ -n "$SUDO_CMD" ]; then
+    SUDOERS_FILE="/etc/sudoers.d/rack-agent"
+    $SUDO_CMD bash -c "echo '${CURRENT_USER} ALL=(ALL) NOPASSWD: /usr/sbin/nvpmodel, /usr/bin/nvpmodel, /bin/systemctl reboot, /bin/systemctl poweroff, /bin/systemctl restart rack-agent.service' > ${SUDOERS_FILE} && chmod 0440 ${SUDOERS_FILE}" 2>/dev/null || true
+fi
+$SUDO_CMD systemctl daemon-reload 2>/dev/null || true
 $SUDO_CMD systemctl restart rack-agent.service
 sleep 2
 

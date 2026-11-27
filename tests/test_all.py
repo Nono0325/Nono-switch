@@ -83,6 +83,13 @@ async def run_all_tests():
         all_ordered = await reg.get_all_devices()
         first_id = all_ordered[0]["id"] if all_ordered else ""
         record_test("動態設備清單排序 (DeviceRegistry.reorder_devices)", first_id == "dynamic_test_node", f"首位設備已重排為: {first_id}")
+
+        # 測試 IP 智慧校正 (192.168.50.253 必須為 AGX Xavier, 192.168.50.229 必須為 Nano)
+        await reg.register({"id": "wrong_nano", "ip": "192.168.50.253", "name": "ubuntu", "port": 9100})
+        dev_253 = await reg.get_device("jetson_agx")
+        record_test("Discovery 節點 IP 智慧校正 (192.168.50.253 -> AGX Xavier)",
+                    dev_253 is not None and "Xavier" in dev_253.get("name", ""),
+                    f"253 正確歸屬為: {dev_253.get('name') if dev_253 else 'None'}")
     except Exception as e:
         record_test("動態節點註冊 (DeviceRegistry)", False, str(e))
 
@@ -147,6 +154,12 @@ async def run_all_tests():
             record_test("Jetson PCIe NAS 儲存掃描 (/api/nas/storage)", res_nas.status_code == 200 and disks_count > 0,
                         f"自動識別 {disks_count} 顆 PCIe 實體硬碟 (SSD/HDD 自動分類)，總容量: {total_cap_tb} TB")
             record_test("Jetson 功耗模式切換 (/api/power-mode/0)", res_power.status_code == 200, "MAXN 模式切換響應正常")
+
+            # 測試 Xavier AGX 完整 8 組功耗模式動態適配 (不只兩個)
+            with patch.dict(os.environ, {"HOSTNAME": "ubuntu", "USER": "mark"}):
+                x_id, x_name, x_modes = jetson_mod.detect_jetson_model()
+                record_test("Jetson AGX Xavier 多檔位功耗模式適配", len(x_modes) >= 8 and x_id == "jetson_agx",
+                            f"Xavier 功耗檔位數: {len(x_modes)} 組模式 (包含: {[m['name'] for m in x_modes[:3]]}...)")
     except Exception as e:
         record_test("Jetson Agent 測試", False, f"錯誤: {e}\n{traceback.format_exc()}")
 

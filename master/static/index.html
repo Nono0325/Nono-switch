@@ -354,16 +354,25 @@
                             </div>
 
                             <!-- 動態功耗模式 -->
-                            <div v-if="dev.available_power_modes && dev.available_power_modes.length" class="mb-4 bg-slate-900/40 p-3 rounded-lg border border-slate-800">
-                                <div class="text-xs text-slate-400 mb-2 flex justify-between">
-                                    <span>功耗模式設定:</span>
-                                    <span class="text-emerald-400 font-mono font-semibold">{{ dev.nvpmodel || '讀取中' }}</span>
+                            <div v-if="dev.available_power_modes && dev.available_power_modes.length" class="mb-4 bg-slate-900/50 p-3 rounded-lg border border-slate-800">
+                                <div class="text-xs text-slate-400 mb-2.5 flex justify-between items-center">
+                                    <span class="flex items-center gap-1.5 font-semibold text-slate-300">
+                                        <span>⚡ 功耗模式設定:</span>
+                                        <span class="text-[10px] text-slate-500 font-mono">({{ dev.available_power_modes.length }} 組模式)</span>
+                                    </span>
+                                    <span class="text-xs font-mono font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
+                                        當前: {{ dev.nvpmodel || 'MAXN' }}
+                                    </span>
                                 </div>
-                                <div class="grid gap-2" :style="{ gridTemplateColumns: 'repeat(' + dev.available_power_modes.length + ', minmax(0, 1fr))' }">
+                                <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
                                     <button v-for="m in dev.available_power_modes" :key="m.id"
                                             @click="setPowerMode(dev.id, m.id)"
-                                            class="px-2 py-1 text-xs bg-slate-800 hover:bg-sky-600 rounded border border-slate-700 font-mono transition">
-                                        {{ m.name }}
+                                            class="px-2.5 py-1.5 text-xs rounded border font-mono transition text-center flex items-center justify-center gap-1.5 shadow-sm"
+                                            :class="isCurrentPowerMode(dev.nvpmodel, m)
+                                                ? 'bg-sky-600 text-white font-bold border-sky-400 ring-2 ring-sky-400/40 shadow-sky-900/50'
+                                                : 'bg-slate-800/80 hover:bg-slate-700 text-slate-300 border-slate-700 hover:text-white'">
+                                        <span v-if="isCurrentPowerMode(dev.nvpmodel, m)" class="text-[10px] text-sky-200">●</span>
+                                        <span>{{ m.name }}</span>
                                     </button>
                                 </div>
                             </div>
@@ -1864,12 +1873,39 @@
                     await fetch(`/api/control/${deviceId}/${action}`, { method: 'POST' });
                 }
 
+                function isCurrentPowerMode(activeName, mode) {
+                    if (!activeName) return mode.id === 0;
+                    const cleanActive = String(activeName).toLowerCase().replace(/mode_|_/g, ' ').trim();
+                    const cleanMode = String(mode.name).toLowerCase().replace(/mode_|_/g, ' ').trim();
+                    if (cleanActive === cleanMode) return true;
+                    if (cleanActive.includes(cleanMode) || cleanMode.includes(cleanActive)) return true;
+                    if (String(mode.id) === String(activeName)) return true;
+                    if (cleanActive.includes('maxn') && cleanMode.includes('maxn')) return true;
+                    return false;
+                }
+
                 async function setPowerMode(deviceId, modeId) {
-                    await fetch(`/api/control/${deviceId}/power_mode`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ mode_id: modeId })
-                    });
+                    // 樂觀即時更新當前狀態顯示
+                    const dev = allDevices.value.find(d => d.id === deviceId);
+                    if (dev && dev.available_power_modes) {
+                        const targetMode = dev.available_power_modes.find(m => m.id === modeId);
+                        if (targetMode) {
+                            dev.nvpmodel = targetMode.name;
+                        }
+                    }
+                    try {
+                        const res = await fetch(`/api/control/${deviceId}/power_mode`, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ mode_id: modeId })
+                        });
+                        const data = await res.json();
+                        if (data.status === 'success') {
+                            setTimeout(fetchInitialData, 1000);
+                        }
+                    } catch (e) {
+                        alert('切換功耗模式失敗: ' + e);
+                    }
                 }
 
                 function openDeviceModal(dev = null) {
@@ -2098,6 +2134,7 @@
                     triggerGpio,
                     triggerAgent,
                     setPowerMode,
+                    isCurrentPowerMode,
                     deviceModalOpen,
                     editingDeviceMode,
                     deviceForm,

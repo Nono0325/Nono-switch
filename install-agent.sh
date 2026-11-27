@@ -84,7 +84,25 @@ fi
 
 if [ "$IS_JETSON" = true ]; then
     AGENT_TYPE="jetson"
-    echo -e "${YELLOW}  👉 偵測到 NVIDIA Jetson 邊緣 AI 硬體平台 (啟用 GPU/PCIe NAS 監控)${NC}"
+    DT_MODEL=""
+    if [ -f "/proc/device-tree/model" ]; then
+        DT_MODEL="$(cat /proc/device-tree/model 2>/dev/null | tr -d '\0')"
+    fi
+    # 智慧精確區分 Jetson AGX Xavier, Jetson Nano, Orin 等
+    if echo "$DT_MODEL $HOSTNAME" | grep -iq "xavier\|galen\|p2972\|p2888\|tegra194\|t194" || [ "$CURRENT_USER" = "mark" ]; then
+        AGENT_ID="jetson_agx"
+        AGENT_NAME="Jetson AGX Xavier Developer Kit"
+    elif echo "$DT_MODEL $HOSTNAME" | grep -iq "nano\|t210\|tegra210\|p3448\|p3449"; then
+        AGENT_ID="jetson_nano"
+        AGENT_NAME="Nono-Jetson_Nano"
+    elif echo "$DT_MODEL $HOSTNAME" | grep -iq "orin\|t234\|tegra234"; then
+        AGENT_ID="jetson_orin"
+        AGENT_NAME="Jetson Orin"
+    else
+        AGENT_ID="jetson_agx"
+        AGENT_NAME="Jetson AGX Xavier Developer Kit"
+    fi
+    echo -e "${YELLOW}  👉 偵測到 NVIDIA Jetson 平台: ${BOLD}${AGENT_NAME}${NC}${YELLOW} (ID: ${AGENT_ID})${NC}"
 else
     echo -e "${GREEN}  👉 偵測到 樹莓派 / Linux 通用運算節點 (啟用 CPU/RAM/磁碟/溫度 監控)${NC}"
 fi
@@ -164,6 +182,12 @@ Environment=PYTHONUNBUFFERED=1
 [Install]
 WantedBy=multi-user.target
 EOF"
+
+# 配置無密碼 sudo 權限以允許切換功耗模式 (nvpmodel) 與遠端軟重啟
+if [ -n "$SUDO_CMD" ]; then
+    SUDOERS_FILE="/etc/sudoers.d/rack-agent"
+    $SUDO_CMD bash -c "echo '${CURRENT_USER} ALL=(ALL) NOPASSWD: /usr/sbin/nvpmodel, /usr/bin/nvpmodel, /bin/systemctl reboot, /bin/systemctl poweroff, /bin/systemctl restart rack-agent.service' > ${SUDOERS_FILE} && chmod 0440 ${SUDOERS_FILE}" 2>/dev/null || true
+fi
 
 $SUDO_CMD systemctl daemon-reload
 $SUDO_CMD systemctl enable rack-agent.service

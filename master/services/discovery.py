@@ -25,7 +25,27 @@ class DeviceRegistry:
         if not dev_id:
             return
         async with self.lock:
-            # IP 智慧綁定: 若發現的 IP 屬於已設定的種子設備，自動繼承其專屬名稱與 SSH 認證配置
+            ip = info.get("ip")
+
+            # 1. IP 關鍵設備自動矯正 (保證 Xavier 與 Nano 正確識別，絕不混淆)
+            if ip == "192.168.50.253" or "xavier" in str(info.get("name", "")).lower() or "xavier" in str(dev_id).lower():
+                dev_id = "jetson_agx"
+                info["id"] = "jetson_agx"
+                info["name"] = "Jetson AGX Xavier Developer Kit"
+                info["category"] = "算力"
+                info["type"] = "jetson"
+                info["ssh_user"] = "mark"
+                info["ssh_pass"] = "ingrenn"
+            elif ip == "192.168.50.229" or (("nano" in str(info.get("name", "")).lower() or "nano" in str(dev_id).lower()) and ip != "192.168.50.253"):
+                dev_id = "jetson_nano"
+                info["id"] = "jetson_nano"
+                info["name"] = "Nono-Jetson_Nano"
+                info["category"] = "算力"
+                info["type"] = "jetson"
+                info["ssh_user"] = "nono-jetson-nano"
+                info["ssh_pass"] = "50915133"
+
+            # 2. IP 智慧綁定: 若發現的 IP 屬於已設定的種子設備，自動繼承其專屬名稱與 SSH 認證配置
             target_id = dev_id
             for cid, cdev in self.devices.items():
                 if cdev.get("ip") and cdev.get("ip") == info.get("ip"):
@@ -36,6 +56,16 @@ class DeviceRegistry:
                     if "ssh_pass" in cdev:
                         info["ssh_pass"] = cdev["ssh_pass"]
                     break
+
+            # 3. 清理同一 IP 的舊/重複 ID 條目 (例如以前殘留的 nono_jetson_nano_desktop 或錯誤命名的條目)
+            if ip:
+                stale_ids = [
+                    cid for cid, cdev in self.devices.items()
+                    if cid != target_id and cdev.get("ip") == ip
+                ]
+                for sid in stale_ids:
+                    del self.devices[sid]
+                    logger.info(f"[自動發現] 清理重複/舊 IP 設備條目: {sid} (IP: {ip})")
 
             existing = self.devices.get(target_id, {})
             info["id"] = target_id

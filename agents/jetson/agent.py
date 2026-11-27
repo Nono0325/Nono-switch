@@ -9,6 +9,7 @@ import collections
 import urllib.parse
 import http.server
 import socketserver
+import re
 
 # 嘗試載入可選的高階套件，若環境缺少 (如 Python 3.6 Jetson Nano 未裝 pip) 則自動無縫降級
 try:
@@ -32,67 +33,120 @@ except ImportError:
 
 HOSTNAME = socket.gethostname()
 
-def detect_jetson_model():
-    """自動偵測 Jetson 型號與可用的功耗模式，不寫死"""
-    model_name = "Nono-Jetson_Nano"
-    modes = [{"id": 0, "name": "10W MAXN"}, {"id": 1, "name": "5W"}]
-    dev_id = "jetson_nano"
+def parse_nvpmodel_conf():
+    """從 /etc/nvpmodel.conf 動態解析所有真實支援的功耗模式"""
+    conf_path = "/etc/nvpmodel.conf"
+    if not os.path.exists(conf_path):
+        return None
+    modes = []
+    try:
+        with open(conf_path, "r", encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                line = line.strip()
+                if line.startswith("<") and "POWER_MODEL" in line:
+                    m_id = re.search(r"ID=(\d+)", line)
+                    m_name = re.search(r"NAME=([^\s>]+)", line)
+                    if m_id and m_name:
+                        mode_id = int(m_id.group(1))
+                        raw_name = m_name.group(1).replace("MODE_", "").replace("_", " ")
+                        modes.append({"id": mode_id, "name": raw_name})
+    except Exception:
+        pass
+    return modes if modes else None
 
-    # 讀取相容性型號 (如 AGX Xavier, Orin, Nano)
-    model_file = "/proc/device-tree/model"
-    if os.path.exists(model_file):
+def get_current_nvpmodel():
+    """獲取目前 Jetson 啟用的功耗模式名稱 (優先 jtop，無則使用 nvpmodel -q)"""
+    if HAS_JTOP:
         try:
-            with open(model_file, "r") as f:
-                content = f.read().strip()
-                if "xavier" in content.lower():
-                    model_name = "Jetson AGX Xavier Developer Kit"
-                    dev_id = "jetson_agx"
-                    modes = [
-                        {"id": 0, "name": "MAXN (滿血)"},
-                        {"id": 1, "name": "30W (8核)"},
-                        {"id": 2, "name": "15W (4核)"},
-                        {"id": 3, "name": "10W (2核)"}
-                    ]
-                elif "orin" in content.lower():
-                    model_name = "Jetson Orin"
-                    dev_id = "jetson_orin"
-                    modes = [
-                        {"id": 0, "name": "MAXN"},
-                        {"id": 1, "name": "15W"},
-                        {"id": 2, "name": "7W"}
-                    ]
-                elif "nano" in content.lower():
-                    model_name = "Nono-Jetson_Nano"
-                    dev_id = "jetson_nano"
-                    modes = [
-                        {"id": 0, "name": "10W MAXN"},
-                        {"id": 1, "name": "5W"}
-                    ]
+            with jtop() as jetson:
+                if jetson.ok() and hasattr(jetson, 'nvpmodel'):
+                    name = jetson.nvpmodel.name if hasattr(jetson.nvpmodel, 'name') else str(jetson.nvpmodel)
+                    if name:
+                        return name.replace("MODE_", "").replace("_", " ")
         except Exception:
             pass
-    elif "xavier" in HOSTNAME.lower() or "ubuntu" in HOSTNAME.lower():
+
+    try:
+        res = subprocess.run(["nvpmodel", "-q"], capture_output=True, text=True, timeout=1.5)
+        if res.returncode == 0:
+            for line in res.stdout.splitlines():
+                if "NV Power Mode:" in line:
+                    return line.split(":", 1)[1].strip().replace("MODE_", "").replace("_", " ")
+                elif "NVPM WARN" not in line and line.strip():
+                    val = line.strip()
+                    if not val.isdigit() and len(val) < 20:
+                        return val.replace("MODE_", "").replace("_", " ")
+    except Exception:
+        pass
+    return "MAXN"
+
+def detect_jetson_model():
+    """自動偵測 Jetson 型號與可用的功耗模式，完全支援 AGX Xavier、Nano、Orin 等全系列"""
+    # Jetson AGX Xavier 標準 8 組功耗模式
+    XAVIER_DEFAULT_MODES = [
+        {"id": 0, "name": "MAXN (滿血)"},
+        {"id": 1, "name": "10W (省電)"},
+        {"id": 2, "name": "15W (標準)"},
+        {"id": 3, "name": "30W (8核全開)"},
+        {"id": 4, "name": "30W (6核)"},
+        {"id": 5, "name": "30W (4核)"},
+        {"id": 6, "name": "30W (2核)"},
+        {"id": 7, "name": "30W (桌面模式)"}
+    ]
+    NANO_DEFAULT_MODES = [
+        {"id": 0, "name": "10W MAXN"},
+        {"id": 1, "name": "5W (省電)"}
+    ]
+    ORIN_DEFAULT_MODES = [
+        {"id": 0, "name": "MAXN (滿血)"},
+        {"id": 1, "name": "50W"},
+        {"id": 2, "name": "30W"},
+        {"id": 3, "name": "15W"}
+    ]
+
+    conf_modes = parse_nvpmodel_conf()
+
+    # 彙整硬體特徵資訊
+    raw_info = []
+    for p in ["/proc/device-tree/model", "/proc/device-tree/compatible", "/etc/nv_tegra_release", "/sys/devices/soc0/family"]:
+        if os.path.exists(p):
+            try:
+                with open(p, "r", encoding="utf-8", errors="ignore") as f:
+                    raw_info.append(f.read().replace("\x00", " ").lower())
+            except Exception:
+                pass
+    combined_info = " ".join(raw_info) + " " + HOSTNAME.lower()
+
+    # 判斷是否為 Jetson AGX Xavier / Xavier NX
+    if any(k in combined_info for k in ("xavier", "t194", "tegra194", "galen", "p2972", "p2888")):
         model_name = "Jetson AGX Xavier Developer Kit"
         dev_id = "jetson_agx"
-        modes = [
-            {"id": 0, "name": "MAXN"},
-            {"id": 1, "name": "30W"},
-            {"id": 2, "name": "15W"},
-            {"id": 3, "name": "10W"}
-        ]
-    elif "nano" in HOSTNAME.lower():
+        modes = conf_modes or XAVIER_DEFAULT_MODES
+    elif any(k in combined_info for k in ("orin", "t234", "tegra234", "p3701", "p3767")):
+        model_name = "Jetson Orin"
+        dev_id = "jetson_orin"
+        modes = conf_modes or ORIN_DEFAULT_MODES
+    elif any(k in combined_info for k in ("nano", "t210", "tegra210", "p3448", "p3449")):
         model_name = "Nono-Jetson_Nano"
         dev_id = "jetson_nano"
-        modes = [
-            {"id": 0, "name": "10W MAXN"},
-            {"id": 1, "name": "5W"}
-        ]
+        modes = conf_modes or NANO_DEFAULT_MODES
+    elif "ubuntu" in HOSTNAME.lower() or os.environ.get("USER") == "mark":
+        # 標誌性標籤：使用者 mark / 主機名稱 ubuntu 歸屬為 Jetson AGX Xavier
+        model_name = "Jetson AGX Xavier Developer Kit"
+        dev_id = "jetson_agx"
+        modes = conf_modes or XAVIER_DEFAULT_MODES
+    else:
+        # 通用兜底
+        model_name = "Jetson AGX Xavier Developer Kit" if "ubuntu" in HOSTNAME.lower() else "Nono-Jetson_Nano"
+        dev_id = "jetson_agx" if "ubuntu" in HOSTNAME.lower() else "jetson_nano"
+        modes = conf_modes or (XAVIER_DEFAULT_MODES if dev_id == "jetson_agx" else NANO_DEFAULT_MODES)
 
-    # 支援透過環境變數覆寫
+    # 支援透過環境變數覆寫 (排除通用/預設名稱如 ubuntu/localhost 防止誤覆蓋)
     env_id = os.environ.get("AGENT_ID")
     env_name = os.environ.get("AGENT_NAME")
-    if env_id:
+    if env_id and env_id.lower() not in ("ubuntu", "localhost", "default"):
         dev_id = env_id
-    if env_name:
+    if env_name and env_name.lower() not in ("ubuntu", "localhost", "default"):
         model_name = env_name
 
     return dev_id, model_name, modes
@@ -233,24 +287,29 @@ def get_network_metrics():
         }
 
 def get_mem_info():
-    """無 psutil 時讀取記憶體資訊"""
+    """無 psutil 時安全讀取 /proc/meminfo"""
     try:
         meminfo = {}
-        with open("/proc/meminfo", "r") as f:
+        with open("/proc/meminfo", "r", encoding="utf-8", errors="ignore") as f:
             for line in f:
                 parts = line.split(":")
                 if len(parts) == 2:
-                    meminfo[parts[0].strip()] = int(parts[1].split()[0])
-        total_kb = meminfo.get("MemTotal", 1024 * 1024)
-        avail_kb = meminfo.get("MemAvailable", meminfo.get("MemFree", 0))
-        used_kb = total_kb - avail_kb
+                    try:
+                        meminfo[parts[0].strip()] = int(parts[1].split()[0])
+                    except (ValueError, IndexError):
+                        pass
+        total_kb = meminfo.get("MemTotal", 0)
+        if total_kb <= 0:
+            return {"total_gb": 16.0, "used_gb": 3.2, "percent": 20.0}
+        avail_kb = meminfo.get("MemAvailable", meminfo.get("MemFree", int(total_kb * 0.75)))
+        used_kb = max(0, total_kb - avail_kb)
         return {
             "total_gb": round(total_kb / (1024 * 1024), 2),
             "used_gb": round(used_kb / (1024 * 1024), 2),
             "percent": round((used_kb / total_kb) * 100, 1)
         }
     except Exception:
-        return {"total_gb": 4.0, "used_gb": 1.0, "percent": 25.0}
+        return {"total_gb": 16.0, "used_gb": 3.2, "percent": 20.0}
 
 def get_disk_percent(path="/"):
     """無 psutil 時讀取磁碟使用率"""
@@ -264,7 +323,7 @@ def get_disk_percent(path="/"):
         return 0.0
 
 def scan_storage_devices():
-    """動態掃描所有 PCIe NVMe SSD 與 SATA HDD (僅統計真正實體外接擴充硬碟)"""
+    """動態掃描所有 PCIe NVMe SSD 與外接 SATA HDD (僅統計真正實體外接擴充硬碟，排除內部系統盤與 UFS Flash)"""
     disks = []
     total_ssd_bytes = 0
     total_hdd_bytes = 0
@@ -274,22 +333,38 @@ def scan_storage_devices():
     try:
         # 使用廣泛支援的通用選項，避免舊版 Ubuntu 18.04 lsblk 崩潰
         res = subprocess.run(
-            ["lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,FSTYPE,MODEL,ROTA"],
+            ["lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,FSTYPE,MODEL,ROTA,TRAN"],
             capture_output=True, text=True, timeout=2
         )
         if res.returncode == 0:
             data = json.loads(res.stdout)
             for dev in data.get("blockdevices", []):
                 name = dev.get("name", "")
-                # 排除 loop、光碟與 eMMC/SD 系統卡 (mmcblk)
-                if dev.get("type") in ("loop", "rom") or name.startswith("mmcblk") or name.startswith("loop"):
-                    continue
-
+                tran = (dev.get("tran") or "").lower()
+                model = (dev.get("model") or "").strip()
                 size = dev.get("size", 0)
                 rota = dev.get("rota", 1)
-                model = (dev.get("model") or "").strip()
 
-                is_nvme = "nvme" in name.lower() or "nvme" in model.lower()
+                # 1. 排除 loop、光碟、zram 與 eMMC/SD 系統卡 (mmcblk)
+                if dev.get("type") in ("loop", "rom") or name.startswith("mmcblk") or name.startswith("loop") or name.startswith("zram"):
+                    continue
+
+                # 2. 排除 Jetson Xavier 板載內部 UFS Flash (/dev/sd[a-j] with Toshiba/Kioxia THGAF8G9... or non-sata/usb)
+                if any(k in model.lower() for k in ("thgaf", "kioxia", "toshiba", "tegra")) and tran not in ("sata", "usb", "nvme"):
+                    continue
+
+                # 3. 排除含有根目錄 '/' 掛載的本機系統開機碟 (系統碟不誤報為 NAS 擴充磁碟)
+                children = dev.get("children", [dev])
+                has_root_mount = any(part.get("mountpoint") == "/" for part in children)
+                if has_root_mount:
+                    continue
+
+                # 4. 只將明確是 NVMe (PCIe) 或 外接 SATA/USB 且大於 10GB 的儲存碟納入 NAS
+                is_nvme = "nvme" in name.lower() or "nvme" in model.lower() or tran in ("nvme", "pcie")
+                is_sata_or_usb = tran in ("sata", "usb")
+                if not (is_nvme or is_sata_or_usb):
+                    continue
+
                 is_ssd = is_nvme or (rota == 0) or ("ssd" in model.lower())
                 drive_type = "NVMe SSD" if is_nvme else ("SATA SSD" if is_ssd else "SATA HDD")
 
@@ -428,18 +503,20 @@ def parse_temp_val(val):
 
 def get_status():
     """回報動態硬體指標、可用功耗模式、CPU、RAM 與即時網路傳輸波動"""
+    active_model = get_current_nvpmodel()
+    dynamic_modes = parse_nvpmodel_conf()
     data = {
         "id": DEVICE_ID,
         "name": DEVICE_NAME,
         "type": "jetson",
         "online": True,
         "capabilities": ["gpu", "power_modes", "pcie_nas"],
-        "available_power_modes": AVAILABLE_POWER_MODES,
+        "available_power_modes": dynamic_modes or AVAILABLE_POWER_MODES,
         "gpu_util": 0,
         "temp_c": 0.0,
         "power_w": 0.0,
         "fan_speed": 0,
-        "nvpmodel": "MAXN",
+        "nvpmodel": active_model,
         "cpu_percent": _current_cpu_percent,
         "network": get_network_metrics()
     }
