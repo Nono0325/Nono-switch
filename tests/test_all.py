@@ -298,6 +298,18 @@ async def run_all_tests():
                 record_test("Master API: /api/system/update", r_upd.status_code == 200 and upd_data.get("status") == "success",
                             f"一鍵更新介面調用正常: {upd_data.get('message')}")
 
+                # 6.5 AI 大模型與智能體整合端點測試
+                r_ai = client_master.get("/api/ai/status")
+                ai_data = r_ai.json() if r_ai.status_code == 200 else {}
+                ollama_ok = ai_data.get("ollama", {}).get("online", False)
+                models_cnt = len(ai_data.get("ollama", {}).get("models", []))
+                record_test("Master API: /api/ai/status (邊緣 AI 算力中心)", r_ai.status_code == 200 and ollama_ok,
+                            f"Ollama 在線: {ollama_ok}, 註冊模型數: {models_cnt} (包含: {[m['name'] for m in ai_data.get('ollama', {}).get('models', [])]})")
+
+                r_ai_pull = client_master.post("/api/ai/pull", json={"name": "test_mock_model"})
+                record_test("Master API: /api/ai/pull (非同步模型拉取介面)", r_ai_pull.status_code == 200 and r_ai_pull.json().get("status") == "pulling",
+                            f"拉取任務已成功分發至 Xavier: {r_ai_pull.json().get('message')}")
+
                 # 7. 前端靜態網頁託管驗證
                 r_ui = client_master.get("/")
                 record_test("前端 Web 儀表板託管 (index.html)", r_ui.status_code == 200 and "RACK MASTER" in r_ui.text,

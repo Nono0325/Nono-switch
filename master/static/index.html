@@ -97,6 +97,12 @@
                     <span>遠端連線</span>
                     <span class="w-2 h-2 rounded-full bg-emerald-400 led-pulse"></span>
                 </button>
+                <button @click="currentTab = 'ai'"
+                        :class="currentTab === 'ai' ? 'bg-gradient-to-r from-indigo-600 to-purple-600 text-white font-semibold shadow-md shadow-indigo-500/20' : 'text-slate-400 hover:text-white'"
+                        class="px-3 py-1.5 rounded-md text-xs transition flex items-center gap-1.5">
+                    <span>🤖 AI 大模型</span>
+                    <span class="w-2 h-2 rounded-full" :class="aiStatus?.ollama?.online ? 'bg-emerald-400 led-pulse' : 'bg-slate-500'"></span>
+                </button>
                 <button @click="currentTab = 'discovery'"
                         :class="currentTab === 'discovery' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-400 hover:text-white'"
                         class="px-3 py-1.5 rounded-md text-xs transition">
@@ -1068,6 +1074,288 @@
                     </div>
                 </div>
             </div>
+
+            <!-- TAB 7.5: 🤖 邊緣 AI 與大模型中心 (Xavier 推論 + Nano Open WebUI & 小龍蝦) -->
+            <div v-show="currentTab === 'ai'" class="space-y-6">
+                <!-- 頂部架構說明與總覽 -->
+                <div class="bg-gradient-to-r from-slate-900 via-indigo-950/40 to-slate-900 p-6 rounded-xl border border-indigo-500/30 shadow-xl flex flex-wrap justify-between items-center gap-4">
+                    <div>
+                        <div class="flex items-center gap-3">
+                            <h2 class="text-xl font-bold text-white flex items-center gap-2">
+                                <span>🤖 邊緣 AI、大模型與小龍蝦智能體中心</span>
+                            </h2>
+                            <span class="px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold"
+                                  :class="aiStatus?.ollama?.online ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'">
+                                {{ aiStatus?.ollama?.online ? '推論算力在線' : '推論引擎離線' }}
+                            </span>
+                        </div>
+                        <p class="text-xs text-slate-300 mt-2 max-w-3xl leading-relaxed">
+                            全自主本地化邊緣算力架構：由 <strong class="text-sky-300">Jetson AGX Xavier</strong> 提供龐大推論算力（託管 Qwen2.5 7B / 1.5B 等開源大模型）；
+                            由 <strong class="text-indigo-300">Jetson Nano</strong> 負責前端服務部署，運行 <strong class="text-emerald-300">Open WebUI</strong> 網頁對話平台與 <strong class="text-amber-300">OpenClaw (小龍蝦)</strong> 自主執行代理。
+                        </p>
+                    </div>
+
+                    <div class="flex items-center gap-2">
+                        <button @click="fetchAiStatus" class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold border border-slate-700 transition flex items-center gap-1.5 shadow">
+                            <span>🔄 重新整理狀態</span>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 三大核心服務狀態卡 -->
+                <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                    <!-- 卡片 1: Xavier Ollama 推論引擎 -->
+                    <div class="bg-rack-panel rounded-xl border border-indigo-500/30 p-5 shadow-lg flex flex-col justify-between">
+                        <div>
+                            <div class="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
+                                <div class="flex items-center gap-2">
+                                    <div class="w-8 h-8 rounded-lg bg-indigo-600/20 border border-indigo-500/40 flex items-center justify-center text-lg">
+                                        ⚡
+                                    </div>
+                                    <div>
+                                        <h3 class="text-sm font-bold text-white">Jetson AGX Xavier 算力引擎</h3>
+                                        <p class="text-[11px] text-slate-400 font-mono">192.168.50.253:11435</p>
+                                    </div>
+                                </div>
+                                <span class="w-2.5 h-2.5 rounded-full" :class="aiStatus?.ollama?.online ? 'bg-emerald-400 led-pulse' : 'bg-rose-500'"></span>
+                            </div>
+
+                            <!-- 模型列表與目前常駐 -->
+                            <div class="space-y-3 mb-4">
+                                <div class="bg-slate-900/80 p-3 rounded-lg border border-slate-800">
+                                    <div class="flex justify-between items-center text-xs mb-1.5">
+                                        <span class="text-slate-400">目前記憶體載入模型</span>
+                                        <span class="font-mono font-semibold text-emerald-400" v-if="aiStatus?.ollama?.running?.length > 0">
+                                            {{ aiStatus.ollama.running[0].name }}
+                                        </span>
+                                        <span class="text-slate-500 text-xs" v-else>待命中 (隨推論自動載入)</span>
+                                    </div>
+                                    <div class="flex justify-between items-center text-[11px] text-slate-400 font-mono">
+                                        <span>硬體架構</span>
+                                        <span class="text-slate-300">512-core Volta GPU / 16GB RAM</span>
+                                    </div>
+                                </div>
+
+                                <div class="text-xs font-semibold text-slate-300 flex items-center justify-between">
+                                    <span>已部署本機模型庫 ({{ aiStatus?.ollama?.models?.length || 0 }})</span>
+                                </div>
+
+                                <div class="space-y-2 max-h-40 overflow-y-auto pr-1">
+                                    <div v-for="m in aiStatus?.ollama?.models || []" :key="m.name"
+                                         class="p-2.5 bg-slate-900/60 rounded-md border border-slate-800 flex justify-between items-center text-xs">
+                                        <div>
+                                            <div class="font-semibold text-white font-mono flex items-center gap-1.5">
+                                                <span>{{ m.name }}</span>
+                                                <span v-if="m.name.includes('1.5b')" class="px-1.5 py-0.2 rounded text-[10px] bg-sky-500/20 text-sky-300 border border-sky-500/30">極速輕量</span>
+                                                <span v-if="m.name.includes('7b')" class="px-1.5 py-0.2 rounded text-[10px] bg-purple-500/20 text-purple-300 border border-purple-500/30">高階推理</span>
+                                            </div>
+                                            <div class="text-[10px] text-slate-400 font-mono mt-0.5">
+                                                {{ (m.size / (1024*1024*1024)).toFixed(2) }} GB | {{ m.details?.quantization_level || 'Q4_K_M' }}
+                                            </div>
+                                        </div>
+                                        <button @click="aiTestModel = m.name"
+                                                :class="aiTestModel === m.name ? 'bg-indigo-600 text-white' : 'bg-slate-800 hover:bg-slate-700 text-slate-300'"
+                                                class="px-2 py-1 rounded text-[11px] transition">
+                                            {{ aiTestModel === m.name ? '測試中' : '選擇' }}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 快速拉取新模型 -->
+                        <div class="pt-3 border-t border-slate-800">
+                            <label class="block text-[11px] text-slate-400 mb-1.5 font-medium">從社群拉取新模型至 Xavier (NVMe):</label>
+                            <div class="flex gap-2">
+                                <input type="text" v-model="aiPullModelName" placeholder="例如 llama3.2:1b 或 gemma:2b"
+                                       class="flex-1 bg-slate-900 border border-slate-800 rounded px-2.5 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono">
+                                <button @click="pullAiModel" :disabled="aiPulling || !aiPullModelName"
+                                        class="px-3 py-1 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded text-xs font-semibold transition">
+                                    {{ aiPulling ? '下載中...' : '下載' }}
+                                </button>
+                            </div>
+                            <p v-if="aiPullMessage" class="text-[10px] text-sky-400 mt-1 font-mono">{{ aiPullMessage }}</p>
+                        </div>
+                    </div>
+
+                    <!-- 卡片 2: Open WebUI 網頁對話平台 -->
+                    <div class="bg-rack-panel rounded-xl border border-sky-500/30 p-5 shadow-lg flex flex-col justify-between">
+                        <div>
+                            <div class="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
+                                <div class="flex items-center gap-2">
+                                    <div class="w-8 h-8 rounded-lg bg-sky-600/20 border border-sky-500/40 flex items-center justify-center text-lg">
+                                        💬
+                                    </div>
+                                    <div>
+                                        <h3 class="text-sm font-bold text-white">Open WebUI 私有化對話</h3>
+                                        <p class="text-[11px] text-slate-400 font-mono">192.168.50.229:3000</p>
+                                    </div>
+                                </div>
+                                <span class="w-2.5 h-2.5 rounded-full" :class="aiStatus?.open_webui?.online ? 'bg-emerald-400 led-pulse' : 'bg-slate-500'"></span>
+                            </div>
+
+                            <p class="text-xs text-slate-300 leading-relaxed mb-4">
+                                專為邊緣裝置打造的全功能 ChatGPT 替代方案。支援對話歷史紀錄、多模型即時切換、自訂提示詞庫、RAG 知識庫文檔檢索與多使用者權限隔離。
+                            </p>
+
+                            <div class="space-y-2 mb-4 bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-xs">
+                                <div class="flex justify-between items-center">
+                                    <span class="text-slate-400">託管節點</span>
+                                    <span class="text-slate-200 font-mono">Jetson Nano (Docker)</span>
+                                </div>
+                                <div class="flex justify-between items-center">
+                                    <span class="text-slate-400">模型算力來源</span>
+                                    <span class="text-sky-400 font-mono">http://192.168.50.253:11435</span>
+                                </div>
+                                <div class="flex justify-between items-center">
+                                    <span class="text-slate-400">訪問端口</span>
+                                    <span class="text-emerald-400 font-mono">:3000 (免帳密快速連線)</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="pt-4 border-t border-slate-800 space-y-2">
+                            <a :href="aiStatus?.open_webui?.url || 'http://192.168.50.229:3000'" target="_blank"
+                               class="w-full py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-md shadow-sky-600/20">
+                                <span>在新分頁開啟 Open WebUI 對話平台</span>
+                                <span>↗</span>
+                            </a>
+                            <button @click="aiEmbeddedService = (aiEmbeddedService === 'webui' ? '' : 'webui')"
+                                    class="w-full py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold border border-slate-700 transition flex items-center justify-center gap-1.5">
+                                <span>{{ aiEmbeddedService === 'webui' ? '收起內嵌對話預覽' : '🖥️ 在儀表板內嵌預覽對話' }}</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 卡片 3: OpenClaw (小龍蝦) 智能體中心 -->
+                    <div class="bg-rack-panel rounded-xl border border-amber-500/30 p-5 shadow-lg flex flex-col justify-between">
+                        <div>
+                            <div class="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
+                                <div class="flex items-center gap-2">
+                                    <div class="w-8 h-8 rounded-lg bg-amber-600/20 border border-amber-500/40 flex items-center justify-center text-lg">
+                                        🦞
+                                    </div>
+                                    <div>
+                                        <h3 class="text-sm font-bold text-white">OpenClaw (小龍蝦) 智能體</h3>
+                                        <p class="text-[11px] text-slate-400 font-mono">192.168.50.229:18789</p>
+                                    </div>
+                                </div>
+                                <span class="w-2.5 h-2.5 rounded-full" :class="aiStatus?.openclaw?.online ? 'bg-emerald-400 led-pulse' : 'bg-slate-500'"></span>
+                            </div>
+
+                            <p class="text-xs text-slate-300 leading-relaxed mb-4">
+                                2026 最受歡迎的開源自主 AI 代理軟體（原名 Clawdbot / Moltbot）。具備主動心跳排程機制，可自動調用瀏覽器、操作終端機並執行多步驟自主任務。
+                            </p>
+
+                            <div class="space-y-2 mb-4 bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-xs">
+                                <div class="flex justify-between items-center">
+                                    <span class="text-slate-400">託管節點</span>
+                                    <span class="text-slate-200 font-mono">Jetson Nano (Docker)</span>
+                                </div>
+                                <div class="flex justify-between items-center">
+                                    <span class="text-slate-400">大模型 API 端點</span>
+                                    <span class="text-amber-400 font-mono">192.168.50.253:11435/v1</span>
+                                </div>
+                                <div class="flex justify-between items-center">
+                                    <span class="text-slate-400">Gateway Web 端口</span>
+                                    <span class="text-emerald-400 font-mono">:18789</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="pt-4 border-t border-slate-800 space-y-2">
+                            <a :href="aiStatus?.openclaw?.url || 'http://192.168.50.229:18789'" target="_blank"
+                               class="w-full py-2 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-md shadow-amber-600/20">
+                                <span>在新分頁開啟 OpenClaw 控制台</span>
+                                <span>↗</span>
+                            </a>
+                            <button @click="aiEmbeddedService = (aiEmbeddedService === 'openclaw' ? '' : 'openclaw')"
+                                    class="w-full py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-lg text-xs font-semibold border border-slate-700 transition flex items-center justify-center gap-1.5">
+                                <span>{{ aiEmbeddedService === 'openclaw' ? '收起智能體預覽' : '🦞 在儀表板內嵌預覽小龍蝦' }}</span>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 即時推論測試台 (Live Prompt Console) -->
+                <div class="bg-rack-panel rounded-xl border border-rack-border p-5 shadow-lg">
+                    <div class="flex items-center justify-between border-b border-slate-800 pb-3 mb-4">
+                        <div class="flex items-center gap-2">
+                            <span class="text-lg">🧪</span>
+                            <h3 class="text-sm font-bold text-white">大模型即時推論測試台 (Inference Playground)</h3>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <span class="text-xs text-slate-400">測試模型:</span>
+                            <select v-model="aiTestModel" class="bg-slate-900 border border-slate-800 text-xs rounded px-2.5 py-1 text-sky-400 font-mono focus:outline-none focus:border-indigo-500">
+                                <option v-for="m in aiStatus?.ollama?.models || []" :key="m.name" :value="m.name">
+                                    {{ m.name }}
+                                </option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="space-y-4">
+                        <div>
+                            <label class="block text-xs text-slate-400 mb-1.5 font-medium">輸入提示詞 (Prompt):</label>
+                            <div class="flex gap-2">
+                                <textarea v-model="aiTestPrompt" rows="2" placeholder="請輸入想對模型說的話..."
+                                          class="flex-1 bg-slate-900 border border-slate-800 rounded-lg p-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-indigo-500"></textarea>
+                                <button @click="runAiPromptTest" :disabled="aiGenerating || !aiTestPrompt"
+                                        class="px-5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold transition flex flex-col items-center justify-center gap-1 shadow-lg shadow-indigo-600/30">
+                                    <span v-if="aiGenerating" class="animate-spin text-base">⏳</span>
+                                    <span v-else class="text-base">🚀</span>
+                                    <span>{{ aiGenerating ? '推論運算中...' : '發送推論' }}</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 推論結果 -->
+                        <div v-if="aiTestResult" class="bg-slate-900/90 rounded-lg border p-4 transition-all"
+                             :class="aiTestResult.error ? 'border-rose-500/50' : 'border-indigo-500/40'">
+                            <div class="flex justify-between items-center text-xs pb-2 border-b border-slate-800 mb-2">
+                                <span class="font-semibold" :class="aiTestResult.error ? 'text-rose-400' : 'text-emerald-400'">
+                                    {{ aiTestResult.error ? '❌ 推論出錯' : '✅ 模型回應成功' }}
+                                </span>
+                                <div class="flex items-center gap-3 text-[11px] text-slate-400 font-mono">
+                                    <span>總耗時: <strong class="text-slate-200">{{ aiTestResult.duration }}s</strong></span>
+                                    <span v-if="aiTestResult.eval_count">Token 數: <strong class="text-slate-200">{{ aiTestResult.eval_count }}</strong></span>
+                                    <span v-if="aiTestResult.eval_rate">速率: <strong class="text-emerald-400">{{ aiTestResult.eval_rate }} t/s</strong></span>
+                                </div>
+                            </div>
+                            <div class="text-xs text-slate-200 whitespace-pre-wrap leading-relaxed font-sans">
+                                {{ aiTestResult.text || aiTestResult.error }}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 內嵌式服務預覽視窗 (Iframe Embed) -->
+                <div v-if="aiEmbeddedService" class="bg-rack-panel rounded-xl border border-rack-border p-4 shadow-xl space-y-3">
+                    <div class="flex justify-between items-center border-b border-slate-800 pb-2">
+                        <div class="flex items-center gap-2">
+                            <span class="text-base">{{ aiEmbeddedService === 'webui' ? '💬' : '🦞' }}</span>
+                            <span class="text-xs font-bold text-white">
+                                {{ aiEmbeddedService === 'webui' ? 'Open WebUI 內嵌對話平台 (192.168.50.229:3000)' : 'OpenClaw (小龍蝦) 內嵌控制台 (192.168.50.229:18789)' }}
+                            </span>
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <a :href="aiEmbeddedService === 'webui' ? 'http://192.168.50.229:3000' : 'http://192.168.50.229:18789'" target="_blank"
+                               class="text-xs text-sky-400 hover:text-sky-300 font-semibold px-2 py-1 rounded bg-slate-900 border border-slate-800 transition">
+                                全螢幕開啟 ↗
+                            </a>
+                            <button @click="aiEmbeddedService = ''" class="text-xs text-slate-400 hover:text-white px-2 py-1 rounded bg-slate-900 border border-slate-800 transition">
+                                關閉預覽 ✕
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="w-full h-[650px] rounded-lg overflow-hidden border border-slate-800 bg-slate-950">
+                        <iframe :src="aiEmbeddedService === 'webui' ? 'http://192.168.50.229:3000' : 'http://192.168.50.229:18789'"
+                                class="w-full h-full border-0"></iframe>
+                    </div>
+                </div>
+            </div>
+
             <!-- TAB 8: 系統設定與設備管理專區 -->
             <div v-show="currentTab === 'settings'" class="space-y-6">
                 <!-- 頂部說明與新增按鈕 -->
@@ -2085,15 +2373,113 @@
                     return `${linePath} L 100 28 L 0 28 Z`;
                 }
 
+                // AI & LLM 邊緣大模型中心狀態與操作
+                const aiStatus = ref({
+                    ollama: { online: false, models: [], running: [], host: 'http://192.168.50.253:11435' },
+                    open_webui: { online: false, url: 'http://192.168.50.229:3000' },
+                    openclaw: { online: false, url: 'http://192.168.50.229:18789' }
+                });
+                const aiTestModel = ref('qwen2.5:1.5b');
+                const aiTestPrompt = ref('你好！請用繁體中文介紹一下這座邊緣算力叢林機架。');
+                const aiGenerating = ref(false);
+                const aiTestResult = ref(null);
+                const aiPullModelName = ref('');
+                const aiPulling = ref(false);
+                const aiPullMessage = ref('');
+                const aiEmbeddedService = ref('');
+
+                async function fetchAiStatus() {
+                    try {
+                        const res = await fetch('/api/ai/status');
+                        if (res.ok) {
+                            const data = await res.json();
+                            aiStatus.value = data;
+                            if (data?.ollama?.models?.length > 0 && !aiTestModel.value) {
+                                aiTestModel.value = data.ollama.models[0].name;
+                            }
+                        }
+                    } catch (e) {
+                        console.warn('獲取 AI 狀態失敗:', e);
+                    }
+                }
+
+                async function runAiPromptTest() {
+                    if (!aiTestPrompt.value || aiGenerating.value) return;
+                    aiGenerating.value = true;
+                    aiTestResult.value = null;
+                    const startTime = Date.now();
+                    try {
+                        const res = await fetch('/api/ai/generate', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                model: aiTestModel.value || 'qwen2.5:1.5b',
+                                prompt: aiTestPrompt.value
+                            })
+                        });
+                        const data = await res.json();
+                        const durationSec = ((Date.now() - startTime) / 1000).toFixed(2);
+                        if (res.ok) {
+                            aiTestResult.value = {
+                                text: data.response || '生成完成',
+                                duration: durationSec,
+                                eval_count: data.eval_count || 0,
+                                eval_rate: data.eval_duration ? ((data.eval_count / (data.eval_duration / 1e9)).toFixed(1)) : '--'
+                            };
+                        } else {
+                            aiTestResult.value = { error: data.detail || '推論失敗', duration: durationSec };
+                        }
+                    } catch (e) {
+                        aiTestResult.value = { error: String(e), duration: ((Date.now() - startTime) / 1000).toFixed(2) };
+                    } finally {
+                        aiGenerating.value = false;
+                        fetchAiStatus();
+                    }
+                }
+
+                async function pullAiModel() {
+                    if (!aiPullModelName.value || aiPulling.value) return;
+                    aiPulling.value = true;
+                    aiPullMessage.value = `正在後台向 Xavier 發送拉取指令: ${aiPullModelName.value}...`;
+                    try {
+                        const res = await fetch('/api/ai/pull', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ name: aiPullModelName.value })
+                        });
+                        const data = await res.json();
+                        aiPullMessage.value = data.message || '模型已開始下載';
+                        setTimeout(fetchAiStatus, 5000);
+                    } catch (e) {
+                        aiPullMessage.value = `拉取失敗: ${e}`;
+                    } finally {
+                        aiPulling.value = false;
+                    }
+                }
+
                 onMounted(() => {
                     loadSavedDeviceOrder();
                     fetchInitialData();
                     fetchSettings();
                     fetchSystemVersion();
+                    fetchAiStatus();
                     connectWS();
+                    setInterval(fetchAiStatus, 10000);
                 });
 
                 return {
+                    aiStatus,
+                    aiTestModel,
+                    aiTestPrompt,
+                    aiGenerating,
+                    aiTestResult,
+                    aiPullModelName,
+                    aiPulling,
+                    aiPullMessage,
+                    aiEmbeddedService,
+                    fetchAiStatus,
+                    runAiPromptTest,
+                    pullAiModel,
                     currentTab,
                     connected,
                     nodes,

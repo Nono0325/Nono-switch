@@ -180,6 +180,107 @@ session bpp:i:32
             headers={"Content-Disposition": f"attachment; filename=remote-{device_id}.rdp"}
         )
 
+    # --- 🤖 邊緣 AI、大模型與智能體整合 API ---
+    @app.get("/api/ai/status")
+    async def get_ai_status():
+        """取得 Xavier Ollama 推論引擎、Nano Open WebUI 及 OpenClaw 運行狀態與模型清單"""
+        xavier_ip = "192.168.50.253"
+        nano_ip = "192.168.50.229"
+
+        # 1. Xavier Ollama (Port 11435)
+        ollama_status = {"online": False, "models": [], "running": [], "host": f"http://{xavier_ip}:11435"}
+        try:
+            import urllib.request
+            import json
+            req = urllib.request.Request(f"http://{xavier_ip}:11435/api/tags", headers={"User-Agent": "RackMaster"})
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                data = json.loads(resp.read().decode())
+                ollama_status["online"] = True
+                ollama_status["models"] = data.get("models", [])
+            try:
+                ps_req = urllib.request.Request(f"http://{xavier_ip}:11435/api/ps", headers={"User-Agent": "RackMaster"})
+                with urllib.request.urlopen(ps_req, timeout=1.5) as ps_resp:
+                    ps_data = json.loads(ps_resp.read().decode())
+                    ollama_status["running"] = ps_data.get("models", [])
+            except Exception:
+                pass
+        except Exception as e:
+            ollama_status["error"] = str(e)
+
+        # 2. Nano Open WebUI (Port 3000)
+        webui_status = {"online": False, "url": f"http://{nano_ip}:3000"}
+        try:
+            import urllib.request
+            req = urllib.request.Request(f"http://{nano_ip}:3000/", headers={"User-Agent": "RackMaster"})
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                if resp.status in [200, 302, 307]:
+                    webui_status["online"] = True
+        except Exception as e:
+            webui_status["error"] = str(e)
+
+        # 3. Nano OpenClaw (Port 18789)
+        openclaw_status = {"online": False, "url": f"http://{nano_ip}:18789"}
+        try:
+            import urllib.request
+            req = urllib.request.Request(f"http://{nano_ip}:18789/", headers={"User-Agent": "RackMaster"})
+            with urllib.request.urlopen(req, timeout=2.0) as resp:
+                if resp.status in [200, 302, 307]:
+                    openclaw_status["online"] = True
+        except Exception as e:
+            openclaw_status["error"] = str(e)
+
+        return {
+            "ollama": ollama_status,
+            "open_webui": webui_status,
+            "openclaw": openclaw_status
+        }
+
+    @app.post("/api/ai/generate")
+    async def ai_generate_proxy(payload: dict):
+        """轉發對話/推論請求給 Xavier Ollama"""
+        xavier_ip = "192.168.50.253"
+        model = payload.get("model", "qwen2.5:1.5b")
+        prompt = payload.get("prompt", "你好")
+
+        import aiohttp
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    f"http://{xavier_ip}:11435/api/generate",
+                    json={"model": model, "prompt": prompt, "stream": False},
+                    timeout=aiohttp.ClientTimeout(total=120)
+                ) as resp:
+                    if resp.status == 200:
+                        return await resp.json()
+                    else:
+                        text = await resp.text()
+                        raise HTTPException(status_code=resp.status, detail=text)
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Ollama 推論失敗: {str(e)}")
+
+    @app.post("/api/ai/pull")
+    async def ai_pull_proxy(payload: dict):
+        """非同步觸發 Xavier Ollama 下載模型"""
+        xavier_ip = "192.168.50.253"
+        model_name = payload.get("name")
+        if not model_name:
+            raise HTTPException(status_code=400, detail="請指定模型名稱")
+
+        async def _do_pull():
+            import aiohttp
+            try:
+                async with aiohttp.ClientSession() as session:
+                    await session.post(
+                        f"http://{xavier_ip}:11435/api/pull",
+                        json={"name": model_name, "stream": False},
+                        timeout=aiohttp.ClientTimeout(total=600)
+                    )
+            except Exception as e:
+                logger.error(f"Failed to pull model {model_name}: {e}")
+
+        asyncio.create_task(_do_pull())
+        return {"status": "pulling", "model": model_name, "message": f"模型 {model_name} 已開始在 Xavier 背景下載中"}
+
     # --- 即時 WebSocket 推播 ---
     @app.websocket("/ws/rack")
     async def websocket_rack_stream(websocket: WebSocket):
