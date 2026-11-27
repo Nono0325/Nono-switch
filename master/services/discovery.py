@@ -62,6 +62,19 @@ class DeviceRegistry:
                 del self.devices[dev_id]
                 logger.info(f"[手動設定] 移除設備: {dev_id}")
 
+    async def reorder_devices(self, order_ids: list):
+        """依據指定 ID 列表重新排序設備清單"""
+        async with self.lock:
+            new_devices = {}
+            for did in order_ids:
+                if did in self.devices:
+                    new_devices[did] = self.devices[did]
+            for did, dev in self.devices.items():
+                if did not in new_devices:
+                    new_devices[did] = dev
+            self.devices = new_devices
+            logger.info(f"[設備排序] 已調整設備順序: {list(self.devices.keys())}")
+
     async def get_all_devices(self):
         async with self.lock:
             return list(self.devices.values())

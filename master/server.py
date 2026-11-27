@@ -31,8 +31,19 @@ logger = logging.getLogger("RackMaster.Server")
 CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.yaml")
 
 def save_config(new_config: dict, config_path: str = CONFIG_PATH):
+    cfg_copy = dict(new_config)
+    if "devices" in cfg_copy:
+        cleaned_devices = []
+        for d in cfg_copy["devices"]:
+            dev_clean = {
+                k: v for k, v in dict(d).items()
+                if k not in ["last_seen", "online", "metrics"]
+            }
+            cleaned_devices.append(dev_clean)
+        cfg_copy["devices"] = cleaned_devices
+
     with open(config_path, "w", encoding="utf-8") as f:
-        yaml.safe_dump(new_config, f, allow_unicode=True, sort_keys=False)
+        yaml.safe_dump(cfg_copy, f, allow_unicode=True, sort_keys=False)
 
 def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     """工廠函數：建立並裝配 Rack Master 伺服器應用實例"""
@@ -273,6 +284,47 @@ session bpp:i:32
         save_config(listener.config)
         await listener.registry.remove_device(device_id)
         return {"status": "deleted", "id": device_id}
+
+    @app.post("/api/settings/devices/reorder")
+    async def reorder_devices(payload: dict):
+        order_ids = payload.get("order", [])
+        if not isinstance(order_ids, list):
+            raise HTTPException(status_code=400, detail="order 必須為字串列表")
+
+        # 1. 更新內存註冊表順序
+        await listener.registry.reorder_devices(order_ids)
+
+        # 2. 更新 config.yaml 中的 devices 順序並持久化保存
+        cfg_devs = listener.config.get("devices", [])
+        dev_map = {d.get("id"): d for d in cfg_devs}
+        new_cfg_devs = []
+        for did in order_ids:
+            if did in dev_map:
+                new_cfg_devs.append(dev_map[did])
+        for d in cfg_devs:
+            if d.get("id") not in order_ids:
+                new_cfg_devs.append(d)
+
+        listener.config["devices"] = new_cfg_devs
+        save_config(listener.config)
+
+        # 3. 立即重整現有快照中的節點排序
+        if listener._latest_snapshot and "nodes" in listener._latest_snapshot:
+            raw_nodes = listener._latest_snapshot["nodes"]
+            new_nodes = {}
+            for did in order_ids:
+                if did in raw_nodes:
+                    new_nodes[did] = raw_nodes[did]
+            for did, node in raw_nodes.items():
+                if did not in new_nodes:
+                    new_nodes[did] = node
+            listener._latest_snapshot["nodes"] = new_nodes
+
+        return {
+            "status": "success",
+            "message": "設備順序已成功更新並保存至系統配置",
+            "order": [d.get("id") for d in new_cfg_devs]
+        }
 
     @app.post("/api/settings/services")
     async def save_services(payload: dict):

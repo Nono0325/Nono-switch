@@ -285,9 +285,19 @@ class MetricsCollector:
             tasks = [self.fetch_agent_metrics(client, dev) for dev in registered_devs]
             agent_results = await asyncio.gather(*tasks)
 
-        nodes = {item["id"]: item for item in agent_results}
-        nodes["master_pi"] = master_data
-        nodes["cm754"] = cm754_data
+        raw_nodes = {item["id"]: item for item in agent_results}
+        raw_nodes["master_pi"] = master_data
+        raw_nodes["cm754"] = cm754_data
+
+        # 依照註冊設定順序重構 nodes 字典 (保持使用者自訂排序)
+        nodes = {}
+        for dev in registered_devs:
+            did = dev.get("id")
+            if did in raw_nodes:
+                nodes[did] = raw_nodes[did]
+        for did, node_data in raw_nodes.items():
+            if did not in nodes:
+                nodes[did] = node_data
 
         # 4. 保證所有節點具備完整的 CPU, RAM 與 網路波動結構
         for nid, node in nodes.items():

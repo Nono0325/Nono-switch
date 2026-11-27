@@ -34,7 +34,8 @@ async def run_all_tests():
         import yaml
         config_path = os.path.join(BASE_DIR, "master", "config.yaml")
         with open(config_path, "r", encoding="utf-8") as f:
-            cfg = yaml.safe_load(f)
+            orig_yaml_raw = f.read()
+            cfg = yaml.safe_load(orig_yaml_raw)
         record_test("配置檔案解析 (config.yaml)", True, f"成功載入，包含 {len(cfg.get('devices', []))} 個種子設備")
     except Exception as e:
         record_test("配置檔案解析 (config.yaml)", False, str(e))
@@ -76,6 +77,12 @@ async def run_all_tests():
         })
         dev = await reg.get_device("dynamic_test_node")
         record_test("動態節點註冊 (DeviceRegistry)", dev is not None and dev["ip"] == "192.168.1.99", "動態自適應註冊與特徵適配成功")
+
+        # 測試設備註冊表動態排序
+        await reg.reorder_devices(["dynamic_test_node", "master_pi"])
+        all_ordered = await reg.get_all_devices()
+        first_id = all_ordered[0]["id"] if all_ordered else ""
+        record_test("動態設備清單排序 (DeviceRegistry.reorder_devices)", first_id == "dynamic_test_node", f"首位設備已重排為: {first_id}")
     except Exception as e:
         record_test("動態節點註冊 (DeviceRegistry)", False, str(e))
 
@@ -246,9 +253,26 @@ async def run_all_tests():
                 # 5. 主動掃描 API
                 async def mock_scan_subnet(subnet_prefix="192.168.1", port=9100):
                     pass
-                with patch.object(master_main.discovery, 'scan_subnet', mock_scan_subnet):
+                with patch.object(master_main.listener, 'scan_subnet', mock_scan_subnet):
                     r_scan = client_master.post("/api/discovery/scan?subnet=192.168.1")
                     record_test("Master API: /api/discovery/scan", r_scan.status_code == 200 and r_scan.json().get("status") == "scanning", "局域網背景掃描觸發正常")
+
+                # 5.1 設備自訂排序 API 測試
+                orig_devices = list(master_main.listener.config.get("devices", []))
+                reordered_ids = ["jetson_agx", "jetson_nano", "master_pi", "rpi_4g_ha", "cm754"]
+                r_reorder = client_master.post("/api/settings/devices/reorder", json={"order": reordered_ids})
+                reorder_ok = r_reorder.status_code == 200 and r_reorder.json().get("status") == "success"
+                record_test("Master API: /api/settings/devices/reorder (自訂機器排序)", reorder_ok,
+                            f"自訂順序成功持久化: {r_reorder.json().get('order', [])[:3]}")
+
+                # 檢查 /api/status 輸出的節點順序是否與自訂順序完全一致
+                r_status_ordered = client_master.get("/api/status")
+                node_keys = list(r_status_ordered.json().get("nodes", {}).keys())
+                record_test("Master 聚合檢查: 自訂設備排序反映於節點狀態", len(node_keys) > 0 and node_keys[0] == "jetson_agx",
+                            f"首位節點正確為: {node_keys[0] if node_keys else 'None'}")
+
+                # 復原原始預設順序
+                client_master.post("/api/settings/devices/reorder", json={"order": [d.get("id") for d in orig_devices]})
 
                 # 6. 系統版本與一鍵更新 API
                 r_ver = client_master.get("/api/system/version")
@@ -267,6 +291,13 @@ async def run_all_tests():
                             f"首頁載入成功 (檔案大小: {len(r_ui.text)} 字元，包含 Vue 3、Tailwind、xterm.js)")
     except Exception as e:
         record_test("Master Controller 整合測試", False, f"錯誤: {e}\n{traceback.format_exc()}")
+    finally:
+        try:
+            if 'orig_yaml_raw' in locals() and orig_yaml_raw:
+                with open(config_path, "w", encoding="utf-8") as f:
+                    f.write(orig_yaml_raw)
+        except Exception:
+            pass
 
     # -------------------------------------------------------------
     # 測試彙總報告

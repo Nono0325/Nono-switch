@@ -170,6 +170,15 @@
                                 </div>
 
                                 <div class="flex items-center gap-2">
+                                    <!-- 機器排序調整鈕 -->
+                                    <div class="inline-flex items-center bg-slate-900/90 border border-slate-700/60 rounded px-1.5 py-0.5 text-xs shadow-inner gap-1">
+                                        <button @click.stop="moveDeviceUp(dev.id)" :disabled="isFirstDevice(dev.id)"
+                                                class="text-slate-400 hover:text-sky-300 disabled:opacity-20 disabled:cursor-not-allowed transition text-[11px] p-0.5" title="向上移動此機器順序">▲</button>
+                                        <span class="text-[10px] text-sky-400 font-mono font-bold">#{{ getDeviceOrderIndex(dev.id) }}</span>
+                                        <button @click.stop="moveDeviceDown(dev.id)" :disabled="isLastDevice(dev.id)"
+                                                class="text-slate-400 hover:text-sky-300 disabled:opacity-20 disabled:cursor-not-allowed transition text-[11px] p-0.5" title="向下移動此機器順序">▼</button>
+                                    </div>
+
                                     <span v-if="dev.ip" class="text-xs font-mono text-slate-400 flex items-center gap-1">
                                         {{ dev.ip }}
                                         <button @click="openDeviceModal(dev)" class="hover:text-sky-300 text-[11px] p-0.5 rounded hover:bg-slate-800 transition" title="修改此機器 IP 或設定">✏️</button>
@@ -834,6 +843,7 @@
                             <thead class="text-slate-400 bg-slate-900/80 border-b border-slate-800">
                                 <tr>
                                     <th class="p-3">設備名稱</th>
+                                    <th class="p-3 text-center">順序調整</th>
                                     <th class="p-3">分類</th>
                                     <th class="p-3">動態 IP:端口</th>
                                     <th class="p-3">CPU</th>
@@ -850,6 +860,15 @@
                                         <div class="flex items-center gap-1.5">
                                             <span>{{ dev.name }}</span>
                                             <span v-if="dev.type === 'master'" class="text-[9px] px-1 py-0.2 bg-sky-500/20 text-sky-300 rounded font-normal">主機</span>
+                                        </div>
+                                    </td>
+                                    <td class="p-3 text-center">
+                                        <div class="inline-flex items-center gap-1 bg-slate-950/80 px-2 py-1 rounded border border-slate-800">
+                                            <button @click="moveDeviceUp(dev.id)" :disabled="isFirstDevice(dev.id)"
+                                                    class="px-1.5 py-0.5 bg-slate-800 hover:bg-sky-600 disabled:opacity-20 disabled:cursor-not-allowed hover:text-white text-slate-300 rounded text-xs transition" title="上移">▲</button>
+                                            <span class="text-xs font-mono text-sky-400 font-bold px-1">#{{ getDeviceOrderIndex(dev.id) }}</span>
+                                            <button @click="moveDeviceDown(dev.id)" :disabled="isLastDevice(dev.id)"
+                                                    class="px-1.5 py-0.5 bg-slate-800 hover:bg-sky-600 disabled:opacity-20 disabled:cursor-not-allowed hover:text-white text-slate-300 rounded text-xs transition" title="下移">▼</button>
                                         </div>
                                     </td>
                                     <td class="p-3 text-slate-400">{{ dev.category || dev.type }}</td>
@@ -1070,6 +1089,7 @@
                             <thead class="text-slate-400 bg-slate-900/80 border-b border-slate-800">
                                 <tr>
                                     <th class="p-3">設備名稱</th>
+                                    <th class="p-3 text-center">順序調整</th>
                                     <th class="p-3">設備 ID</th>
                                     <th class="p-3">分類</th>
                                     <th class="p-3">IP 位址 : 端口</th>
@@ -1087,6 +1107,15 @@
                                         <div class="flex items-center gap-2">
                                             <span>{{ dev.name }}</span>
                                             <span v-if="dev.type === 'master'" class="text-[10px] px-1.5 py-0.2 bg-sky-500/20 text-sky-300 rounded font-normal">主機</span>
+                                        </div>
+                                    </td>
+                                    <td class="p-3 text-center">
+                                        <div class="inline-flex items-center gap-1 bg-slate-950/80 px-2 py-1 rounded border border-slate-800">
+                                            <button @click="moveDeviceUp(dev.id)" :disabled="isFirstDevice(dev.id)"
+                                                    class="px-1.5 py-0.5 bg-slate-800 hover:bg-sky-600 disabled:opacity-20 disabled:cursor-not-allowed hover:text-white text-slate-300 rounded text-xs transition" title="上移">▲</button>
+                                            <span class="text-xs font-mono text-sky-400 font-bold px-1">#{{ getDeviceOrderIndex(dev.id) }}</span>
+                                            <button @click="moveDeviceDown(dev.id)" :disabled="isLastDevice(dev.id)"
+                                                    class="px-1.5 py-0.5 bg-slate-800 hover:bg-sky-600 disabled:opacity-20 disabled:cursor-not-allowed hover:text-white text-slate-300 rounded text-xs transition" title="下移">▼</button>
                                         </div>
                                     </td>
                                     <td class="p-3 text-slate-400 font-mono">{{ dev.id }}</td>
@@ -1494,9 +1523,96 @@
                 const isUpdating = ref(false);
                 const updateCountdown = ref(0);
 
-                const allDevices = computed(() => Object.values(nodes.value));
+                // 機器排序管理
+                const deviceOrder = ref([]);
+
+                function loadSavedDeviceOrder() {
+                    try {
+                        const saved = localStorage.getItem('nono_rack_device_order');
+                        if (saved) {
+                            const parsed = JSON.parse(saved);
+                            if (Array.isArray(parsed) && parsed.length > 0) {
+                                deviceOrder.value = parsed;
+                            }
+                        }
+                    } catch (e) {
+                        console.warn('載入本機自訂排序失敗:', e);
+                    }
+                }
+
+                function getOrderedDevices(devices) {
+                    if (!devices || devices.length === 0) return [];
+                    if (!deviceOrder.value || deviceOrder.value.length === 0) {
+                        return devices;
+                    }
+                    const orderMap = new Map();
+                    deviceOrder.value.forEach((id, idx) => {
+                        orderMap.set(id, idx);
+                    });
+                    return [...devices].sort((a, b) => {
+                        const idxA = orderMap.has(a.id) ? orderMap.get(a.id) : 9999;
+                        const idxB = orderMap.has(b.id) ? orderMap.get(b.id) : 9999;
+                        return idxA - idxB;
+                    });
+                }
+
+                const allDevices = computed(() => {
+                    return getOrderedDevices(Object.values(nodes.value));
+                });
                 const totalCount = computed(() => allDevices.value.length);
                 const onlineCount = computed(() => allDevices.value.filter(d => d.online).length);
+
+                function getDeviceOrderIndex(devId) {
+                    const idx = allDevices.value.findIndex(d => d.id === devId);
+                    return idx !== -1 ? (idx + 1) : 1;
+                }
+
+                function isFirstDevice(devId) {
+                    return allDevices.value.length > 0 && allDevices.value[0].id === devId;
+                }
+
+                function isLastDevice(devId) {
+                    return allDevices.value.length > 0 && allDevices.value[allDevices.value.length - 1].id === devId;
+                }
+
+                async function moveDeviceUp(devId) {
+                    const list = allDevices.value.map(d => d.id);
+                    const index = list.indexOf(devId);
+                    if (index > 0) {
+                        const temp = list[index];
+                        list[index] = list[index - 1];
+                        list[index - 1] = temp;
+                        await applyDeviceOrder(list);
+                    }
+                }
+
+                async function moveDeviceDown(devId) {
+                    const list = allDevices.value.map(d => d.id);
+                    const index = list.indexOf(devId);
+                    if (index !== -1 && index < list.length - 1) {
+                        const temp = list[index];
+                        list[index] = list[index + 1];
+                        list[index + 1] = temp;
+                        await applyDeviceOrder(list);
+                    }
+                }
+
+                async function applyDeviceOrder(newList) {
+                    deviceOrder.value = [...newList];
+                    try {
+                        localStorage.setItem('nono_rack_device_order', JSON.stringify(newList));
+                    } catch (e) {}
+
+                    try {
+                        await fetch('/api/settings/devices/reorder', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ order: newList })
+                        });
+                    } catch (e) {
+                        console.error('向伺服器同步排序失敗:', e);
+                    }
+                }
 
                 const filteredDevices = computed(() => {
                     return allDevices.value.filter(d => {
@@ -1833,6 +1949,9 @@
                     try {
                         const res = await fetch('/api/settings');
                         const data = await res.json();
+                        if (data.devices && (!deviceOrder.value || deviceOrder.value.length === 0)) {
+                            deviceOrder.value = data.devices.map(d => d.id);
+                        }
                         if (data.services) {
                             if (data.services.switch) servicesConfig.value.switch = { ...servicesConfig.value.switch, ...data.services.switch };
                             if (data.services.homeassistant) servicesConfig.value.homeassistant = { ...servicesConfig.value.homeassistant, ...data.services.homeassistant };
@@ -1931,6 +2050,7 @@
                 }
 
                 onMounted(() => {
+                    loadSavedDeviceOrder();
                     fetchInitialData();
                     fetchSettings();
                     fetchSystemVersion();
@@ -1991,7 +2111,14 @@
                     isUpdating,
                     updateCountdown,
                     fetchSystemVersion,
-                    triggerSystemUpdate
+                    triggerSystemUpdate,
+                    deviceOrder,
+                    getDeviceOrderIndex,
+                    isFirstDevice,
+                    isLastDevice,
+                    moveDeviceUp,
+                    moveDeviceDown,
+                    applyDeviceOrder
                 };
             }
         }).mount('#app');
