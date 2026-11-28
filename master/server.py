@@ -242,19 +242,19 @@ session bpp:i:32
         model = payload.get("model", "qwen2.5:1.5b")
         prompt = payload.get("prompt", "你好")
 
-        import aiohttp
+        import httpx
         try:
-            async with aiohttp.ClientSession() as session:
-                async with session.post(
+            async with httpx.AsyncClient(timeout=120.0) as client:
+                resp = await client.post(
                     f"http://{xavier_ip}:11435/api/generate",
-                    json={"model": model, "prompt": prompt, "stream": False},
-                    timeout=aiohttp.ClientTimeout(total=120)
-                ) as resp:
-                    if resp.status == 200:
-                        return await resp.json()
-                    else:
-                        text = await resp.text()
-                        raise HTTPException(status_code=resp.status, detail=text)
+                    json={"model": model, "prompt": prompt, "stream": False}
+                )
+                if resp.status_code == 200:
+                    return resp.json()
+                else:
+                    raise HTTPException(status_code=resp.status_code, detail=resp.text)
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"Ollama 推論失敗: {str(e)}")
 
@@ -267,13 +267,12 @@ session bpp:i:32
             raise HTTPException(status_code=400, detail="請指定模型名稱")
 
         async def _do_pull():
-            import aiohttp
+            import httpx
             try:
-                async with aiohttp.ClientSession() as session:
-                    await session.post(
+                async with httpx.AsyncClient(timeout=600.0) as client:
+                    await client.post(
                         f"http://{xavier_ip}:11435/api/pull",
-                        json={"name": model_name, "stream": False},
-                        timeout=aiohttp.ClientTimeout(total=600)
+                        json={"name": model_name, "stream": False}
                     )
             except Exception as e:
                 logger.error(f"Failed to pull model {model_name}: {e}")
