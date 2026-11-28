@@ -225,12 +225,20 @@ class MetricsCollector:
                 caps = result.get("capabilities", [])
                 result["category"] = self.assign_category(caps, result.get("type", ""))
 
-                # 溫度防禦處理 (防止為 dict 或非數值)
-                if isinstance(result.get("temp_c"), dict):
-                    result["temp_c"] = round(float(result["temp_c"].get("temp", 0)), 1)
-                elif result.get("temp_c") is not None:
+                # 溫度防禦處理 (防止為 dict 或 JSON 字串或非數值)
+                raw_temp = result.get("temp_c")
+                if isinstance(raw_temp, dict):
+                    result["temp_c"] = round(float(raw_temp.get("temp", raw_temp.get("GPU", raw_temp.get("CPU", 0)))), 1)
+                elif isinstance(raw_temp, str) and raw_temp.strip().startswith("{"):
                     try:
-                        result["temp_c"] = round(float(result["temp_c"]), 1)
+                        import json
+                        parsed_t = json.loads(raw_temp.strip())
+                        result["temp_c"] = round(float(parsed_t.get("temp", parsed_t.get("GPU", parsed_t.get("CPU", 0)))), 1)
+                    except Exception:
+                        result["temp_c"] = 0.0
+                elif raw_temp is not None:
+                    try:
+                        result["temp_c"] = round(float(raw_temp), 1)
                     except Exception:
                         result["temp_c"] = 0.0
 

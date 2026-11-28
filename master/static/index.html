@@ -309,7 +309,7 @@
                                     <div v-if="dev.temp_c !== undefined && dev.temp_c !== null" class="bg-slate-900/60 p-3 rounded-lg border border-slate-800 text-center">
                                         <div class="text-xs text-slate-400 mb-1">核心溫度</div>
                                         <div class="text-xl font-bold font-mono" :class="getTempColor(dev.temp_c)">
-                                            {{ (typeof dev.temp_c === 'object' && dev.temp_c !== null) ? (dev.temp_c.temp || 0) : dev.temp_c }}°C
+                                            {{ formatTemp(dev.temp_c) }}°C
                                         </div>
                                         <div class="text-[10px] text-slate-500 mt-1">熱溫監控</div>
                                     </div>
@@ -1937,11 +1937,30 @@
                     }
                 }
 
-                function getTempColor(temp) {
+                function formatTemp(temp) {
+                    if (temp === undefined || temp === null) return '--';
+                    if (typeof temp === 'number') return temp.toFixed(1);
                     if (typeof temp === 'object' && temp !== null) {
-                        temp = temp.temp || 0;
+                        const t = temp.temp !== undefined ? temp.temp : (temp.GPU || temp.CPU || 0);
+                        return typeof t === 'number' ? t.toFixed(1) : (parseFloat(t) || 0).toFixed(1);
                     }
-                    const num = parseFloat(temp);
+                    if (typeof temp === 'string') {
+                        const s = temp.trim();
+                        if (s.startsWith('{')) {
+                            try {
+                                const parsed = JSON.parse(s);
+                                return formatTemp(parsed);
+                            } catch (e) {}
+                        }
+                        const num = parseFloat(s);
+                        return isNaN(num) ? s : num.toFixed(1);
+                    }
+                    return temp;
+                }
+
+                function getTempColor(temp) {
+                    const s = formatTemp(temp);
+                    const num = parseFloat(s);
                     if (isNaN(num)) return 'text-slate-400';
                     if (num >= 75) return 'text-rose-400';
                     if (num >= 55) return 'text-amber-400';
@@ -2502,6 +2521,7 @@
                     quickSshTargetId,
                     getCategoryBadgeClass,
                     getTempColor,
+                    formatTemp,
                     calcPercent,
                     generateSparklinePath,
                     generateSparklineArea,

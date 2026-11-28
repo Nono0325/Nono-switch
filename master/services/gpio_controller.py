@@ -1,14 +1,20 @@
 import time
 import logging
+import shutil
+import subprocess
 
 logger = logging.getLogger("RackMaster.GPIO")
 
 try:
     import RPi.GPIO as GPIO
-    IS_RPI = True
+    IS_RPI_GPIO = True
 except (ImportError, RuntimeError):
-    IS_RPI = False
-    logger.info("非樹莓派原生環境或未安裝 RPi.GPIO，GPIO 控制將使用 Mock 模擬模式")
+    IS_RPI_GPIO = False
+
+HAS_PINCTRL = bool(shutil.which("pinctrl"))
+HAS_GPIOSET = bool(shutil.which("gpioset"))
+
+logger.info(f"GPIO 驅動偵測: RPi.GPIO={IS_RPI_GPIO}, pinctrl={HAS_PINCTRL}, gpioset={HAS_GPIOSET}")
 
 class GPIOController:
     def __init__(self, config: dict):
@@ -17,31 +23,59 @@ class GPIOController:
         self.long_press = config.get("press_duration_long", 5.0)
         self.pins = config.get("pins", {})
 
-        if IS_RPI and self.enabled:
-            GPIO.setwarnings(False)
-            GPIO.setmode(GPIO.BCM)
+        if self.enabled:
             for dev, pin in self.pins.items():
-                # 繼電器通常高電平未觸發，低電平吸合閉路
-                GPIO.setup(pin, GPIO.OUT, initial=GPIO.HIGH)
-                logger.info(f"GPIO 初始化: 設備 {dev} -> BCM Pin {pin}")
+                logger.info(f"GPIO 初始化配置: 設備 {dev} -> BCM Pin {pin}")
+                if HAS_PINCTRL:
+                    try:
+                        # 初始設置為輸入高阻態 (或 op dh)，確保繼電器釋放
+                        subprocess.run(f"pinctrl set {pin} ip pn", shell=True, check=False)
+                    except Exception as e:
+                        logger.warning(f"pinctrl 初始化 Pin {pin} 失敗: {e}")
+                elif IS_RPI_GPIO:
+                    try:
+                        GPIO.setwarnings(False)
+                        GPIO.setmode(GPIO.BCM)
+                        GPIO.setup(pin, GPIO.OUT, initial=GPIO.HIGH)
+                    except Exception as e:
+                        logger.warning(f"RPi.GPIO 初始化 Pin {pin} 失敗: {e}")
 
     def pulse(self, device_id: str, duration: float) -> bool:
-        """觸發特定設備的電源排針繼電器 (短路並於指定秒數後放開)"""
+        """觸發特定設備的電源排針繼電器 (閉路吸合並於指定秒數後釋放)"""
         pin = self.pins.get(device_id)
-        if not pin:
+        if pin is None:
             logger.warning(f"設備 {device_id} 未配置對應的 GPIO 引腳")
             return False
 
-        logger.info(f"觸發 {device_id} (BCM {pin}) 實體電源鍵: 持續 {duration} 秒")
+        logger.info(f"觸發 {device_id} (BCM Pin {pin}) 電源繼電器: 持續 {duration} 秒")
 
-        if IS_RPI and self.enabled:
-            GPIO.output(pin, GPIO.LOW)  # 繼電器吸合 (按下電源鍵)
+        if not self.enabled:
             time.sleep(duration)
-            GPIO.output(pin, GPIO.HIGH) # 繼電器釋放 (放開電源鍵)
-        else:
-            time.sleep(duration)
-            logger.info(f"[Mock] 設備 {device_id} 電源鍵已模擬觸發完畢")
+            logger.info(f"[Disabled] 設備 {device_id} 模擬觸發完畢")
+            return True
 
+        if HAS_PINCTRL:
+            try:
+                # 繼電器通常低電平吸合 (op dl)，脈衝結束後恢復輸入高阻 (ip pn) 避免持續通電
+                cmd = f"pinctrl set {pin} op dl && sleep {duration} && pinctrl set {pin} ip pn"
+                res = subprocess.run(cmd, shell=True, timeout=duration + 3)
+                return res.returncode == 0
+            except Exception as e:
+                logger.error(f"pinctrl 觸發 Pin {pin} 失敗: {e}")
+                return False
+
+        if IS_RPI_GPIO:
+            try:
+                GPIO.output(pin, GPIO.LOW)   # 繼電器吸合 (按下按鍵)
+                time.sleep(duration)
+                GPIO.output(pin, GPIO.HIGH)  # 繼電器釋放 (放開按鍵)
+                return True
+            except Exception as e:
+                logger.error(f"RPi.GPIO 觸發 Pin {pin} 失敗: {e}")
+                return False
+
+        time.sleep(duration)
+        logger.info(f"[Mock] 設備 {device_id} 電源鍵已模擬完成 (系統無原生 GPIO 工具)")
         return True
 
     def short_power_press(self, device_id: str) -> bool:

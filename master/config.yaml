@@ -5,9 +5,9 @@ server:
 
 master:
   id: master_pi
-  name: Nono-PI4-4g-02
+  name: Raspberry Pi 4 (4GB) - Controller
   description: 中控主機與網頁伺服器 (Nono-PI4-4g-02)
-  ip: 192.168.50.8
+  ip: 192.168.50.105
   port: 8080
   ssh_user: nono-pi4-4g-02
   ssh_pass: '50915133'
@@ -46,43 +46,48 @@ gpio:
     rpi_4g_ha: 22
 
 devices:
-  - id: rpi_4g_ha
-    name: Nono-PI4-4g
-    hostname: Nono-PI4-4g
-    type: rpi_worker
-    ip: 192.168.50.12
-    port: 9100
-    ssh_user: nono-pi4-4g
-    ssh_pass: '50915133'
-
   - id: master_pi
-    name: Nono-PI4-4g-02
+    name: Raspberry Pi 4 (4GB) - Controller
     hostname: Nono-PI4-4g-02
+    category: 中控
     type: master
-    ip: 192.168.50.8
+    ip: 192.168.50.105
     port: 8080
     ssh_user: nono-pi4-4g-02
-    ssh_pass: '50915133'
-
-  - id: jetson_nano
-    name: Nono-Jetson_Nano
-    hostname: Nono-Jetson_Nano
-    type: jetson
-    ip: 192.168.50.229
-    port: 9100
-    ssh_user: nono-jetson-nano
     ssh_pass: '50915133'
 
   - id: jetson_agx
     name: Jetson AGX Xavier Developer Kit
     hostname: ubuntu
+    category: 算力
     type: jetson
     ip: 192.168.50.253
     port: 9100
     ssh_user: mark
     ssh_pass: ingrenn
 
+  - id: jetson_nano
+    name: Nono-Jetson_Nano
+    hostname: nono-jetson-nano-desktop
+    category: 算力
+    type: jetson
+    ip: 192.168.50.229
+    port: 9100
+    ssh_user: nono-jetson-nano
+    ssh_pass: '50915133'
+
+  - id: rpi_4g_ha
+    name: Nono-PI4-4g
+    hostname: Nono-PI4-4g
+    category: 節點
+    type: rpi_worker
+    ip: 192.168.50.12
+    port: 9100
+    ssh_user: nono-pi4-4g
+    ssh_pass: '50915133'
+
   - id: cm754
     name: Nono-Switch
+    category: 網路
     type: switch
     ip: 192.168.50.8
