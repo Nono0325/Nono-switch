@@ -61,18 +61,18 @@
         }
     </style>
 </head>
-<body class="bg-rack-dark text-slate-100 min-h-screen flex flex-col font-sans selection:bg-sky-500 selection:text-white">
-    <div id="app" v-cloak class="flex flex-col min-h-screen">
+<body class="bg-rack-dark text-slate-100 min-h-screen flex flex-col font-sans selection:bg-sky-500 selection:text-white overflow-x-hidden">
+    <div id="app" v-cloak class="flex flex-col min-h-screen overflow-x-hidden">
 
         <!-- 頂部導航列 (全裝置響應式適配) -->
         <header class="bg-rack-panel/95 backdrop-blur-md border-b border-rack-border px-3 sm:px-6 py-2.5 sm:py-3.5 sticky top-0 z-40 shadow-xl transition-all">
-            <div class="max-w-7xl mx-auto flex flex-col xl:flex-row xl:items-center justify-between gap-2.5 sm:gap-4">
+            <div class="max-w-7xl mx-auto flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-2.5 sm:gap-3">
                 <!-- 品牌區與行動裝置狀態膠囊 -->
-                <div class="flex items-center justify-between gap-3 w-full xl:w-auto">
-                    <div class="flex items-center gap-2.5 sm:gap-3">
+                <div class="flex items-center justify-between gap-2 w-full 2xl:w-auto min-w-0">
+                    <div class="flex items-center gap-2 sm:gap-3 min-w-0">
                         <div class="w-2.5 sm:w-3.5 h-7 sm:h-8 bg-sky-500 rounded-sm shrink-0"></div>
-                        <div>
-                            <h1 class="text-base sm:text-xl font-bold tracking-wider text-sky-400 flex items-center gap-1.5 sm:gap-2 shrink-0 whitespace-nowrap">
+                        <div class="min-w-0">
+                            <h1 class="text-sm sm:text-xl font-bold tracking-wider text-sky-400 flex items-center gap-1.5 sm:gap-2 shrink-0 whitespace-nowrap">
                                 <span>RACK MASTER</span>
                                 <span class="text-[10px] sm:text-[11px] font-normal px-1.5 py-0.5 rounded bg-sky-500/10 text-sky-300 border border-sky-500/30 shrink-0 whitespace-nowrap">旗艦全功能版</span>
                             </h1>
@@ -80,22 +80,22 @@
                         </div>
                     </div>
 
-                    <!-- 手機端狀態指示器 (與品牌同列，省空間) -->
-                    <div class="flex items-center gap-1.5 text-xs xl:hidden">
+                    <!-- 手機/平板/筆電端狀態指示器 (與品牌同列，零水平溢出) -->
+                    <div class="flex items-center gap-1.5 text-xs 2xl:hidden shrink-0">
                         <div v-if="tailscale?.ipv4"
                              @click="copyText(tailscale.ipv4)"
-                             class="bg-slate-900/80 text-sky-300 px-2 py-0.5 rounded-full border border-rack-border flex items-center gap-1 font-mono text-[10px]"
+                             class="hidden sm:flex cursor-pointer bg-slate-900/80 text-sky-300 px-2.5 py-1 rounded-full border border-rack-border items-center gap-1 font-mono text-[11px]"
                              title="點擊複製 Tailscale IP">
                             <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
                             <span>{{ tailscale.ipv4 }}</span>
                         </div>
                         <button @click="nightMode?.active ? triggerNightWake() : triggerNightSleep()"
                                 :disabled="!!nightActionLoading"
-                                class="px-2 py-0.5 rounded-full border flex items-center gap-1 text-[10px] font-semibold transition"
+                                class="px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border flex items-center gap-1 text-[10px] sm:text-[11px] font-semibold transition whitespace-nowrap"
                                 :class="nightMode?.active ? 'bg-indigo-600/30 border-indigo-400/50 text-indigo-200' : 'bg-slate-900/80 border-rack-border text-amber-300'">
-                            <span>{{ nightMode?.active ? '☀️ 喚醒' : '🌙 休眠' }}</span>
+                            <span>{{ nightMode?.active ? '☀️ 喚醒' : '🌙 晚上模式' }}</span>
                         </button>
-                        <div class="flex items-center gap-1 bg-slate-900/80 px-2 py-0.5 rounded-full border border-rack-border text-[10px]">
+                        <div class="flex items-center gap-1 bg-slate-900/80 px-2 sm:px-2.5 py-0.5 sm:py-1 rounded-full border border-rack-border text-[10px] sm:text-[11px] whitespace-nowrap">
                             <span class="w-1.5 h-1.5 rounded-full" :class="connected ? 'bg-emerald-500 led-pulse' : 'bg-rose-500'"></span>
                             <span>{{ connected ? '在線' : '離線' }}</span>
                         </div>
@@ -103,7 +103,7 @@
                 </div>
 
                 <!-- 標籤導航：手機端支援水平流暢滑動 (Swipeable Pills) -->
-                <nav class="w-full xl:w-auto flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-rack-border overflow-x-auto no-scrollbar touch-scroll flex-nowrap shrink-0">
+                <nav class="w-full 2xl:w-auto flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-rack-border overflow-x-auto no-scrollbar touch-scroll flex-nowrap">
                 <button @click="currentTab = 'rack'"
                         :class="currentTab === 'rack' ? 'bg-sky-600 text-white font-semibold' : 'text-slate-400 hover:text-white'"
                         class="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5">
@@ -158,8 +158,8 @@
                 </button>
             </nav>
 
-            <!-- 桌機版右側狀態欄 -->
-            <div class="hidden xl:flex items-center gap-2.5 text-xs shrink-0">
+            <!-- 超寬桌機版右側狀態欄 -->
+            <div class="hidden 2xl:flex items-center gap-2.5 text-xs shrink-0">
                 <button @click="nightMode?.active ? triggerNightWake() : triggerNightSleep()"
                         :disabled="!!nightActionLoading"
                         class="px-3 py-1.5 rounded-full border flex items-center gap-1.5 font-semibold transition shadow-sm"
@@ -281,7 +281,7 @@
                                         <input type="radio" value="eco" v-model="nightModeForm.sleep_strategy" class="mt-0.5">
                                         <div>
                                             <div class="text-xs font-semibold text-white">🍃 ECO 靜音省電待命 (不斷線)</div>
-                                            <div class="text-[11px] text-slate-400">服務保持 24h 在線，自動將 Xavier 切至 10W、Nano 切至 5W 最低功耗，喚醒時自動還原</div>
+                                            <div class="text-[11px] text-slate-400">服務保持 24h 在線，自動將 Xavier 切至 2 核省電檔、Nano 切至 5W 最低功耗，喚醒時自動還原</div>
                                         </div>
                                     </label>
                                     <label class="flex items-start gap-2.5 p-2 rounded-lg border cursor-pointer transition"

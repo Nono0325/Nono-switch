@@ -649,14 +649,20 @@ def get_status():
     return data
 
 def apply_power_mode(mode_id: int):
-    """執行 nvpmodel 切換功耗模式"""
+    """執行 nvpmodel 切換功耗模式 (自動帶入 no 防止需重啟檔位卡死標準輸入)"""
     import shutil
     if shutil.which("nvpmodel"):
-        res = os.system(f"sudo nvpmodel -m {mode_id}")
-        if res == 0:
+        res = subprocess.run(
+            ["sudo", "-n", "nvpmodel", "-m", str(mode_id)],
+            input="no\n",
+            text=True,
+            capture_output=True,
+            timeout=3.0
+        )
+        if res.returncode == 0:
             _hw_state["nvpmodel"] = query_nvpmodel_cli()
             return {"status": "success", "mode_id": mode_id, "nvpmodel": _hw_state["nvpmodel"]}
-        raise RuntimeError("nvpmodel 切換失敗")
+        raise RuntimeError(f"此功耗檔位需重啟或切換失敗 (code={res.returncode})")
     return {"status": "success", "mode_id": mode_id, "mock": True}
 
 def arm_wol():

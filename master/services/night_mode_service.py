@@ -25,7 +25,7 @@ DEFAULT_DAY_POWER_MODES = {
 }
 
 ECO_NIGHT_POWER_MODES = {
-    "jetson_agx": 1,   # 10W 省電靜音
+    "jetson_agx": 6,   # 30W 2CORE (免重啟即時關閉 6 顆核心省電靜音)
     "jetson_nano": 1,  # 5W 省電靜音
 }
 
