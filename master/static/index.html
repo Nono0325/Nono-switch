@@ -763,6 +763,11 @@
                                    class="px-3 py-1.5 text-xs bg-teal-600 hover:bg-teal-500 text-white rounded font-semibold flex items-center gap-1 transition shadow">
                                     <span>💬 Open WebUI ↗</span>
                                 </a>
+                                <a v-if="dev.id === 'jetson_nano' && dev.ip"
+                                   :href="aiStatus?.openclaw?.url || ('http://' + dev.ip + ':18789/#token=50915133')" target="_blank"
+                                   class="px-3 py-1.5 text-xs bg-orange-600 hover:bg-orange-500 text-white rounded font-semibold flex items-center gap-1 transition shadow">
+                                    <span>🦞 小龍蝦 ↗</span>
+                                </a>
                                 <a v-if="dev.type === 'switch' && dev.ip"
                                    :href="'http://' + dev.ip" target="_blank"
                                    class="px-3 py-1.5 text-xs bg-sky-600 hover:bg-sky-500 text-white rounded font-semibold flex items-center gap-1 transition shadow">
@@ -1620,17 +1625,17 @@
                                 </div>
                                 <div class="flex justify-between items-center">
                                     <span class="text-slate-400">大模型 API 端點</span>
-                                    <span class="text-amber-400 font-mono">192.168.50.253:11435/v1</span>
+                                    <span class="text-amber-400 font-mono">192.168.50.253:11435 (Ollama)</span>
                                 </div>
                                 <div class="flex justify-between items-center">
-                                    <span class="text-slate-400">Gateway Web 端口</span>
-                                    <span class="text-emerald-400 font-mono">:18789</span>
+                                    <span class="text-slate-400">Gateway Web 端口 / 通行碼</span>
+                                    <span class="text-emerald-400 font-mono">:18789 (Token: 50915133)</span>
                                 </div>
                             </div>
                         </div>
 
                         <div class="pt-4 border-t border-slate-800 space-y-2">
-                            <a :href="aiStatus?.openclaw?.url || 'http://192.168.50.229:18789'" target="_blank"
+                            <a :href="aiStatus?.openclaw?.url || 'http://192.168.50.229:18789/#token=50915133'" target="_blank"
                                class="w-full py-2 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 text-white rounded-lg text-xs font-semibold transition flex items-center justify-center gap-1.5 shadow-md shadow-amber-600/20">
                                 <span>在新分頁開啟 OpenClaw 控制台</span>
                                 <span>↗</span>
@@ -1705,7 +1710,7 @@
                             </span>
                         </div>
                         <div class="flex items-center gap-2">
-                            <a :href="aiEmbeddedService === 'webui' ? 'http://192.168.50.229:3000' : 'http://192.168.50.229:18789'" target="_blank"
+                            <a :href="aiEmbeddedService === 'webui' ? 'http://192.168.50.229:3000' : (aiStatus?.openclaw?.url || 'http://192.168.50.229:18789/#token=50915133')" target="_blank"
                                class="text-xs text-sky-400 hover:text-sky-300 font-semibold px-2 py-1 rounded bg-slate-900 border border-slate-800 transition">
                                 全螢幕開啟 ↗
                             </a>
@@ -1716,7 +1721,7 @@
                     </div>
 
                     <div class="w-full h-[60vh] sm:h-[650px] min-h-[420px] rounded-lg overflow-hidden border border-slate-800 bg-slate-950">
-                        <iframe :src="aiEmbeddedService === 'webui' ? 'http://192.168.50.229:3000' : 'http://192.168.50.229:18789'"
+                        <iframe :src="aiEmbeddedService === 'webui' ? 'http://192.168.50.229:3000' : (aiStatus?.openclaw?.url || 'http://192.168.50.229:18789/#token=50915133')"
                                 class="w-full h-full border-0"></iframe>
                     </div>
                 </div>
@@ -2920,7 +2925,7 @@
                 const aiStatus = ref({
                     ollama: { online: false, models: [], running: [], host: 'http://192.168.50.253:11435' },
                     open_webui: { online: false, url: 'http://192.168.50.229:3000' },
-                    openclaw: { online: false, url: 'http://192.168.50.229:18789' }
+                    openclaw: { online: false, url: 'http://192.168.50.229:18789/#token=50915133' }
                 });
                 const aiTestModel = ref('qwen2.5:1.5b');
                 const aiTestPrompt = ref('你好！請用繁體中文介紹一下這座邊緣算力叢林機架。');

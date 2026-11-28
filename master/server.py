@@ -262,7 +262,7 @@ session bpp:i:32
             webui_status["error"] = str(e)
 
         # 3. Nano OpenClaw (Port 18789)
-        openclaw_status = {"online": False, "url": f"http://{nano_ip}:18789"}
+        openclaw_status = {"online": False, "url": f"http://{nano_ip}:18789/#token=50915133", "token": "50915133"}
         try:
             import urllib.request
             req = urllib.request.Request(f"http://{nano_ip}:18789/", headers={"User-Agent": "RackMaster"})
