@@ -198,7 +198,7 @@
                          class="bg-rack-panel rounded-xl border p-5 shadow-lg flex flex-col justify-between transition-all duration-300"
                          :class="[
                              dev.type === 'master' ? 'border-sky-500/50 ring-1 ring-sky-500/20' : 'border-rack-border',
-                             dev.type === 'switch' ? 'md:col-span-2' : ''
+                             (dev.type === 'switch' || dev.type === 'router') ? 'md:col-span-2' : ''
                          ]">
 
                         <div>
@@ -317,6 +317,107 @@
                                         <span class="text-[10px] mt-1 font-mono tracking-tight">{{ p.type }}</span>
                                         <span class="text-[10px] px-1 py-0.5 rounded mt-1 font-mono" :class="p.link ? 'bg-slate-900 text-emerald-400 font-bold' : 'text-slate-600'">
                                             {{ p.speed }}
+                                        </span>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- 路由器 (AsusWRT) 網路與無線狀態面板 -->
+                            <div v-else-if="dev.type === 'router' || dev.router_info" class="bg-slate-900/80 p-4 rounded-lg border border-slate-800 mb-4 space-y-3">
+                                <div class="text-xs text-slate-400 flex flex-wrap justify-between items-center gap-2 font-mono">
+                                    <div class="flex flex-wrap items-center gap-2">
+                                        <span class="text-white font-semibold flex items-center gap-1.5">
+                                            <span>🌐</span>
+                                            <span>ASUS 路由器核心面板</span>
+                                        </span>
+                                        <span v-if="dev.mac" class="text-[10px] text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">MAC: {{ dev.mac }}</span>
+                                        <span v-if="dev.firmware" class="text-[10px] text-slate-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">韌體: v{{ dev.firmware }}</span>
+                                    </div>
+                                    <div class="flex items-center gap-2 text-sky-400">
+                                        <span v-if="dev.router_info?.wan_ip" class="text-[10px] text-emerald-400 font-mono bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                                            WAN: {{ dev.router_info.wan_ip }}
+                                        </span>
+                                        <span class="text-[10px] text-indigo-400 font-mono bg-indigo-500/10 px-2 py-0.5 rounded border border-indigo-500/20">
+                                            2.4G: {{ dev.router_info?.wifi_24g_ssid || 'Nono_2.4' }} | 5G: {{ dev.router_info?.wifi_5g_ssid || 'Nono' }}
+                                        </span>
+                                    </div>
+                                </div>
+
+                                <!-- 路由器 CPU 負載, RAM 佔用, 客戶端統計 -->
+                                <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                    <div class="bg-slate-950/70 p-2.5 rounded-lg border border-slate-800 text-center">
+                                        <div class="text-[11px] text-slate-400 mb-0.5">CPU 處理負載</div>
+                                        <div class="text-base font-bold font-mono text-indigo-400">{{ dev.cpu_percent !== undefined ? dev.cpu_percent : 5 }}%</div>
+                                        <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden mt-1">
+                                            <div class="h-full bg-indigo-500 rounded-full transition-all duration-500" :style="{ width: Math.min(100, (dev.cpu_percent || 5)) + '%' }"></div>
+                                        </div>
+                                    </div>
+                                    <div class="bg-slate-950/70 p-2.5 rounded-lg border border-slate-800 text-center">
+                                        <div class="text-[11px] text-slate-400 mb-0.5">記憶體佔用 (RAM)</div>
+                                        <div class="text-base font-bold font-mono text-sky-400">{{ dev.memory?.percent || 80 }}%</div>
+                                        <div class="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden mt-1">
+                                            <div class="h-full bg-sky-500 rounded-full transition-all duration-500" :style="{ width: Math.min(100, (dev.memory?.percent || 80)) + '%' }"></div>
+                                        </div>
+                                    </div>
+                                    <div class="bg-slate-950/70 p-2.5 rounded-lg border border-slate-800 text-center col-span-2 sm:col-span-1">
+                                        <div class="text-[11px] text-slate-400 mb-0.5">連線設備數</div>
+                                        <div class="text-base font-bold font-mono text-emerald-400">
+                                            {{ dev.router_info?.clients_online || 0 }} <span class="text-xs text-slate-400 font-normal">台在線</span>
+                                        </div>
+                                        <div class="text-[10px] text-slate-400 mt-1 font-mono">
+                                            📶 {{ dev.router_info?.clients_wifi || 0 }} 無線 | 🔌 {{ dev.router_info?.clients_wired || 0 }} 有線
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- 路由器廣域網 (WAN) 即時吞吐與波動波形 -->
+                                <div class="bg-slate-950/70 p-2.5 rounded-lg border border-slate-800">
+                                    <div class="flex items-center justify-between mb-1">
+                                        <div class="flex items-center gap-1.5">
+                                            <span class="w-2 h-2 rounded-full" :class="dev.online ? 'bg-emerald-400 led-pulse' : 'bg-slate-600'"></span>
+                                            <span class="text-xs text-slate-300 font-semibold">外網 WAN 即時吞吐 (波動)</span>
+                                        </div>
+                                        <div class="flex items-center gap-3 text-xs font-mono">
+                                            <span class="text-emerald-400 font-bold flex items-center gap-1">
+                                                <svg class="w-3 h-3 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 14l-7 7m0 0l-7-7m7 7V3"></path></svg>
+                                                {{ dev.network?.rx_speed || '0 B/s' }}
+                                            </span>
+                                            <span class="text-sky-400 font-bold flex items-center gap-1">
+                                                <svg class="w-3 h-3 inline" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 10l7-7m0 0l7 7m-7-7v18"></path></svg>
+                                                {{ dev.network?.tx_speed || '0 B/s' }}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <div class="w-full h-8 relative flex items-end">
+                                        <svg class="w-full h-full overflow-hidden" preserveAspectRatio="none" viewBox="0 0 100 28">
+                                            <defs>
+                                                <linearGradient :id="'wave-dev-' + dev.id" x1="0" y1="0" x2="0" y2="1">
+                                                    <stop offset="0%" stop-color="#3b82f6" stop-opacity="0.45" />
+                                                    <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.0" />
+                                                </linearGradient>
+                                            </defs>
+                                            <path :d="generateSparklineArea(dev.network?.sparkline)" :fill="'url(#wave-dev-' + dev.id + ')'" />
+                                            <path :d="generateSparklinePath(dev.network?.sparkline)" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                                        </svg>
+                                    </div>
+                                </div>
+
+                                <!-- 已連線設備清單摘要卡片 -->
+                                <div v-if="dev.router_info?.clients && dev.router_info.clients.length" class="bg-slate-950/70 p-2.5 rounded-lg border border-slate-800">
+                                    <div class="flex justify-between items-center text-[11px] text-slate-400 mb-2 font-sans">
+                                        <span class="text-slate-300 font-semibold flex items-center gap-1">
+                                            <span>👥</span>
+                                            <span>局域網連線設備清單 ({{ dev.router_info.clients_online }} 在線 / {{ dev.router_info.clients_total }} 總計)</span>
+                                        </span>
+                                        <span class="text-emerald-400 text-[10px] font-mono">DHCP 租約活躍</span>
+                                    </div>
+                                    <div class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto no-scrollbar">
+                                        <span v-for="c in dev.router_info.clients" :key="c.mac"
+                                              class="text-[10px] font-mono px-2 py-1 rounded bg-slate-900 border border-slate-800 text-slate-300 flex items-center gap-1.5 shadow-sm hover:border-sky-500/50 transition">
+                                            <span :title="c.is_wireless ? '無線 Wi-Fi' : '有線乙太網'">{{ c.is_wireless ? '📶' : '🔌' }}</span>
+                                            <span class="font-medium text-slate-200 truncate max-w-[110px]" :title="c.name">{{ c.name }}</span>
+                                            <span class="text-sky-400 font-bold">{{ c.ip }}</span>
+                                            <span v-if="c.rssi && c.rssi != '0'" class="text-[9px] text-emerald-400/80">{{ c.rssi }}dBm</span>
                                         </span>
                                     </div>
                                 </div>
@@ -454,12 +555,12 @@
                         <!-- 底部按鈕 -->
                         <div class="pt-3 sm:pt-4 border-t border-slate-800 flex flex-col sm:flex-row gap-2 justify-between items-stretch sm:items-center">
                             <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
-                                <button v-if="dev.ip && dev.type !== 'switch'"
+                                <button v-if="dev.ip && dev.type !== 'switch' && dev.type !== 'router'"
                                         @click="openSsh(dev.id, dev.name)"
                                         class="px-3 py-1.5 text-xs bg-indigo-600 hover:bg-indigo-500 text-white rounded font-semibold flex items-center gap-1 transition shadow">
                                     <span>&gt;_ Web SSH</span>
                                 </button>
-                                <button v-if="dev.type !== 'switch'"
+                                <button v-if="dev.type !== 'switch' && dev.type !== 'router'"
                                         @click="openRemoteDesktop(dev)"
                                         class="px-3 py-1.5 text-xs bg-emerald-600 hover:bg-emerald-500 text-white rounded font-semibold flex items-center gap-1 transition shadow">
                                     <span>🖥️ 遠端桌面</span>
@@ -474,6 +575,11 @@
                                    class="px-3 py-1.5 text-xs bg-sky-600 hover:bg-sky-500 text-white rounded font-semibold flex items-center gap-1 transition shadow">
                                     <span>打開交換機後台 ↗</span>
                                 </a>
+                                <a v-if="dev.type === 'router' && dev.ip"
+                                   :href="'http://' + dev.ip" target="_blank"
+                                   class="px-3 py-1.5 text-xs bg-indigo-600 hover:bg-indigo-500 text-white rounded font-semibold flex items-center gap-1 transition shadow">
+                                    <span>🌐 打開路由器後台 ↗</span>
+                                </a>
                             </div>
 
                             <div class="flex flex-wrap items-center gap-1.5 w-full sm:w-auto justify-start sm:justify-end">
@@ -487,7 +593,7 @@
                                         class="px-2.5 py-1 text-xs bg-rose-600/80 hover:bg-rose-500 rounded font-medium transition">
                                     長按斷電
                                 </button>
-                                <button v-if="dev.type !== 'switch' && dev.type !== 'master'"
+                                <button v-if="dev.type !== 'switch' && dev.type !== 'router' && dev.type !== 'master'"
                                         @click="triggerAgent(dev.id, 'reboot')"
                                         class="px-2.5 py-1 text-xs bg-amber-600/80 hover:bg-amber-500 rounded font-medium transition">
                                     軟重啟
@@ -957,7 +1063,7 @@
                                         </span>
                                     </td>
                                     <td class="p-3 text-right">
-                                        <button v-if="dev.ip && dev.type !== 'switch'" @click="openSsh(dev.id, dev.name)" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-[10px]">
+                                        <button v-if="dev.ip && dev.type !== 'switch' && dev.type !== 'router'" @click="openSsh(dev.id, dev.name)" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-[10px]">
                                             SSH
                                         </button>
                                     </td>
@@ -970,7 +1076,26 @@
             <!-- TAB 7: 遠端連線專區 (Web 遠端桌面 & Web SSH 集中控制) -->
             <div v-show="currentTab === 'remote'" class="space-y-6">
                 <!-- 遠端桌面三協議指引卡片 -->
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <!-- ASUS 路由器 (AsusWRT) -->
+                        <div class="bg-slate-900/70 p-4 rounded-lg border border-slate-800 space-y-3">
+                            <div class="flex items-center gap-2 mb-2 pb-2 border-b border-slate-800">
+                                <span class="text-lg">🌐</span>
+                                <h4 class="font-bold text-white text-xs">ASUS 路由器 (AsusWRT)</h4>
+                            </div>
+                            <div>
+                                <label class="text-[11px] text-slate-400 block mb-1">路由器 IP 位址</label>
+                                <input type="text" v-model="servicesConfig.router.ip" class="w-full bg-slate-950 border border-slate-700 px-3 py-1.5 rounded text-xs font-mono text-white">
+                            </div>
+                            <div>
+                                <label class="text-[11px] text-slate-400 block mb-1">管理員帳號</label>
+                                <input type="text" v-model="servicesConfig.router.username" class="w-full bg-slate-950 border border-slate-700 px-3 py-1.5 rounded text-xs font-mono text-white">
+                            </div>
+                            <div>
+                                <label class="text-[11px] text-slate-400 block mb-1">管理員密碼</label>
+                                <input type="password" v-model="servicesConfig.router.password" class="w-full bg-slate-950 border border-slate-700 px-3 py-1.5 rounded text-xs font-mono text-white">
+                            </div>
+                        </div>
                     <!-- Web noVNC 協議 -->
                     <div class="bg-rack-panel rounded-xl border border-rack-border p-5 shadow-lg flex flex-col justify-between">
                         <div>
@@ -1085,7 +1210,7 @@
                         </div>
                         <div class="flex flex-wrap items-center gap-3">
                             <select v-model="quickSshTargetId" class="bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs rounded font-mono text-white">
-                                <option v-for="dev in allDevices.filter(d => d.ip && d.type !== 'switch')" :key="dev.id" :value="dev.id">
+                                <option v-for="dev in allDevices.filter(d => d.ip && d.type !== 'switch' && d.type !== 'router')" :key="dev.id" :value="dev.id">
                                     {{ dev.name }} ({{ dev.ip }})
                                 </option>
                             </select>
@@ -1096,7 +1221,7 @@
                     </div>
 
                     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                        <div v-for="dev in allDevices.filter(d => d.ip && d.type !== 'switch')" :key="dev.id"
+                        <div v-for="dev in allDevices.filter(d => d.ip && d.type !== 'switch' && d.type !== 'router')" :key="dev.id"
                              class="bg-slate-900/60 p-4 rounded-lg border border-slate-800 flex flex-col justify-between">
                             <div>
                                 <div class="flex justify-between items-center mb-1">
@@ -1493,10 +1618,10 @@
                                             <button @click="openDeviceModal(dev)" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-sky-300 rounded text-[11px] font-semibold transition border border-slate-700">
                                                 ✏️ 編輯
                                             </button>
-                                            <button v-if="dev.ip && dev.type !== 'switch'" @click="openSsh(dev.id, dev.name)" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-[11px] font-semibold transition">
+                                            <button v-if="dev.ip && dev.type !== 'switch' && dev.type !== 'router'" @click="openSsh(dev.id, dev.name)" class="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-500 text-white rounded text-[11px] font-semibold transition">
                                                 SSH
                                             </button>
-                                            <button v-if="dev.id !== 'master_pi' && dev.id !== 'cm754'" @click="deleteDevice(dev.id, dev.name)" class="px-2.5 py-1 bg-rose-600/20 hover:bg-rose-600 text-rose-400 hover:text-white rounded text-[11px] font-semibold transition border border-rose-500/30">
+                                            <button v-if="dev.id !== 'master_pi' && dev.id !== 'cm754' && dev.id !== 'asus_router'" @click="deleteDevice(dev.id, dev.name)" class="px-2.5 py-1 bg-rose-600/20 hover:bg-rose-600 text-rose-400 hover:text-white rounded text-[11px] font-semibold transition border border-rose-500/30">
                                                 🗑️
                                             </button>
                                         </div>
@@ -1519,7 +1644,26 @@
                         </button>
                     </div>
 
-                    <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                                        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                        <!-- ASUS 路由器 (AsusWRT) -->
+                        <div class="bg-slate-900/70 p-4 rounded-lg border border-slate-800 space-y-3">
+                            <div class="flex items-center gap-2 mb-2 pb-2 border-b border-slate-800">
+                                <span class="text-lg">🌐</span>
+                                <h4 class="font-bold text-white text-xs">ASUS 路由器 (AsusWRT)</h4>
+                            </div>
+                            <div>
+                                <label class="text-[11px] text-slate-400 block mb-1">路由器 IP 位址</label>
+                                <input type="text" v-model="servicesConfig.router.ip" class="w-full bg-slate-950 border border-slate-700 px-3 py-1.5 rounded text-xs font-mono text-white">
+                            </div>
+                            <div>
+                                <label class="text-[11px] text-slate-400 block mb-1">管理員帳號</label>
+                                <input type="text" v-model="servicesConfig.router.username" class="w-full bg-slate-950 border border-slate-700 px-3 py-1.5 rounded text-xs font-mono text-white">
+                            </div>
+                            <div>
+                                <label class="text-[11px] text-slate-400 block mb-1">管理員密碼</label>
+                                <input type="password" v-model="servicesConfig.router.password" class="w-full bg-slate-950 border border-slate-700 px-3 py-1.5 rounded text-xs font-mono text-white">
+                            </div>
+                        </div>
                         <!-- 綠聯 CM754 交換機 -->
                         <div class="bg-slate-900/70 p-4 rounded-lg border border-slate-800 space-y-3">
                             <div class="flex items-center gap-2 mb-2 pb-2 border-b border-slate-800">
@@ -1774,6 +1918,7 @@
                                 <option value="jetson">NVIDIA Jetson</option>
                                 <option value="rpi_worker">Raspberry Pi 樹莓派</option>
                                 <option value="switch">網管交換機</option>
+                                    <option value="router">路由器 / 閘道器</option>
                                 <option value="custom">自訂 Linux 伺服器</option>
                             </select>
                         </div>
@@ -1854,6 +1999,7 @@
 
                 const servicesConfig = ref({
                     switch: { ip: '192.168.50.8', username: 'Nono_Switch', password: '50915133' },
+                    router: { ip: '192.168.50.1', username: 'Nono', password: '50915133' },
                     homeassistant: { enabled: true, url: 'http://192.168.50.12:8123', access_token: '' },
                     pihole: { enabled: true, api_url: 'http://127.0.0.1:8081/admin/api.php', admin_ui_url: 'http://127.0.0.1:8081/admin' }
                 });
@@ -2346,6 +2492,7 @@
                         }
                         if (data.services) {
                             if (data.services.switch) servicesConfig.value.switch = { ...servicesConfig.value.switch, ...data.services.switch };
+                            if (data.services.router) servicesConfig.value.router = { ...servicesConfig.value.router, ...data.services.router };
                             if (data.services.homeassistant) servicesConfig.value.homeassistant = { ...servicesConfig.value.homeassistant, ...data.services.homeassistant };
                             if (data.services.pihole) servicesConfig.value.pihole = { ...servicesConfig.value.pihole, ...data.services.pihole };
                         }

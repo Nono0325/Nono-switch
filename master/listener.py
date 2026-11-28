@@ -64,6 +64,16 @@ class RackListener:
                 self.collector.cm754_username,
                 self.collector.cm754_password
             )
+        self.collector.router_ip = self.config.get("router", {}).get("ip", getattr(self.collector, "router_ip", "192.168.50.1"))
+        self.collector.router_username = self.config.get("router", {}).get("username", getattr(self.collector, "router_username", "Nono"))
+        self.collector.router_password = self.config.get("router", {}).get("password", getattr(self.collector, "router_password", "50915133"))
+        if hasattr(self.collector, "router_probe"):
+            from services.asus_router_probe import AsusRouterProbe
+            self.collector.router_probe = AsusRouterProbe(
+                self.collector.router_ip,
+                self.collector.router_username,
+                self.collector.router_password
+            )
 
     async def start(self):
         """啟動所有背景監聽任務 (UDP 廣播監聽與週期性數據採集)"""

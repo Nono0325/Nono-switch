@@ -6,6 +6,7 @@ import os
 import socket
 import collections
 from services.cm754_probe import CM754Probe
+from services.asus_router_probe import AsusRouterProbe
 from services.discovery import DeviceRegistry
 from services.pihole_service import PiHoleService
 from services.tailscale_service import TailscaleService
@@ -20,6 +21,11 @@ class MetricsCollector:
         self.cm754_username = sw_cfg.get("username", "Nono_Switch")
         self.cm754_password = sw_cfg.get("password", "50915133")
         self.cm754_probe = CM754Probe(self.cm754_ip, self.cm754_username, self.cm754_password)
+        router_cfg = config.get("router", {})
+        self.router_ip = router_cfg.get("ip", "192.168.50.1")
+        self.router_username = router_cfg.get("username", "Nono")
+        self.router_password = router_cfg.get("password", "50915133")
+        self.router_probe = AsusRouterProbe(self.router_ip, self.router_username, self.router_password)
         self.gpio_pins = config.get("gpio", {}).get("pins", {})
         self.pihole_service = PiHoleService(config)
         self.tailscale_service = TailscaleService(config)
@@ -45,7 +51,7 @@ class MetricsCollector:
             return f"{bps / (1024 * 1024 * 1024):.2f} GB/s"
 
     def assign_category(self, caps: list, dev_type: str) -> str:
-        if "switch" in caps or dev_type == "switch":
+        if "switch" in caps or dev_type == "switch" or "router" in caps or dev_type == "router":
             return "網路"
         elif "gpu" in caps:
             return "算力"
@@ -200,6 +206,8 @@ class MetricsCollector:
 
     async def fetch_agent_metrics(self, client: httpx.AsyncClient, dev: dict) -> dict:
         dev_id = dev["id"]
+        if dev_id in ["master_pi", "cm754", "asus_router"] or dev.get("type") in ["switch", "router"]:
+            return dev
         ip = dev.get("ip")
         port = dev.get("port", 9100)
         url = f"http://{ip}:{port}/api/status"
@@ -282,15 +290,25 @@ class MetricsCollector:
         # 1. 本機指標
         master_data = self.get_master_metrics()
 
-        # 2. 交換機探測
+        # 2. 交換機與路由器探測
         loop = asyncio.get_running_loop()
-        cm754_data = await loop.run_in_executor(None, self.cm754_probe.get_switch_data)
+        cm754_task = loop.run_in_executor(None, self.cm754_probe.get_switch_data)
+        router_task = loop.run_in_executor(None, self.router_probe.get_router_data)
+        cm754_data, router_data = await asyncio.gather(cm754_task, router_task)
+
         cm754_data["id"] = "cm754"
         cm754_data["name"] = self.config.get("switch", {}).get("name", cm754_data.get("name", "Nono-Switch"))
         cm754_data["type"] = "switch"
         cm754_data["category"] = "網路"
         cm754_data["capabilities"] = ["switch", "2.5g_ports", "10g_sfp", "web_managed"]
         cm754_data["has_gpio_relay"] = False
+
+        router_data["id"] = "asus_router"
+        router_data["name"] = self.config.get("router", {}).get("name", router_data.get("name", "ASUS 路由器 (RT-AC1200 V2)"))
+        router_data["type"] = "router"
+        router_data["category"] = "網路"
+        router_data["capabilities"] = ["router", "wifi", "wan_gateway", "dhcp", "web_managed"]
+        router_data["has_gpio_relay"] = False
 
         # 3. 動態受控節點並行拉取
         registered_devs = await self.registry.get_all_devices()
@@ -301,6 +319,7 @@ class MetricsCollector:
         raw_nodes = {item["id"]: item for item in agent_results}
         raw_nodes["master_pi"] = master_data
         raw_nodes["cm754"] = cm754_data
+        raw_nodes["asus_router"] = router_data
 
         # 依照註冊設定順序重構 nodes 字典 (保持使用者自訂排序)
         nodes = {}

@@ -36,6 +36,14 @@ switch:
   username: Nono_Switch
   password: '50915133'
 
+router:
+  enabled: true
+  id: asus_router
+  name: ASUS 路由器 (RT-AC1200 V2)
+  ip: 192.168.50.1
+  username: Nono
+  password: '50915133'
+
 gpio:
   enabled: true
   press_duration_short: 0.5
@@ -91,3 +99,13 @@ devices:
     category: 網路
     type: switch
     ip: 192.168.50.8
+
+  - id: asus_router
+    name: ASUS 路由器 (RT-AC1200 V2)
+    hostname: RT-AC1200_V2
+    category: 網路
+    type: router
+    ip: 192.168.50.1
+    port: 80
+    ssh_user: Nono
+    ssh_pass: '50915133'

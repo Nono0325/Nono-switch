@@ -63,6 +63,16 @@ async def run_all_tests():
     except Exception as e:
         record_test("綠聯 CM754 探測模組", False, str(e))
 
+    # 測試 ASUS 路由器探測模組 (AsusWRT)
+    try:
+        from services.asus_router_probe import AsusRouterProbe
+        rprobe = AsusRouterProbe("192.168.50.1", "Nono", "50915133")
+        rdata = rprobe.get_router_data()
+        has_router_keys = ("model" in rdata) and ("cpu_percent" in rdata) and ("memory" in rdata) and ("network" in rdata)
+        record_test("ASUS 路由器探測模組 (AsusRouterProbe)", has_router_keys, f"型號: {rdata.get('model')}, 在線: {rdata.get('online')}, 韌體: v{rdata.get('firmware')}, WAN: {rdata.get('router_info', {}).get('wan_ip')}")
+    except Exception as e:
+        record_test("ASUS 路由器探測模組", False, str(e))
+
     # 測試 動態發現服務 (DeviceRegistry)
     try:
         from services.discovery import DeviceRegistry
@@ -272,7 +282,7 @@ async def run_all_tests():
 
                 # 5.1 設備自訂排序 API 測試
                 orig_devices = list(master_main.listener.config.get("devices", []))
-                reordered_ids = ["jetson_agx", "jetson_nano", "master_pi", "rpi_4g_ha", "cm754"]
+                reordered_ids = ["jetson_agx", "jetson_nano", "master_pi", "rpi_4g_ha", "cm754", "asus_router"]
                 r_reorder = client_master.post("/api/settings/devices/reorder", json={"order": reordered_ids})
                 reorder_ok = r_reorder.status_code == 200 and r_reorder.json().get("status") == "success"
                 record_test("Master API: /api/settings/devices/reorder (自訂機器排序)", reorder_ok,

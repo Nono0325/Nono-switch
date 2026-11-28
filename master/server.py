@@ -340,6 +340,7 @@ session bpp:i:32
             "devices": await listener.registry.get_all_devices(),
             "services": {
                 "switch": listener.config.get("switch", {}),
+                "router": listener.config.get("router", {}),
                 "homeassistant": listener.config.get("homeassistant", {}),
                 "pihole": listener.config.get("pihole", {})
             }
@@ -430,6 +431,8 @@ session bpp:i:32
     async def save_services(payload: dict):
         if "switch" in payload:
             listener.config["switch"] = {**listener.config.get("switch", {}), **payload["switch"]}
+        if "router" in payload:
+            listener.config["router"] = {**listener.config.get("router", {}), **payload["router"]}
         if "homeassistant" in payload:
             listener.config["homeassistant"] = {**listener.config.get("homeassistant", {}), **payload["homeassistant"]}
         if "pihole" in payload:
