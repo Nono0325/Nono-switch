@@ -153,6 +153,39 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"控制請求失敗: {str(e)}")
 
+    # --- 🌙 夜間模式 (一鍵休眠 / 一鍵喚醒 / 排程設定) API ---
+    @app.get("/api/night-mode/status")
+    async def get_night_mode_status():
+        snap = await listener.get_latest_snapshot()
+        return listener.night_mode.get_status(snap.get("nodes"))
+
+    @app.post("/api/night-mode/sleep")
+    async def trigger_night_mode_sleep(payload: dict = None):
+        payload = payload or {}
+        snap = await listener.get_latest_snapshot()
+        return await listener.night_mode.sleep_all(
+            strategy=payload.get("strategy"),
+            target_ids=payload.get("target_devices"),
+            current_nodes=snap.get("nodes"),
+            dry_run=bool(payload.get("dry_run", False))
+        )
+
+    @app.post("/api/night-mode/wake")
+    async def trigger_night_mode_wake(payload: dict = None):
+        payload = payload or {}
+        snap = await listener.get_latest_snapshot()
+        return await listener.night_mode.wake_all(
+            target_ids=payload.get("target_devices"),
+            current_nodes=snap.get("nodes"),
+            dry_run=bool(payload.get("dry_run", False))
+        )
+
+    @app.post("/api/night-mode/settings")
+    async def update_night_mode_settings(payload: dict):
+        snap = await listener.get_latest_snapshot()
+        updated = listener.night_mode.update_settings(payload or {})
+        return {"status": "success", "night_mode": listener.night_mode.get_status(snap.get("nodes")) or updated}
+
     # --- 遠端連線 (RDP 下載) ---
     @app.get("/api/remote/rdp/{device_id}")
     async def download_rdp_file(device_id: str):

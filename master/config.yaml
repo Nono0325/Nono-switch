@@ -53,6 +53,23 @@ gpio:
     jetson_nano: 27
     rpi_4g_ha: 22
 
+night_mode:
+  active: false
+  sleep_strategy: suspend
+  target_devices:
+    - jetson_agx
+    - jetson_nano
+  schedule_enabled: false
+  sleep_time: '23:30'
+  wake_time: '07:30'
+  saved_power_modes:
+    jetson_agx: 3
+    jetson_nano: 0
+  known_macs:
+    jetson_agx: 00:04:4B:CB:A4:9D
+    jetson_nano: 00:E0:4C:68:00:01
+    rpi_4g_ha: DC:A6:32:9D:C9:72
+
 devices:
   - id: master_pi
     name: Raspberry Pi 4 (4GB) - Controller

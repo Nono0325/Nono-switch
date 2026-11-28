@@ -89,6 +89,12 @@
                             <span class="w-1.5 h-1.5 rounded-full bg-sky-400"></span>
                             <span>{{ tailscale.ipv4 }}</span>
                         </div>
+                        <button @click="nightMode?.active ? triggerNightWake() : triggerNightSleep()"
+                                :disabled="!!nightActionLoading"
+                                class="px-2 py-0.5 rounded-full border flex items-center gap-1 text-[10px] font-semibold transition"
+                                :class="nightMode?.active ? 'bg-indigo-600/30 border-indigo-400/50 text-indigo-200' : 'bg-slate-900/80 border-rack-border text-amber-300'">
+                            <span>{{ nightMode?.active ? '☀️ 喚醒' : '🌙 休眠' }}</span>
+                        </button>
                         <div class="flex items-center gap-1 bg-slate-900/80 px-2 py-0.5 rounded-full border border-rack-border text-[10px]">
                             <span class="w-1.5 h-1.5 rounded-full" :class="connected ? 'bg-emerald-500 led-pulse' : 'bg-rose-500'"></span>
                             <span>{{ connected ? '在線' : '離線' }}</span>
@@ -153,7 +159,14 @@
             </nav>
 
             <!-- 桌機版右側狀態欄 -->
-            <div class="hidden xl:flex items-center gap-3 text-xs shrink-0">
+            <div class="hidden xl:flex items-center gap-2.5 text-xs shrink-0">
+                <button @click="nightMode?.active ? triggerNightWake() : triggerNightSleep()"
+                        :disabled="!!nightActionLoading"
+                        class="px-3 py-1.5 rounded-full border flex items-center gap-1.5 font-semibold transition shadow-sm"
+                        :class="nightMode?.active ? 'bg-indigo-600/30 hover:bg-indigo-600/50 border-indigo-400/50 text-indigo-200' : 'bg-slate-900/80 hover:bg-indigo-950/70 border-indigo-500/30 text-indigo-300'"
+                        :title="nightMode?.active ? '目前處於夜間模式，點擊一鍵喚醒全機架' : '點擊啟動晚上模式 (一鍵休眠)'">
+                    <span>{{ nightMode?.active ? '☀️ 一鍵喚醒' : '🌙 晚上模式' }}</span>
+                </button>
                 <div v-if="tailscale?.ipv4"
                      @click="copyText(tailscale.ipv4)"
                      class="cursor-pointer bg-slate-900/80 hover:bg-slate-800 text-slate-300 px-3 py-1.5 rounded-full border border-rack-border flex items-center gap-1.5 transition"
@@ -174,7 +187,182 @@
         <main class="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-5 md:p-6 space-y-4 sm:space-y-6">
 
             <!-- TAB 1: 機架單元 (動態自適應) -->
-            <div v-show="currentTab === 'rack'" class="space-y-6">
+            <div v-show="currentTab === 'rack'" class="space-y-4 sm:space-y-6">
+                <!-- 🌙 晚上模式 (一鍵休眠 / 一鍵喚醒 / 智慧排程中心) -->
+                <div class="rounded-xl border p-4 sm:p-5 shadow-lg transition-all duration-300"
+                     :class="nightMode?.active
+                         ? 'bg-gradient-to-r from-indigo-950/90 via-slate-900/95 to-purple-950/75 border-indigo-500/50 ring-1 ring-indigo-500/20'
+                         : 'bg-gradient-to-r from-slate-900/95 via-rack-panel to-indigo-950/35 border-rack-border'">
+                    <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                        <div class="space-y-1.5">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="text-lg">{{ nightMode?.active ? '🌙' : '☀️' }}</span>
+                                <h2 class="text-sm sm:text-base font-bold text-white">晚上模式 · 智慧休眠與喚醒中心</h2>
+                                <span class="text-[11px] px-2.5 py-0.5 rounded-full font-semibold border"
+                                      :class="nightMode?.active
+                                          ? 'bg-indigo-500/25 text-indigo-200 border-indigo-400/40'
+                                          : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'">
+                                    {{ nightMode?.active ? '🌙 夜間休眠模式生效中' : '☀️ 日間全效能模式' }}
+                                </span>
+                                <span class="text-[11px] px-2 py-0.5 rounded bg-slate-950/80 border border-slate-800 text-sky-300 font-mono">
+                                    策略: {{ getSleepStrategyLabel(nightModeForm.sleep_strategy) }}
+                                </span>
+                                <span v-if="nightModeForm.schedule_enabled" class="text-[11px] px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 font-mono">
+                                    ⏰ 定時 {{ nightModeForm.sleep_time }} 休眠 / {{ nightModeForm.wake_time }} 喚醒
+                                </span>
+                            </div>
+                            <p class="text-xs text-slate-400 leading-relaxed">
+                                受控節點：<span class="text-slate-200 font-semibold">{{ nightTargetSummary }}</span>
+                                <span class="text-slate-500 ml-1">（主控樹莓派、ASUS 路由器、CM754 交換機自動保留常駐，確保隨時可遠端一鍵喚醒）</span>
+                            </p>
+                        </div>
+
+                        <!-- 一鍵休眠 / 一鍵喚醒 / 展開設定 按鈕組 -->
+                        <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 shrink-0">
+                            <button @click="triggerNightSleep()"
+                                    :disabled="!!nightActionLoading"
+                                    class="min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-white bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 disabled:opacity-50 shadow-md shadow-indigo-950/60 flex items-center justify-center gap-1.5 transition">
+                                <span>🌙</span>
+                                <span>{{ nightActionLoading === 'sleep' ? '正在進入休眠...' : '一鍵休眠' }}</span>
+                            </button>
+
+                            <button @click="triggerNightWake()"
+                                    :disabled="!!nightActionLoading"
+                                    class="min-h-[42px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold text-slate-950 bg-gradient-to-r from-amber-400 to-emerald-400 hover:from-amber-300 hover:to-emerald-300 disabled:opacity-50 shadow-md shadow-emerald-950/50 flex items-center justify-center gap-1.5 transition">
+                                <span>☀️</span>
+                                <span>{{ nightActionLoading === 'wake' ? '正在喚醒節點...' : '一鍵喚醒' }}</span>
+                            </button>
+
+                            <button @click="nightConfigOpen = !nightConfigOpen"
+                                    class="col-span-2 sm:col-span-1 min-h-[42px] px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-900/90 hover:bg-slate-800 text-slate-300 border border-slate-700/80 flex items-center justify-center gap-1.5 transition">
+                                <span>⚙️</span>
+                                <span>{{ nightConfigOpen ? '收起策略設定' : '夜間策略與定時' }}</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 最近一次執行結果回饋橫幅 -->
+                    <div v-if="nightToastResults && nightToastResults.length"
+                         class="mt-3 pt-3 border-t border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="font-semibold text-indigo-300">{{ nightToastTitle }}</span>
+                            <span v-for="r in nightToastResults" :key="r.id"
+                                  class="px-2 py-0.5 rounded bg-slate-950/90 border border-slate-800 font-mono text-[11px] flex items-center gap-1.5">
+                                <span :class="r.status === 'failed' ? 'text-rose-400' : 'text-emerald-400'">
+                                    {{ r.status === 'failed' ? '✗' : '✓' }}
+                                </span>
+                                <span class="text-white">{{ r.name }}:</span>
+                                <span class="text-slate-400">{{ r.detail }}</span>
+                            </span>
+                        </div>
+                        <button @click="nightToastResults = []" class="text-[11px] text-slate-500 hover:text-slate-300 self-end sm:self-auto">關閉提示 ✕</button>
+                    </div>
+
+                    <!-- 可展開：夜間模式細部策略、勾選節點與排程設定 -->
+                    <div v-show="nightConfigOpen" class="mt-4 pt-4 border-t border-slate-800 space-y-4">
+                        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+                            <!-- 1. 休眠深度模式選擇 -->
+                            <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-2">
+                                <div class="text-xs font-bold text-white flex items-center gap-1.5">
+                                    <span>💤</span>
+                                    <span>選擇休眠方式</span>
+                                </div>
+                                <div class="space-y-1.5">
+                                    <label class="flex items-start gap-2.5 p-2 rounded-lg border cursor-pointer transition"
+                                           :class="nightModeForm.sleep_strategy === 'suspend' ? 'bg-indigo-600/15 border-indigo-500/50' : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'">
+                                        <input type="radio" value="suspend" v-model="nightModeForm.sleep_strategy" class="mt-0.5">
+                                        <div>
+                                            <div class="text-xs font-semibold text-white">💤 S3 系統休眠掛起 (推薦)</div>
+                                            <div class="text-[11px] text-slate-400">進入記憶體低功耗睡眠、風扇停轉零噪音，支援 WoL + GPIO 約 3 秒極速喚醒</div>
+                                        </div>
+                                    </label>
+                                    <label class="flex items-start gap-2.5 p-2 rounded-lg border cursor-pointer transition"
+                                           :class="nightModeForm.sleep_strategy === 'eco' ? 'bg-emerald-600/15 border-emerald-500/50' : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'">
+                                        <input type="radio" value="eco" v-model="nightModeForm.sleep_strategy" class="mt-0.5">
+                                        <div>
+                                            <div class="text-xs font-semibold text-white">🍃 ECO 靜音省電待命 (不斷線)</div>
+                                            <div class="text-[11px] text-slate-400">服務保持 24h 在線，自動將 Xavier 切至 10W、Nano 切至 5W 最低功耗，喚醒時自動還原</div>
+                                        </div>
+                                    </label>
+                                    <label class="flex items-start gap-2.5 p-2 rounded-lg border cursor-pointer transition"
+                                           :class="nightModeForm.sleep_strategy === 'poweroff' ? 'bg-amber-600/15 border-amber-500/50' : 'bg-slate-900/60 border-slate-800 hover:border-slate-700'">
+                                        <input type="radio" value="poweroff" v-model="nightModeForm.sleep_strategy" class="mt-0.5">
+                                        <div>
+                                            <div class="text-xs font-semibold text-white">🔌 完全關機斷電 (0W 零功耗)</div>
+                                            <div class="text-[11px] text-slate-400">執行安全系統關機，透過 WoL 魔術封包與中控 GPIO 繼電器點按開機喚醒</div>
+                                        </div>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <!-- 2. 受控休眠節點勾選 -->
+                            <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 space-y-2">
+                                <div class="text-xs font-bold text-white flex items-center justify-between">
+                                    <span>🖥️ 參與夜間休眠的機器</span>
+                                    <span class="text-[10px] text-slate-400 font-normal">未勾選設備將保持 24h 常駐</span>
+                                </div>
+                                <div class="space-y-2">
+                                    <label v-for="cnode in controllableSleepNodes" :key="cnode.id"
+                                           class="flex items-center justify-between p-2.5 rounded-lg border cursor-pointer transition"
+                                           :class="nightModeForm.target_devices.includes(cnode.id) ? 'bg-sky-600/15 border-sky-500/40' : 'bg-slate-900/60 border-slate-800'">
+                                        <div class="flex items-center gap-2.5">
+                                            <input type="checkbox" :value="cnode.id" v-model="nightModeForm.target_devices" class="rounded bg-slate-950 border-slate-700">
+                                            <div>
+                                                <div class="text-xs font-semibold text-white">{{ cnode.name }}</div>
+                                                <div class="text-[10px] text-slate-400 font-mono">
+                                                    {{ cnode.ip }}
+                                                    <span v-if="cnode.id === 'rpi_4g_ha'" class="text-amber-400 ml-1">(運行 Home Assistant)</span>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <span class="text-[10px] px-2 py-0.5 rounded font-mono"
+                                              :class="cnode.online ? 'bg-emerald-500/15 text-emerald-400' : 'bg-slate-800 text-slate-400'">
+                                            {{ cnode.online ? '在線' : '休眠/離線' }}
+                                        </span>
+                                    </label>
+                                </div>
+                            </div>
+
+                            <!-- 3. 每日定時自動休眠 / 喚醒排程 -->
+                            <div class="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800 flex flex-col justify-between space-y-3">
+                                <div class="space-y-3">
+                                    <div class="flex items-center justify-between">
+                                        <span class="text-xs font-bold text-white flex items-center gap-1.5">
+                                            <span>⏰</span>
+                                            <span>每日自動休眠 / 喚醒排程</span>
+                                        </span>
+                                        <label class="inline-flex items-center gap-1.5 cursor-pointer">
+                                            <input type="checkbox" v-model="nightModeForm.schedule_enabled" class="rounded bg-slate-950 border-slate-700">
+                                            <span class="text-xs font-semibold" :class="nightModeForm.schedule_enabled ? 'text-emerald-400' : 'text-slate-400'">
+                                                {{ nightModeForm.schedule_enabled ? '已啟用' : '未啟用' }}
+                                            </span>
+                                        </label>
+                                    </div>
+                                    <div class="grid grid-cols-2 gap-3">
+                                        <div>
+                                            <label class="text-[11px] text-slate-400 block mb-1">🌙 晚上自動休眠時間</label>
+                                            <input type="time" v-model="nightModeForm.sleep_time"
+                                                   class="w-full bg-slate-900 border border-slate-700 px-3 py-1.5 rounded-lg text-xs font-mono text-white">
+                                        </div>
+                                        <div>
+                                            <label class="text-[11px] text-slate-400 block mb-1">☀️ 早晨自動喚醒時間</label>
+                                            <input type="time" v-model="nightModeForm.wake_time"
+                                                   class="w-full bg-slate-900 border border-slate-700 px-3 py-1.5 rounded-lg text-xs font-mono text-white">
+                                        </div>
+                                    </div>
+                                    <p class="text-[11px] text-slate-400 leading-relaxed">
+                                        安全保護：喚醒時系統會先偵測目標是否已在線，僅對離線節點發送 WoL 魔術封包與 GPIO 開機脈衝，絕不誤觸已在線主機。
+                                    </p>
+                                </div>
+                                <button @click="saveNightModeSettings"
+                                        class="w-full py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-lg shadow transition">
+                                    💾 儲存夜間策略與排程設定
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- 搜尋與過濾 (響應式滑動分類與自適應搜尋框) -->
                 <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-rack-panel/60 p-3 rounded-xl border border-rack-border">
                     <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar touch-scroll pb-1 sm:pb-0 shrink-0">
@@ -597,6 +785,11 @@
                                         @click="triggerGpio(dev.id, 'power_long_press')"
                                         class="px-2.5 py-1 text-xs bg-rose-600/80 hover:bg-rose-500 rounded font-medium transition">
                                     長按斷電
+                                </button>
+                                <button v-if="dev.type !== 'switch' && dev.type !== 'router' && dev.type !== 'master'"
+                                        @click="triggerAgent(dev.id, 'suspend')"
+                                        class="px-2.5 py-1 text-xs bg-indigo-600/80 hover:bg-indigo-500 rounded font-medium transition">
+                                    💤 休眠
                                 </button>
                                 <button v-if="dev.type !== 'switch' && dev.type !== 'router' && dev.type !== 'master'"
                                         @click="triggerAgent(dev.id, 'reboot')"
@@ -1974,6 +2167,50 @@
                 const ha = ref({});
                 const scanSubnet = ref('192.168.50');
 
+                // 🌙 晚上模式 (一鍵休眠 / 一鍵喚醒 / 排程狀態)
+                const nightMode = ref({
+                    active: false,
+                    sleep_strategy: 'suspend',
+                    target_devices: ['jetson_agx', 'jetson_nano'],
+                    schedule_enabled: false,
+                    sleep_time: '23:30',
+                    wake_time: '07:30',
+                    controllable_nodes: []
+                });
+                const nightModeForm = ref({
+                    sleep_strategy: 'suspend',
+                    target_devices: ['jetson_agx', 'jetson_nano'],
+                    schedule_enabled: false,
+                    sleep_time: '23:30',
+                    wake_time: '07:30'
+                });
+                const nightModeInitialized = ref(false);
+                const nightConfigOpen = ref(false);
+                const nightActionLoading = ref('');
+                const nightToastTitle = ref('');
+                const nightToastResults = ref([]);
+
+                function syncNightModeData(nm) {
+                    if (!nm) return;
+                    nightMode.value = nm;
+                    if (!nightModeInitialized.value) {
+                        nightModeForm.value = {
+                            sleep_strategy: nm.sleep_strategy || 'suspend',
+                            target_devices: Array.isArray(nm.target_devices) ? [...nm.target_devices] : ['jetson_agx', 'jetson_nano'],
+                            schedule_enabled: !!nm.schedule_enabled,
+                            sleep_time: nm.sleep_time || '23:30',
+                            wake_time: nm.wake_time || '07:30'
+                        };
+                        nightModeInitialized.value = true;
+                    }
+                }
+
+                function getSleepStrategyLabel(strategy) {
+                    if (strategy === 'eco') return '🍃 ECO 靜音省電待命';
+                    if (strategy === 'poweroff') return '🔌 安全關機斷電';
+                    return '💤 S3 系統休眠掛起';
+                }
+
                 const selectedCategory = ref('全部');
                 const searchQuery = ref('');
                 const categories = ['全部', '網路', '算力', '儲存', '中控', '節點'];
@@ -2058,6 +2295,90 @@
                 });
                 const totalCount = computed(() => allDevices.value.length);
                 const onlineCount = computed(() => allDevices.value.filter(d => d.online).length);
+
+                const controllableSleepNodes = computed(() => {
+                    const protectedIds = new Set(['master_pi', 'asus_router', 'cm754']);
+                    return allDevices.value.filter(d => !protectedIds.has(d.id) && !['master', 'switch', 'router'].includes(d.type));
+                });
+
+                const nightTargetSummary = computed(() => {
+                    const selected = new Set(nightModeForm.value.target_devices || []);
+                    const names = controllableSleepNodes.value.filter(d => selected.has(d.id)).map(d => d.name);
+                    return names.length > 0 ? names.join('、') : '尚未勾選受控節點';
+                });
+
+                async function triggerNightSleep() {
+                    if (!nightModeForm.value.target_devices || nightModeForm.value.target_devices.length === 0) {
+                        alert('請先在「夜間策略與定時」中勾選至少一台要參與休眠的節點！');
+                        nightConfigOpen.value = true;
+                        return;
+                    }
+                    const strategy = nightModeForm.value.sleep_strategy || 'suspend';
+                    if (strategy !== 'eco') {
+                        const label = getSleepStrategyLabel(strategy);
+                        if (!confirm(`🌙 確定要啟動「晚上模式（${label}）」嗎？\n\n目標節點：${nightTargetSummary.value}\n（主控樹莓派、路由器、交換機與未勾選設備將保持在線，隨時可按「一鍵喚醒」恢復）`)) {
+                            return;
+                        }
+                    }
+                    nightActionLoading.value = 'sleep';
+                    try {
+                        const res = await fetch('/api/night-mode/sleep', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                strategy: strategy,
+                                target_devices: nightModeForm.value.target_devices
+                            })
+                        });
+                        const data = await res.json();
+                        if (data.night_mode) nightMode.value = data.night_mode;
+                        nightToastTitle.value = '🌙 已執行一鍵休眠：';
+                        nightToastResults.value = data.results || [];
+                        setTimeout(fetchInitialData, 1500);
+                    } catch (e) {
+                        alert('執行一鍵休眠失敗: ' + e);
+                    } finally {
+                        nightActionLoading.value = '';
+                    }
+                }
+
+                async function triggerNightWake() {
+                    nightActionLoading.value = 'wake';
+                    try {
+                        const res = await fetch('/api/night-mode/wake', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({
+                                target_devices: nightModeForm.value.target_devices
+                            })
+                        });
+                        const data = await res.json();
+                        if (data.night_mode) nightMode.value = data.night_mode;
+                        nightToastTitle.value = '☀️ 已執行一鍵喚醒：';
+                        nightToastResults.value = data.results || [];
+                        setTimeout(fetchInitialData, 2000);
+                    } catch (e) {
+                        alert('執行一鍵喚醒失敗: ' + e);
+                    } finally {
+                        nightActionLoading.value = '';
+                    }
+                }
+
+                async function saveNightModeSettings() {
+                    try {
+                        const res = await fetch('/api/night-mode/settings', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(nightModeForm.value)
+                        });
+                        const data = await res.json();
+                        if (data.night_mode) nightMode.value = data.night_mode;
+                        nightToastTitle.value = '💾 夜間模式策略與排程已儲存！';
+                        nightToastResults.value = [{ id: 'cfg', name: '排程狀態', status: 'success', detail: nightModeForm.value.schedule_enabled ? `每日 ${nightModeForm.value.sleep_time} 休眠 / ${nightModeForm.value.wake_time} 喚醒` : '手動一鍵觸發模式' }];
+                    } catch (e) {
+                        alert('儲存夜間設定失敗: ' + e);
+                    }
+                }
 
                 function getDeviceOrderIndex(devId) {
                     const idx = allDevices.value.findIndex(d => d.id === devId);
@@ -2217,6 +2538,7 @@
                             if (data.pihole) pihole.value = data.pihole;
                             if (data.tailscale) tailscale.value = data.tailscale;
                             if (data.homeassistant) ha.value = data.homeassistant;
+                            if (data.night_mode) syncNightModeData(data.night_mode);
                         } catch (e) {
                             console.error(e);
                         }
@@ -2532,6 +2854,7 @@
                         if (data.pihole) pihole.value = data.pihole;
                         if (data.tailscale) tailscale.value = data.tailscale;
                         if (data.homeassistant) ha.value = data.homeassistant;
+                        if (data.night_mode) syncNightModeData(data.night_mode);
                     } catch (e) {
                         console.error('Initial fetch failed:', e);
                     }
@@ -2719,6 +3042,18 @@
                     pihole,
                     tailscale,
                     ha,
+                    nightMode,
+                    nightModeForm,
+                    nightConfigOpen,
+                    nightActionLoading,
+                    nightToastTitle,
+                    nightToastResults,
+                    controllableSleepNodes,
+                    nightTargetSummary,
+                    getSleepStrategyLabel,
+                    triggerNightSleep,
+                    triggerNightWake,
+                    saveNightModeSettings,
                     scanSubnet,
                     categories,
                     selectedCategory,

@@ -659,13 +659,39 @@ def apply_power_mode(mode_id: int):
         raise RuntimeError("nvpmodel 切換失敗")
     return {"status": "success", "mode_id": mode_id, "mock": True}
 
+def arm_wol():
+    """在進入休眠或關機前確保網卡啟用 Wake-on-LAN (Magic Packet)"""
+    for cmd in [
+        ["sudo", "-n", "ethtool", "-s", "eth0", "wol", "g"],
+        ["sudo", "-n", "/sbin/ethtool", "-s", "eth0", "wol", "g"],
+        ["sudo", "-n", "/usr/sbin/ethtool", "-s", "eth0", "wol", "g"]
+    ]:
+        try:
+            res = subprocess.run(cmd, capture_output=True, timeout=1.5)
+            if res.returncode == 0:
+                break
+        except Exception:
+            pass
+
 def trigger_reboot():
+    if sys.platform == "win32":
+        return {"status": "rebooting", "mock": True}
     subprocess.Popen(["sudo", "systemctl", "reboot"])
     return {"status": "rebooting"}
 
 def trigger_poweroff():
-    subprocess.Popen(["sudo", "systemctl", "poweroff"])
+    if sys.platform == "win32":
+        return {"status": "powering_off", "mock": True}
+    arm_wol()
+    subprocess.Popen(["bash", "-c", "sleep 0.5 && sudo systemctl poweroff"])
     return {"status": "powering_off"}
+
+def trigger_suspend():
+    if sys.platform == "win32":
+        return {"status": "suspending", "mock": True}
+    arm_wol()
+    subprocess.Popen(["bash", "-c", "sleep 0.5 && sudo systemctl suspend"])
+    return {"status": "suspending"}
 
 # -------------------------------------------------------------
 # 模式 A: FastAPI 原生模式 (若系統有安裝 FastAPI + Uvicorn)
@@ -695,6 +721,10 @@ if HAS_FASTAPI:
     @app.post("/api/poweroff")
     def api_poweroff():
         return trigger_poweroff()
+
+    @app.post("/api/suspend")
+    def api_suspend():
+        return trigger_suspend()
 else:
     # 模式 B: ASGI 相容 Callable (無 FastAPI 時仍支援 ASGI 伺服器)
     async def app(scope, receive, send):
@@ -710,6 +740,8 @@ else:
                 body = json.dumps(trigger_reboot()).encode("utf-8")
             elif method == "POST" and path == "/api/poweroff":
                 body = json.dumps(trigger_poweroff()).encode("utf-8")
+            elif method == "POST" and path == "/api/suspend":
+                body = json.dumps(trigger_suspend()).encode("utf-8")
             elif method == "POST" and path.startswith("/api/power-mode/"):
                 try:
                     m_id = int(path.split("/")[-1])
@@ -764,6 +796,8 @@ class JetsonHTTPHandler(http.server.BaseHTTPRequestHandler):
             self.send_json(trigger_reboot())
         elif path == "/api/poweroff":
             self.send_json(trigger_poweroff())
+        elif path == "/api/suspend":
+            self.send_json(trigger_suspend())
         elif path.startswith("/api/power-mode/"):
             try:
                 mode_id = int(path.split("/")[-1])

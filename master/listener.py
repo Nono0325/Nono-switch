@@ -21,6 +21,7 @@ from services.collector import MetricsCollector
 from services.pihole_service import PiHoleService
 from services.tailscale_service import TailscaleService
 from services.homeassistant_service import HomeAssistantService
+from services.night_mode_service import NightModeService
 
 logger = logging.getLogger("RackMaster.Listener")
 
@@ -40,6 +41,12 @@ class RackListener:
         self.pihole = PiHoleService(self.config)
         self.tailscale = TailscaleService(self.config)
         self.ha = HomeAssistantService(self.config)
+        self.night_mode = NightModeService(
+            self.config,
+            self.registry,
+            self.gpio,
+            save_config_fn=self._save_config
+        )
 
         self._running = False
         self._tasks = []
@@ -50,6 +57,10 @@ class RackListener:
             with open(self.config_path, "r", encoding="utf-8") as f:
                 return yaml.safe_load(f) or {}
         return {}
+
+    def _save_config(self, cfg: dict):
+        with open(self.config_path, "w", encoding="utf-8") as f:
+            yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False)
 
     def reload_config(self):
         """熱重載設定檔並更新各監聽服務參數"""
@@ -74,6 +85,8 @@ class RackListener:
                 self.collector.router_username,
                 self.collector.router_password
             )
+        if hasattr(self, "night_mode"):
+            self.night_mode.reload_from_config(self.config)
 
     async def start(self):
         """啟動所有背景監聽任務 (UDP 廣播監聽與週期性數據採集)"""
@@ -102,7 +115,9 @@ class RackListener:
         while self._running:
             try:
                 snapshot = await self.collector.collect_all()
+                snapshot["night_mode"] = self.night_mode.get_status(snapshot.get("nodes"))
                 self._latest_snapshot = snapshot
+                await self.night_mode.check_schedule(snapshot.get("nodes"))
             except Exception as e:
                 logger.error(f"監聽採集輪詢異常: {e}")
             await asyncio.sleep(interval)
@@ -110,8 +125,11 @@ class RackListener:
     async def get_latest_snapshot(self) -> Dict[str, Any]:
         """獲取最新快照 (若無快照則立即採集一次)"""
         if self._latest_snapshot:
+            self._latest_snapshot["night_mode"] = self.night_mode.get_status(self._latest_snapshot.get("nodes"))
             return self._latest_snapshot
-        return await self.collector.collect_all()
+        snap = await self.collector.collect_all()
+        snap["night_mode"] = self.night_mode.get_status(snap.get("nodes"))
+        return snap
 
     async def scan_subnet(self, subnet_prefix: str = "192.168.50", port: int = 9100):
         """觸發主動式局域網網段掃描探測"""
@@ -142,6 +160,9 @@ class RackListener:
                 return r.json()
             elif action == "poweroff":
                 r = await client.post(f"{url_base}/api/poweroff", timeout=3.0)
+                return r.json()
+            elif action == "suspend":
+                r = await client.post(f"{url_base}/api/suspend", timeout=3.0)
                 return r.json()
             elif action == "power_mode":
                 mode_id = payload.get("mode_id", 0)

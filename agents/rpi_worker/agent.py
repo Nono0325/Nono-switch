@@ -259,12 +259,22 @@ def get_status():
     }
 
 def trigger_reboot():
+    if sys.platform == "win32":
+        return {"status": "rebooting", "mock": True}
     subprocess.Popen(["sudo", "systemctl", "reboot"])
     return {"status": "rebooting"}
 
 def trigger_poweroff():
-    subprocess.Popen(["sudo", "systemctl", "poweroff"])
+    if sys.platform == "win32":
+        return {"status": "powering_off", "mock": True}
+    subprocess.Popen(["bash", "-c", "sleep 0.5 && sudo systemctl poweroff"])
     return {"status": "powering_off"}
+
+def trigger_suspend():
+    if sys.platform == "win32":
+        return {"status": "suspending", "mock": True}
+    subprocess.Popen(["bash", "-c", "sleep 0.5 && sudo systemctl suspend"])
+    return {"status": "suspending"}
 
 # -------------------------------------------------------------
 # 模式 A: FastAPI 原生模式
@@ -283,6 +293,10 @@ if HAS_FASTAPI:
     @app.post("/api/poweroff")
     def api_poweroff():
         return trigger_poweroff()
+
+    @app.post("/api/suspend")
+    def api_suspend():
+        return trigger_suspend()
 else:
     # 模式 B: ASGI 相容 Callable
     async def app(scope, receive, send):
@@ -296,6 +310,8 @@ else:
                 body = json.dumps(trigger_reboot()).encode("utf-8")
             elif method == "POST" and path == "/api/poweroff":
                 body = json.dumps(trigger_poweroff()).encode("utf-8")
+            elif method == "POST" and path == "/api/suspend":
+                body = json.dumps(trigger_suspend()).encode("utf-8")
             else:
                 status_code = 404
                 body = json.dumps({"error": "Not Found"}).encode("utf-8")
@@ -340,6 +356,8 @@ class RpiHTTPHandler(http.server.BaseHTTPRequestHandler):
             self.send_json(trigger_reboot())
         elif parsed.path == "/api/poweroff":
             self.send_json(trigger_poweroff())
+        elif parsed.path == "/api/suspend":
+            self.send_json(trigger_suspend())
         else:
             self.send_json({"error": "Not Found", "path": parsed.path}, status_code=404)
 

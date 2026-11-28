@@ -183,10 +183,11 @@ Environment=PYTHONUNBUFFERED=1
 WantedBy=multi-user.target
 EOF"
 
-# 配置無密碼 sudo 權限以允許切換功耗模式 (nvpmodel) 與遠端軟重啟
+# 配置無密碼 sudo 權限以允許切換功耗模式 (nvpmodel)、休眠掛起 (suspend)、網路喚醒 (ethtool) 與遠端軟重啟
 if [ -n "$SUDO_CMD" ]; then
     SUDOERS_FILE="/etc/sudoers.d/rack-agent"
-    $SUDO_CMD bash -c "echo '${CURRENT_USER} ALL=(ALL) NOPASSWD: /usr/sbin/nvpmodel, /usr/bin/nvpmodel, /bin/systemctl reboot, /bin/systemctl poweroff, /bin/systemctl restart rack-agent.service' > ${SUDOERS_FILE} && chmod 0440 ${SUDOERS_FILE}" 2>/dev/null || true
+    $SUDO_CMD bash -c "echo '${CURRENT_USER} ALL=(ALL) NOPASSWD: /usr/sbin/nvpmodel, /usr/bin/nvpmodel, /bin/systemctl reboot, /bin/systemctl poweroff, /bin/systemctl suspend, /sbin/ethtool, /usr/sbin/ethtool, /bin/systemctl restart rack-agent.service' > ${SUDOERS_FILE} && chmod 0440 ${SUDOERS_FILE}" 2>/dev/null || true
+    $SUDO_CMD ethtool -s eth0 wol g 2>/dev/null || true
 fi
 
 $SUDO_CMD systemctl daemon-reload

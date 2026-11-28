@@ -74,6 +74,22 @@ async def run_all_tests():
     except Exception as e:
         record_test("ASUS 路由器探測模組", False, str(e))
 
+    # 測試 夜間模式編排與 WoL 魔術封包模組 (NightModeService)
+    try:
+        from services.night_mode_service import NightModeService
+        from services.discovery import DeviceRegistry
+        from services.gpio_controller import GPIOController
+        nm_reg = DeviceRegistry(initial_devices=cfg.get("devices", []))
+        nm_gpio = GPIOController({"enabled": False, "pins": {"jetson_agx": 17, "jetson_nano": 27}})
+        nm_svc = NightModeService(dict(cfg), nm_reg, nm_gpio)
+        wol_ok = NightModeService.send_wol_magic_packet("00:04:4B:CB:A4:9D", "127.0.0.1")
+        sleep_sim = await nm_svc.sleep_all(strategy="suspend", dry_run=True)
+        wake_sim = await nm_svc.wake_all(dry_run=True)
+        record_test("夜間模式編排與 WoL 喚醒模組 (NightModeService)", wol_ok and sleep_sim.get("active") is True and wake_sim.get("active") is False,
+                    f"WoL 魔術封包正常，一鍵休眠 ({len(sleep_sim.get('results', []))} 台) 與一鍵喚醒切換驗證成功")
+    except Exception as e:
+        record_test("夜間模式編排與 WoL 喚醒模組", False, str(e))
+
     # 測試 動態發現服務 (DeviceRegistry)
     try:
         from services.discovery import DeviceRegistry
@@ -289,7 +305,24 @@ async def run_all_tests():
                     r_scan = client_master.post("/api/discovery/scan?subnet=192.168.1")
                     record_test("Master API: /api/discovery/scan", r_scan.status_code == 200 and r_scan.json().get("status") == "scanning", "局域網背景掃描觸發正常")
 
-                # 5.1 設備自訂排序 API 測試
+                # 5.2 夜間模式 (一鍵休眠 / 一鍵喚醒 / 排程設定) API 測試
+                r_nm_status = client_master.get("/api/night-mode/status")
+                r_nm_cfg = client_master.post("/api/night-mode/settings", json={
+                    "sleep_strategy": "suspend",
+                    "target_devices": ["jetson_agx", "jetson_nano", "master_pi"],  # master_pi 必須被自動保護排除
+                    "schedule_enabled": False,
+                    "sleep_time": "23:30",
+                    "wake_time": "07:30"
+                })
+                nm_targets = r_nm_cfg.json().get("night_mode", {}).get("target_devices", [])
+                record_test("Master API: /api/night-mode/settings (主控防誤休眠保護)", r_nm_status.status_code == 200 and "master_pi" not in nm_targets and "jetson_agx" in nm_targets,
+                            f"受控休眠清單自動排除核心主控，保留: {nm_targets}")
+
+                r_nm_sleep = client_master.post("/api/night-mode/sleep", json={"strategy": "suspend", "dry_run": True})
+                r_nm_wake = client_master.post("/api/night-mode/wake", json={"dry_run": True})
+                record_test("Master API: /api/night-mode/sleep & wake (一鍵休眠與一鍵喚醒)",
+                            r_nm_sleep.status_code == 200 and r_nm_sleep.json().get("active") is True and r_nm_wake.status_code == 200 and r_nm_wake.json().get("active") is False,
+                            "一鍵休眠 -> 夜間生效 -> 一鍵喚醒 -> 恢復日間模式完整閉環通過")
                 orig_devices = list(master_main.listener.config.get("devices", []))
                 reordered_ids = ["jetson_agx", "jetson_nano", "master_pi", "rpi_4g_ha", "cm754", "asus_router"]
                 r_reorder = client_master.post("/api/settings/devices/reorder", json={"order": reordered_ids})
