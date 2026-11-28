@@ -124,9 +124,10 @@ class DeviceRegistry:
     async def update_metrics(self, dev_id: str, metrics: dict):
         async with self.lock:
             if dev_id in self.devices:
-                self.devices[dev_id]["metrics"] = metrics
+                clean_metrics = {k: v for k, v in metrics.items() if k != "metrics"}
+                self.devices[dev_id]["metrics"] = clean_metrics
                 self.devices[dev_id]["last_seen"] = time.time()
-                self.devices[dev_id]["online"] = metrics.get("online", True)
+                self.devices[dev_id]["online"] = clean_metrics.get("online", True)
 
     async def prune_stale(self, timeout_secs: float = 30.0):
         """將超過超時時間未通訊的動態設備標記為離線"""

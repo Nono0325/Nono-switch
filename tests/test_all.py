@@ -63,13 +63,14 @@ async def run_all_tests():
     except Exception as e:
         record_test("綠聯 CM754 探測模組", False, str(e))
 
-    # 測試 ASUS 路由器探測模組 (AsusWRT)
+    # 測試 ASUS 路由器探測模組 (AsusWRT，使用本機回環避免搶佔實機 Master 單一登入 Token)
     try:
         from services.asus_router_probe import AsusRouterProbe
-        rprobe = AsusRouterProbe("192.168.50.1", "Nono", "50915133")
+        rprobe = AsusRouterProbe("127.0.0.1", "", "")
         rdata = rprobe.get_router_data()
-        has_router_keys = ("model" in rdata) and ("cpu_percent" in rdata) and ("memory" in rdata) and ("network" in rdata)
-        record_test("ASUS 路由器探測模組 (AsusRouterProbe)", has_router_keys, f"型號: {rdata.get('model')}, 在線: {rdata.get('online')}, 韌體: v{rdata.get('firmware')}, WAN: {rdata.get('router_info', {}).get('wan_ip')}")
+        parsed_nd = rprobe._parse_netdev("'INTERNET':{rx:0x1000,tx:0x2000}")
+        has_router_keys = ("model" in rdata) and ("cpu_percent" in rdata) and ("memory" in rdata) and ("network" in rdata) and parsed_nd.get("INTERNET", {}).get("rx") == 0x1000
+        record_test("ASUS 路由器探測模組 (AsusRouterProbe)", has_router_keys, f"型號: {rdata.get('model')}, 流量解析正常 (INTERNET RX={parsed_nd['INTERNET']['rx']})")
     except Exception as e:
         record_test("ASUS 路由器探測模組", False, str(e))
 

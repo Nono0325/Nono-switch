@@ -212,7 +212,7 @@ class MetricsCollector:
         port = dev.get("port", 9100)
         url = f"http://{ip}:{port}/api/status"
 
-        result = dict(dev)
+        result = {k: v for k, v in dev.items() if k != "metrics"}
         result["has_gpio_relay"] = dev_id in self.gpio_pins
 
         try:
@@ -268,7 +268,12 @@ class MetricsCollector:
                 if "network" not in result or not isinstance(result["network"], dict):
                     result["network"] = self.get_fallback_network(dev_id, True)
 
-                await self.registry.update_metrics(dev_id, result)
+                await self.registry.update_metrics(dev_id, {
+                    "online": True,
+                    "cpu_percent": result.get("cpu_percent"),
+                    "memory": result.get("memory"),
+                    "network": result.get("network")
+                })
                 return result
         except Exception:
             pass

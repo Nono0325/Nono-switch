@@ -70,6 +70,7 @@ class AsusRouterProbe:
         if not self.username or not self.password:
             return False
         try:
+            self.cookie_jar.clear()
             auth_str = base64.b64encode(f"{self.username}:{self.password}".encode("utf-8")).decode("ascii")
             login_data = urllib.parse.urlencode({
                 "group_id": "",
@@ -90,9 +91,10 @@ class AsusRouterProbe:
                     "Referer": f"http://{self.ip}/Main_Login.asp"
                 }
             )
-            resp = self.opener.open(req, timeout=3.0)
+            with self.opener.open(req, timeout=3.0) as resp:
+                _ = resp.read(512)
             cookies = [c.name for c in self.cookie_jar]
-            if "asus_token" in cookies or resp.status == 200:
+            if "asus_token" in cookies:
                 self.session_valid = True
                 self.last_login_time = time.time()
                 logger.info(f"ASUS 路由器 ({self.ip}) 登入成功，已取得 asus_token")
@@ -108,8 +110,8 @@ class AsusRouterProbe:
             return self._login()
         return True
 
-    def _get_hook(self, hook: str) -> str:
-        """調用 AsusWRT appGet.cgi 接口獲取 NVRAM 或系統指標"""
+    def _get_hook(self, hook: str, allow_retry: bool = True) -> str:
+        """調用 AsusWRT appGet.cgi 接口獲取 NVRAM 或系統指標 (最多單次重試，防止遞迴死鎖)"""
         if not self._ensure_session():
             return ""
         url = f"http://{self.ip}/appGet.cgi?hook={urllib.parse.quote(hook)}"
@@ -124,10 +126,9 @@ class AsusRouterProbe:
             with self.opener.open(req, timeout=2.5) as resp:
                 body = resp.read().decode("utf-8", errors="ignore").strip()
                 if "Main_Login.asp" in body:
-                    # Token 已過期，嘗試強制重登
                     self.session_valid = False
-                    if self._login():
-                        return self._get_hook(hook)
+                    if allow_retry and self._login():
+                        return self._get_hook(hook, allow_retry=False)
                     return ""
                 return body
         except Exception as e:
