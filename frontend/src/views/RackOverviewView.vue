@@ -102,11 +102,18 @@
     <!-- 4. 1U 交換機視覺化端口面板 (支援 CM754 / SNMP) -->
     <div v-for="sw in switchNodes" :key="sw.id" class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2.5">
+        <div class="flex items-center gap-2.5 flex-wrap">
           <span class="px-2 py-0.5 text-[11px] rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold">網路交換機</span>
           <h3 class="text-base sm:text-lg font-bold text-white">{{ sw.name }}</h3>
           <span class="text-xs font-mono text-slate-400">{{ sw.ip }}</span>
           <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">驅動: {{ sw.driver || 'cm754' }}</span>
+          <span class="px-2 py-0.5 text-xs font-mono rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/25 font-semibold">
+            {{ (sw.ports || []).filter(p => p.link === true || p.status === 'Up' || (p.speed && p.speed !== 'Down')).length }}/{{ (sw.ports || []).length || 9 }} 埠連線
+          </span>
+          <span v-if="sw.mac" class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800">MAC: {{ sw.mac }}</span>
+          <span v-if="sw.firmware" class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-slate-400 border border-slate-800">韌體: v{{ sw.firmware }}</span>
+          <span v-if="sw.latency_ms" class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-sky-400 border border-slate-800">延遲: {{ sw.latency_ms }} ms</span>
+          <span v-if="sw.uptime" class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-900 text-emerald-400 border border-slate-800">運行: {{ sw.uptime }}</span>
         </div>
         <div class="flex items-center gap-2">
           <a :href="'http://' + sw.ip" target="_blank" class="px-3 py-1 rounded-lg bg-sky-600/20 hover:bg-sky-600/40 text-sky-300 border border-sky-500/30 text-xs transition">打開交換機後台 ↗</a>
@@ -117,16 +124,25 @@
         </div>
       </div>
 
-      <div class="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2">
+      <div class="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2.5">
         <div v-for="p in (sw.ports || [])" :key="p.port"
-          class="p-2.5 rounded-xl border text-center transition"
-          :class="p.status === 'Up' ? 'bg-emerald-950/40 border-emerald-500/40' : 'bg-slate-900/70 border-slate-800 opacity-65'">
-          <div class="text-[11px] text-slate-400 font-mono">Port {{ p.port }}</div>
-          <div class="my-1 flex justify-center">
-            <span class="w-2.5 h-2.5 rounded-full" :class="p.status === 'Up' ? 'bg-emerald-400 led-pulse' : 'bg-slate-600'"></span>
+          class="p-2.5 rounded-xl border text-center transition flex flex-col justify-between"
+          :class="(p.link === true || p.status === 'Up' || (p.speed && p.speed !== 'Down')) ? 'bg-slate-900 border-emerald-500/40 shadow-sm shadow-emerald-500/10' : 'bg-slate-950/60 border-slate-800/80 opacity-60'">
+          <div class="flex items-center justify-between px-1">
+            <span class="text-[11px] font-mono font-bold" :class="(p.link === true || p.status === 'Up' || (p.speed && p.speed !== 'Down')) ? 'text-slate-200' : 'text-slate-500'">
+              P{{ p.port }}
+            </span>
+            <span class="w-2.5 h-2.5 rounded-full"
+              :class="(p.link === true || p.status === 'Up' || (p.speed && p.speed !== 'Down')) ? (p.type?.includes('10G') ? 'bg-sky-400 led-pulse ring-2 ring-sky-400/30' : 'bg-emerald-400 led-pulse ring-2 ring-emerald-400/30') : 'bg-slate-700'"></span>
           </div>
-          <div class="text-[11px] font-bold font-mono" :class="p.status === 'Up' ? 'text-emerald-300' : 'text-slate-500'">
-            {{ p.speed || p.status }}
+          <div class="my-2">
+            <span class="text-[11px] font-bold font-mono px-1.5 py-0.5 rounded inline-block"
+              :class="(p.link === true || p.status === 'Up' || (p.speed && p.speed !== 'Down')) ? 'bg-emerald-950/80 text-emerald-300 border border-emerald-500/30 shadow-inner' : 'text-slate-500 bg-slate-900/60'">
+              {{ p.speed || (p.link ? 'Up' : 'Down') }}
+            </span>
+          </div>
+          <div class="text-[9px] font-mono" :class="(p.link === true || p.status === 'Up' || (p.speed && p.speed !== 'Down')) ? 'text-slate-400' : 'text-slate-600'">
+            {{ p.type?.includes('10G') ? '10G SFP+' : '2.5G RJ45' }}
           </div>
         </div>
       </div>

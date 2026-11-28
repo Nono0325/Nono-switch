@@ -104,7 +104,8 @@ class CM754Probe:
                         "port": port_num,
                         "type": port_type,
                         "speed": speed,
-                        "link": is_up
+                        "link": is_up,
+                        "status": "Up" if is_up else "Down"
                     })
 
             i_resp = self.opener.open(f"http://{self.ip}/info.cgi", timeout=2.5)
@@ -157,13 +158,15 @@ class CM754Probe:
                     "port": i,
                     "type": "2.5G RJ45",
                     "speed": "2500M" if online else "Down",
-                    "link": online
+                    "link": online,
+                    "status": "Up" if online else "Down"
                 })
             ports.append({
                 "port": 9,
                 "type": "10G SFP+",
                 "speed": "10G" if online else "Down",
-                "link": online
+                "link": online,
+                "status": "Up" if online else "Down"
             })
             name = "Nono-Switch"
             model = "UGREEN CM754"
