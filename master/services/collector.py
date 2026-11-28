@@ -216,7 +216,7 @@ class MetricsCollector:
         result["has_gpio_relay"] = dev_id in self.gpio_pins
 
         try:
-            resp = await client.get(url, timeout=1.8)
+            resp = await client.get(url, timeout=3.5)
             if resp.status_code == 200:
                 data = resp.json()
                 result.update(data)
@@ -250,10 +250,10 @@ class MetricsCollector:
                     except Exception:
                         result["temp_c"] = 0.0
 
-                # 若節點無任何外接實體硬碟，清空 storage 避免誤顯
-                if "storage" in result and isinstance(result["storage"], dict):
-                    if not result["storage"].get("disks"):
-                        result["storage"] = None
+                # 若節點無任何外接實體硬碟，移除 storage 鍵避免誤顯或引發 NoneType 異常
+                if "storage" in result:
+                    if not isinstance(result["storage"], dict) or not result["storage"].get("disks"):
+                        result.pop("storage", None)
 
                 # 確保 CPU, RAM, Network 結構完整
                 if "cpu_percent" not in result or result["cpu_percent"] is None:
@@ -268,6 +268,7 @@ class MetricsCollector:
                 if "network" not in result or not isinstance(result["network"], dict):
                     result["network"] = self.get_fallback_network(dev_id, True)
 
+                await self.registry.update_metrics(dev_id, result)
                 return result
         except Exception:
             pass
@@ -373,13 +374,14 @@ class MetricsCollector:
         all_disks = []
 
         for node_id, node in nodes.items():
-            if "storage" in node and "summary" in node["storage"]:
-                s = node["storage"]["summary"]
+            storage = node.get("storage")
+            if isinstance(storage, dict) and isinstance(storage.get("summary"), dict):
+                s = storage["summary"]
                 total_ssd_gb += s.get("total_ssd_gb", 0)
                 used_ssd_gb += s.get("used_ssd_gb", 0)
                 total_hdd_gb += s.get("total_hdd_gb", 0)
                 used_hdd_gb += s.get("used_hdd_gb", 0)
-                for d in node["storage"].get("disks", []):
+                for d in (storage.get("disks") or []):
                     d_copy = dict(d)
                     d_copy["host"] = node.get("name", node_id)
                     all_disks.append(d_copy)

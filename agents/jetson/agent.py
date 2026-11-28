@@ -54,18 +54,8 @@ def parse_nvpmodel_conf():
         pass
     return modes if modes else None
 
-def get_current_nvpmodel():
-    """獲取目前 Jetson 啟用的功耗模式名稱 (優先 jtop，無則使用 nvpmodel -q)"""
-    if HAS_JTOP:
-        try:
-            with jtop() as jetson:
-                if jetson.ok() and hasattr(jetson, 'nvpmodel'):
-                    name = jetson.nvpmodel.name if hasattr(jetson.nvpmodel, 'name') else str(jetson.nvpmodel)
-                    if name:
-                        return name.replace("MODE_", "").replace("_", " ")
-        except Exception:
-            pass
-
+def query_nvpmodel_cli():
+    """透過輕量 nvpmodel -q 指令讀取功耗模式 (不阻塞 HTTP 請求)"""
     try:
         res = subprocess.run(["nvpmodel", "-q"], capture_output=True, text=True, timeout=1.5)
         if res.returncode == 0:
@@ -79,6 +69,10 @@ def get_current_nvpmodel():
     except Exception:
         pass
     return "MAXN"
+
+def get_current_nvpmodel():
+    """回傳背景快取的目前功耗模式"""
+    return _hw_state.get("nvpmodel") or "MAXN"
 
 def detect_jetson_model():
     """自動偵測 Jetson 型號與可用的功耗模式，完全支援 AGX Xavier、Nano、Orin 等全系列"""
@@ -322,8 +316,16 @@ def get_disk_percent(path="/"):
     except Exception:
         return 0.0
 
+_storage_cache = None
+_storage_cache_time = 0.0
+
 def scan_storage_devices():
-    """動態掃描所有 PCIe NVMe SSD 與外接 SATA HDD (僅統計真正實體外接擴充硬碟，排除內部系統盤與 UFS Flash)"""
+    """動態掃描所有 PCIe NVMe SSD 與外接 SATA HDD (15 秒快取避免頻繁 lsblk，測試模式即時掃描)"""
+    global _storage_cache, _storage_cache_time
+    now = time.time()
+    if _storage_cache is not None and (now - _storage_cache_time < 15.0) and sys.platform != "win32" and not os.environ.get("TEST_MOCK_STORAGE"):
+        return _storage_cache
+
     disks = []
     total_ssd_bytes = 0
     total_hdd_bytes = 0
@@ -459,7 +461,7 @@ def scan_storage_devices():
         total_hdd_bytes = 8000 * (1024**3)
         used_hdd_bytes = 3200 * (1024**3)
 
-    return {
+    result_storage = {
         "disks": disks,
         "summary": {
             "total_ssd_gb": round(total_ssd_bytes / (1024**3), 2),
@@ -469,6 +471,9 @@ def scan_storage_devices():
             "total_capacity_tb": round((total_ssd_bytes + total_hdd_bytes) / (1024**4), 2)
         }
     }
+    _storage_cache = result_storage
+    _storage_cache_time = now
+    return result_storage
 
 def udp_beacon_loop():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -501,23 +506,126 @@ def parse_temp_val(val):
         return float(val)
     return 0.0
 
+def read_sysfs_fan_percent():
+    """從 Linux sysfs 讀取 PWM 風扇轉速百分比 (支援 Jetson Nano / Xavier 自訂風扇曲線)"""
+    for fan_p in ["/sys/devices/pwm-fan/cur_pwm", "/sys/devices/pwm-fan/target_pwm", "/sys/class/hwmon/hwmon0/pwm1", "/sys/class/hwmon/hwmon1/pwm1"]:
+        if os.path.exists(fan_p):
+            try:
+                with open(fan_p, "r") as f:
+                    pwm = int(f.read().strip())
+                    if 0 <= pwm <= 255:
+                        return int(round((pwm / 255.0) * 100))
+            except Exception:
+                pass
+    return 0
+
+def read_sysfs_fallback_metrics():
+    """不依賴 jtop 的快速 sysfs 硬體狀態讀取 (< 1ms)"""
+    temp_c = 0.0
+    for temp_p in ["/sys/devices/virtual/thermal/thermal_zone0/temp", "/sys/class/thermal/thermal_zone0/temp"]:
+        if os.path.exists(temp_p):
+            try:
+                with open(temp_p, "r") as f:
+                    temp_c = round(int(f.read().strip()) / 1000.0, 1)
+                    break
+            except Exception:
+                pass
+
+    gpu_util = 0.0
+    for gpu_p in ["/sys/devices/gpu.0/load", "/sys/devices/17000000.gv11b/load", "/sys/devices/57000000.gpu/load"]:
+        if os.path.exists(gpu_p):
+            try:
+                with open(gpu_p, "r") as f:
+                    gpu_util = round(int(f.read().strip()) / 10.0, 1)
+                    break
+            except Exception:
+                pass
+
+    return temp_c, gpu_util, read_sysfs_fan_percent()
+
+# -------------------------------------------------------------
+# 背景常駐硬體遙測快取 (消除每次 HTTP 請求開啟 jtop 造成的 2 秒延遲！)
+# -------------------------------------------------------------
+_init_temp, _init_gpu, _init_fan = read_sysfs_fallback_metrics()
+_hw_state = {
+    "gpu_util": _init_gpu,
+    "temp_c": _init_temp,
+    "power_w": 0.0,
+    "fan_speed": _init_fan,
+    "nvpmodel": query_nvpmodel_cli(),
+    "cpu_from_jtop": None
+}
+_cached_nvpmodel_modes = parse_nvpmodel_conf()
+
+def jetson_telemetry_loop():
+    """維持單一長連線 jtop 會話或輕量 sysfs 輪詢，讓 /api/status 在 < 2ms 內極速回應"""
+    last_cli_nvp = time.time()
+    while True:
+        if HAS_JTOP:
+            try:
+                with jtop() as jetson:
+                    while jetson.ok():
+                        try:
+                            _hw_state["gpu_util"] = jetson.stats.get("GPU", 0)
+                            temps = jetson.temperature
+                            raw_temp = temps.get("GPU", temps.get("CPU", 0))
+                            _hw_state["temp_c"] = round(parse_temp_val(raw_temp), 1)
+
+                            cpu_vals = [jetson.stats[k] for k in jetson.stats if k.startswith("CPU") and isinstance(jetson.stats[k], (int, float))]
+                            if cpu_vals:
+                                _hw_state["cpu_from_jtop"] = round(sum(cpu_vals) / len(cpu_vals), 1)
+
+                            if isinstance(jetson.power, dict) and "tot" in jetson.power:
+                                tot_p = jetson.power["tot"]
+                                raw_mw = tot_p.get("power", tot_p.get("cur", 0)) if isinstance(tot_p, dict) else 0
+                                _hw_state["power_w"] = round(float(raw_mw) / 1000.0, 1)
+
+                            fan_val = 0
+                            if hasattr(jetson, "fan") and isinstance(jetson.fan, dict):
+                                fan_spd = jetson.fan.get("speed", 0)
+                                fan_val = int(fan_spd[0]) if isinstance(fan_spd, list) and fan_spd else (int(fan_spd) if isinstance(fan_spd, (int, float)) else 0)
+                            if fan_val <= 0:
+                                fan_val = read_sysfs_fan_percent()
+                            _hw_state["fan_speed"] = fan_val
+
+                            if hasattr(jetson, "nvpmodel") and jetson.nvpmodel:
+                                name = jetson.nvpmodel.name if hasattr(jetson.nvpmodel, "name") else str(jetson.nvpmodel)
+                                if name:
+                                    _hw_state["nvpmodel"] = name.replace("MODE_", "").replace("_", " ")
+                        except Exception:
+                            pass
+                        time.sleep(1.0)
+            except Exception:
+                pass
+
+        # Fallback: sysfs 快速取樣
+        t_c, g_u, f_s = read_sysfs_fallback_metrics()
+        _hw_state["temp_c"] = t_c
+        _hw_state["gpu_util"] = g_u
+        _hw_state["fan_speed"] = f_s
+        if time.time() - last_cli_nvp > 10.0:
+            _hw_state["nvpmodel"] = query_nvpmodel_cli()
+            last_cli_nvp = time.time()
+        time.sleep(1.5)
+
+threading.Thread(target=jetson_telemetry_loop, daemon=True).start()
+
 def get_status():
-    """回報動態硬體指標、可用功耗模式、CPU、RAM 與即時網路傳輸波動"""
-    active_model = get_current_nvpmodel()
-    dynamic_modes = parse_nvpmodel_conf()
+    """回報動態硬體指標、可用功耗模式、CPU、RAM 與即時網路傳輸波動 (< 2ms 極速無阻塞)"""
+    cpu_val = _hw_state["cpu_from_jtop"] if _hw_state["cpu_from_jtop"] is not None else _current_cpu_percent
     data = {
         "id": DEVICE_ID,
         "name": DEVICE_NAME,
         "type": "jetson",
         "online": True,
         "capabilities": ["gpu", "power_modes", "pcie_nas"],
-        "available_power_modes": dynamic_modes or AVAILABLE_POWER_MODES,
-        "gpu_util": 0,
-        "temp_c": 0.0,
-        "power_w": 0.0,
-        "fan_speed": 0,
-        "nvpmodel": active_model,
-        "cpu_percent": _current_cpu_percent,
+        "available_power_modes": _cached_nvpmodel_modes or AVAILABLE_POWER_MODES,
+        "gpu_util": _hw_state["gpu_util"],
+        "temp_c": _hw_state["temp_c"],
+        "power_w": _hw_state["power_w"],
+        "fan_speed": _hw_state["fan_speed"],
+        "nvpmodel": _hw_state["nvpmodel"] or "MAXN",
+        "cpu_percent": cpu_val,
         "network": get_network_metrics()
     }
 
@@ -538,50 +646,6 @@ def get_status():
         data["memory"] = get_mem_info()
         data["disk_percent"] = get_disk_percent("/")
 
-    if HAS_JTOP:
-        try:
-            with jtop() as jetson:
-                if jetson.ok():
-                    data["gpu_util"] = jetson.stats.get('GPU', 0)
-                    
-                    # 精確提取溫度數值
-                    temps = jetson.temperature
-                    raw_temp = temps.get('GPU', temps.get('CPU', 0))
-                    data["temp_c"] = round(parse_temp_val(raw_temp), 1)
-
-                    # 從 jtop 計算所有核心真實平均 CPU 負載
-                    cpu_vals = [jetson.stats[k] for k in jetson.stats if k.startswith('CPU') and isinstance(jetson.stats[k], (int, float))]
-                    if cpu_vals:
-                        data["cpu_percent"] = round(sum(cpu_vals) / len(cpu_vals), 1)
-
-                    if 'tot' in jetson.power:
-                        data["power_w"] = round(jetson.power['tot']['power'] / 1000.0, 1)
-                    data["fan_speed"] = jetson.fan.get('speed', 0) if hasattr(jetson, 'fan') else 0
-                    if hasattr(jetson, 'nvpmodel'):
-                        data["nvpmodel"] = jetson.nvpmodel.name
-                    return data
-        except Exception:
-            pass
-
-    # 無 jtop 時從 Linux sysfs 讀取溫度與 GPU 負載
-    if data["temp_c"] == 0.0:
-        for temp_p in ["/sys/devices/virtual/thermal/thermal_zone0/temp", "/sys/class/thermal/thermal_zone0/temp"]:
-            if os.path.exists(temp_p):
-                try:
-                    with open(temp_p, "r") as f:
-                        data["temp_c"] = round(int(f.read().strip()) / 1000.0, 1)
-                        break
-                except Exception:
-                    pass
-
-    gpu_load_path = "/sys/devices/gpu.0/load"
-    if os.path.exists(gpu_load_path):
-        try:
-            with open(gpu_load_path, "r") as f:
-                data["gpu_util"] = round(int(f.read().strip()) / 10.0, 1)
-        except Exception:
-            pass
-
     return data
 
 def apply_power_mode(mode_id: int):
@@ -590,7 +654,8 @@ def apply_power_mode(mode_id: int):
     if shutil.which("nvpmodel"):
         res = os.system(f"sudo nvpmodel -m {mode_id}")
         if res == 0:
-            return {"status": "success", "mode_id": mode_id}
+            _hw_state["nvpmodel"] = query_nvpmodel_cli()
+            return {"status": "success", "mode_id": mode_id, "nvpmodel": _hw_state["nvpmodel"]}
         raise RuntimeError("nvpmodel 切換失敗")
     return {"status": "success", "mode_id": mode_id, "mock": True}
 

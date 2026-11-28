@@ -36,7 +36,7 @@ class DeviceRegistry:
                 info["type"] = "jetson"
                 info["ssh_user"] = "mark"
                 info["ssh_pass"] = "ingrenn"
-            elif ip == "192.168.50.229" or (("nano" in str(info.get("name", "")).lower() or "nano" in str(dev_id).lower()) and ip != "192.168.50.253"):
+            elif ip in ("192.168.50.229", "192.168.50.31") or (("nano" in str(info.get("name", "")).lower() or "nano" in str(dev_id).lower()) and ip != "192.168.50.253"):
                 dev_id = "jetson_nano"
                 info["id"] = "jetson_nano"
                 info["name"] = "Nono-Jetson_Nano"
@@ -44,6 +44,14 @@ class DeviceRegistry:
                 info["type"] = "jetson"
                 info["ssh_user"] = "nono-jetson-nano"
                 info["ssh_pass"] = "50915133"
+                if ip == "192.168.50.31" and self.devices.get("jetson_nano", {}).get("ip") == "192.168.50.229":
+                    info["ip"] = "192.168.50.229"
+                    ip = "192.168.50.229"
+            elif ip == "192.168.50.13" and self.devices.get("rpi_4g_ha", {}).get("ip") == "192.168.50.12":
+                dev_id = "rpi_4g_ha"
+                info["id"] = "rpi_4g_ha"
+                info["ip"] = "192.168.50.12"
+                ip = "192.168.50.12"
 
             # 2. IP 智慧綁定: 若發現的 IP 屬於已設定的種子設備，自動繼承其專屬名稱與 SSH 認證配置
             target_id = dev_id

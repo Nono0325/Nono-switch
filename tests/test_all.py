@@ -236,6 +236,14 @@ async def run_all_tests():
                             f"節點聚合正常 (包含 master_pi, cm754, Xavier, Nano 等)，時間戳: {int(s_data.get('timestamp', 0))}")
                 record_test("Master 聚合檢查: PCIe NAS 總覽", has_nas and "disks" in s_data["nas_overview"],
                             f"NAS 聚合容量: {s_data['nas_overview'].get('total_capacity_tb')} TB (SSD: {s_data['nas_overview'].get('total_ssd_gb')}GB, HDD: {s_data['nas_overview'].get('total_hdd_gb')}GB)")
+
+                # 驗證無外接磁碟節點 (storage 為 None 或空陣列) 不會引發 aggregate_nas NoneType 崩潰
+                empty_nas_res = master_main.collector.aggregate_nas({
+                    "jetson_nano": {"name": "Nono-Jetson_Nano", "storage": None},
+                    "jetson_agx": {"name": "Xavier", "storage": {"summary": {"total_ssd_gb": 931.5, "used_ssd_gb": 27.0}, "disks": [{"name": "nvme0n1"}]}}
+                })
+                record_test("Master 容錯檢查: 無外接硬碟節點 (storage=None) 聚合防禦", empty_nas_res.get("total_ssd_gb") == 931.5 and len(empty_nas_res.get("disks", [])) == 1,
+                            "Jetson Nano 無外接硬碟時 NAS 聚合安全通過，絕不拋出 NoneType 異常")
                 record_test("Master 聚合檢查: Pi-hole DNS 防護", has_pihole and "domains_being_blocked" in s_data["pihole"],
                             f"攔截規則數: {s_data['pihole'].get('domains_being_blocked')}")
                 record_test("Master 聚合檢查: Tailscale 虛擬專網", has_tailscale and "ipv4" in s_data["tailscale"],

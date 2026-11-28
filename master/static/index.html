@@ -570,6 +570,11 @@
                                    class="px-3 py-1.5 text-xs bg-amber-600 hover:bg-amber-500 text-white rounded font-semibold flex items-center gap-1 transition shadow">
                                     <span>🏠 HA 後台 ↗</span>
                                 </a>
+                                <a v-if="dev.id === 'jetson_nano' && dev.ip"
+                                   :href="'http://' + dev.ip + ':3000'" target="_blank"
+                                   class="px-3 py-1.5 text-xs bg-teal-600 hover:bg-teal-500 text-white rounded font-semibold flex items-center gap-1 transition shadow">
+                                    <span>💬 Open WebUI ↗</span>
+                                </a>
                                 <a v-if="dev.type === 'switch' && dev.ip"
                                    :href="'http://' + dev.ip" target="_blank"
                                    class="px-3 py-1.5 text-xs bg-sky-600 hover:bg-sky-500 text-white rounded font-semibold flex items-center gap-1 transition shadow">
