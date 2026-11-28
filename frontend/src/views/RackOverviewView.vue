@@ -65,7 +65,7 @@
     </div>
 
     <!-- 3. 🌙 夜間省電控制中心 (一鍵休眠 / 一鍵智慧喚醒) -->
-    <div class="bg-gradient-to-r from-indigo-950/70 via-rack-panel to-slate-900 border border-indigo-500/30 rounded-2xl p-4 sm:p-5 shadow-lg">
+    <div class="bg-gradient-to-r from-indigo-950/70 via-rack-panel to-slate-900 border border-indigo-500/30 rounded-2xl p-4 sm:p-5 shadow-lg space-y-3">
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div class="space-y-1">
           <div class="flex items-center gap-2 flex-wrap">
@@ -74,9 +74,16 @@
               :class="nightMode?.active ? 'bg-indigo-500/20 text-indigo-200 border-indigo-400/40' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'">
               {{ nightMode?.active ? '夜間休眠生效中' : '日間全速運行中' }}
             </span>
+            <button @click="showCustomNodeModes = !showCustomNodeModes"
+              class="px-2.5 py-0.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-200 border border-indigo-400/30 text-xs font-medium transition flex items-center gap-1.5 ml-1">
+              <span>⚙️ 自訂各機模式</span>
+              <span class="text-[10px]">{{ showCustomNodeModes ? '▲' : '▼' }}</span>
+            </button>
           </div>
           <p class="text-xs text-slate-400">
-            策略：<strong class="text-indigo-300">{{ strategyLabel }}</strong> · 受控算力節點：{{ (nightMode?.target_devices || []).join(', ') || 'jetson_agx, jetson_nano' }}（自動保護主控、路由器與交換機不斷線）
+            全域策略：<strong class="text-indigo-300">{{ strategyLabel }}</strong>
+            <span v-if="customSummary" class="text-slate-300"> · 各機自訂：<strong class="text-amber-300">{{ customSummary }}</strong></span>
+            · 受控算力節點：{{ (nightMode?.target_devices || []).join(', ') || 'jetson_agx, jetson_nano' }}（自動保護主控、路由器與交換機不斷線）
           </p>
         </div>
 
@@ -95,6 +102,37 @@
             class="px-4 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-bold rounded-xl transition shadow">
             ☀️ 一鍵喚醒
           </button>
+        </div>
+      </div>
+
+      <!-- 展開：每一台節點獨立睡眠模式設定面板 -->
+      <div v-if="showCustomNodeModes" class="pt-3 border-t border-indigo-500/20 space-y-2.5">
+        <div class="flex items-center justify-between text-xs text-indigo-200 font-semibold">
+          <span>🖥️ 每一台節點專屬睡眠模式</span>
+          <span class="text-[11px] text-slate-400">若設為「跟隨全域預設」，將自動採用右上方選取的模式</span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-2.5">
+          <div v-for="node in customNodeList" :key="node.id"
+            class="bg-slate-900/90 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <div class="text-xs font-bold text-white truncate flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full" :class="node.online ? 'bg-emerald-400 led-pulse' : 'bg-slate-600'"></span>
+                <span>{{ node.name }}</span>
+              </div>
+              <div class="text-[10px] font-mono text-slate-400">{{ node.ip }} · {{ node.id }}</div>
+            </div>
+
+            <select :value="getNodeStrategy(node.id)" @change="changeNodeStrategy(node.id, $event.target.value)"
+              class="bg-slate-950 border border-slate-700 text-xs text-slate-200 rounded-lg px-2 py-1.5 outline-none font-medium shrink-0 focus:border-indigo-400 transition"
+              :class="getNodeStrategy(node.id) !== 'default' ? 'border-amber-500/50 text-amber-200' : ''">
+              <option value="default">跟隨全域 ({{ strategyLabel }})</option>
+              <option value="suspend">🌙 S3 記憶體休眠 (~1W)</option>
+              <option value="eco">🍃 ECO 降頻靜音 (不斷線)</option>
+              <option value="poweroff">🔌 S5 完全關機 (0W)</option>
+              <option value="keep_awake">⚡ 保持開機 (不休眠)</option>
+            </select>
+          </div>
         </div>
       </div>
     </div>
@@ -284,6 +322,22 @@
               </span>
             </span>
           </div>
+
+          <!-- 每台專屬夜間睡眠模式快捷調整 -->
+          <div v-if="node.type !== 'master'" class="py-1.5 px-3 rounded-xl bg-slate-900/60 border border-slate-800/80 flex items-center justify-between text-xs">
+            <span class="text-slate-400 font-mono text-[11px] flex items-center gap-1.5">
+              <span>🌙 夜間睡眠模式:</span>
+            </span>
+            <select :value="getNodeStrategy(node.id)" @change="changeNodeStrategy(node.id, $event.target.value)"
+              class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-0.5 text-[11px] text-slate-200 outline-none focus:border-indigo-400 transition"
+              :class="getNodeStrategy(node.id) !== 'default' ? 'border-amber-500/50 text-amber-200' : ''">
+              <option value="default">跟隨全域預設 ({{ strategyLabel }})</option>
+              <option value="suspend">🌙 S3 記憶體休眠</option>
+              <option value="eco">🍃 ECO 降頻靜音</option>
+              <option value="poweroff">🔌 S5 完全關機</option>
+              <option value="keep_awake">⚡ 保持開機 (不休眠)</option>
+            </select>
+          </div>
         </div>
 
         <!-- 底部操作按鈕列 -->
@@ -346,6 +400,48 @@ const strategyLabel = computed(() => {
   if (s === 'poweroff') return '0W 完全關機'
   return 'S3 記憶體休眠'
 })
+
+const showCustomNodeModes = ref(false)
+
+const customNodeList = computed(() => {
+  if (props.nightMode?.controllable_nodes?.length) {
+    return props.nightMode.controllable_nodes
+  }
+  return computeNodes.value.filter(n => n.type !== 'master')
+})
+
+function getNodeStrategy(nodeId) {
+  return props.nightMode?.node_strategies?.[nodeId] || 'default'
+}
+
+function getNodeStrategyLabel(strat) {
+  if (strat === 'suspend') return 'S3 休眠'
+  if (strat === 'eco') return 'ECO 降頻'
+  if (strat === 'poweroff') return '0W 關機'
+  if (strat === 'keep_awake') return '保持開機'
+  return `跟隨全域 (${strategyLabel.value})`
+}
+
+const customSummary = computed(() => {
+  const strats = props.nightMode?.node_strategies || {}
+  const entries = Object.entries(strats).filter(([_, s]) => s && s !== 'default')
+  if (!entries.length) return ''
+  return entries.map(([id, s]) => {
+    const node = Object.values(props.nodes || {}).find(n => n.id === id)
+    const name = (node?.name || id).split(' ')[0].replace('Nono-', '').replace('Developer', '')
+    return `${name}: ${getNodeStrategyLabel(s)}`
+  }).join(' · ')
+})
+
+function changeNodeStrategy(nodeId, val) {
+  const currentStrats = { ...(props.nightMode?.node_strategies || {}) }
+  currentStrats[nodeId] = val
+  emit('night-settings', {
+    device_id: nodeId,
+    strategy: val,
+    node_strategies: currentStrats
+  })
+}
 
 function changeStrategy(val) {
   emit('night-settings', { sleep_strategy: val })

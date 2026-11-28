@@ -58,6 +58,12 @@ class NightModeService:
             if v:
                 self.known_macs[k] = str(v).upper()
 
+        # 每一台設備專屬自訂休眠策略 (default | suspend | eco | poweroff | keep_awake)
+        self.node_strategies: Dict[str, str] = {}
+        for k, v in (nm_cfg.get("node_strategies") or {}).items():
+            if v in ("default", "suspend", "eco", "poweroff", "keep_awake"):
+                self.node_strategies[str(k)] = str(v)
+
         self.last_action: Dict[str, Any] = nm_cfg.get("last_action") or {
             "action": None,
             "timestamp": None,
@@ -82,11 +88,16 @@ class NightModeService:
             self.sleep_time = str(nm_cfg["sleep_time"])
         if "wake_time" in nm_cfg:
             self.wake_time = str(nm_cfg["wake_time"])
+        if "node_strategies" in nm_cfg and isinstance(nm_cfg["node_strategies"], dict):
+            for k, v in nm_cfg["node_strategies"].items():
+                if v in ("default", "suspend", "eco", "poweroff", "keep_awake"):
+                    self.node_strategies[str(k)] = str(v)
 
     def _persist_state(self):
         nm_dict = {
             "active": self.active,
             "sleep_strategy": self.sleep_strategy,
+            "node_strategies": self.node_strategies,
             "target_devices": [d for d in self.target_devices if d not in PROTECTED_DEVICE_IDS],
             "schedule_enabled": self.schedule_enabled,
             "sleep_time": self.sleep_time,
@@ -131,6 +142,7 @@ class NightModeService:
             for nid, n in current_nodes.items():
                 if nid in PROTECTED_DEVICE_IDS or n.get("type") in ("master", "switch", "router"):
                     continue
+                node_strat = self.node_strategies.get(nid, "default")
                 controllable.append({
                     "id": nid,
                     "name": n.get("name", nid),
@@ -140,11 +152,14 @@ class NightModeService:
                     "mac": self.known_macs.get(nid),
                     "selected": nid in self.target_devices,
                     "nvpmodel": n.get("nvpmodel"),
+                    "sleep_strategy": node_strat,
+                    "effective_strategy": self.sleep_strategy if node_strat == "default" else node_strat,
                 })
 
         return {
             "active": self.active,
             "sleep_strategy": self.sleep_strategy,
+            "node_strategies": self.node_strategies,
             "target_devices": [d for d in self.target_devices if d not in PROTECTED_DEVICE_IDS],
             "protected_devices": sorted(list(PROTECTED_DEVICE_IDS)),
             "schedule_enabled": self.schedule_enabled,
@@ -157,9 +172,18 @@ class NightModeService:
         }
 
     def update_settings(self, payload: dict) -> Dict[str, Any]:
-        """更新夜間模式策略、目標節點與自動排程時間"""
+        """更新夜間模式策略、目標節點與各設備專屬自訂模式"""
         if "sleep_strategy" in payload and payload["sleep_strategy"] in ("suspend", "poweroff", "eco"):
             self.sleep_strategy = payload["sleep_strategy"]
+        if "node_strategies" in payload and isinstance(payload["node_strategies"], dict):
+            for k, v in payload["node_strategies"].items():
+                if v in ("default", "suspend", "eco", "poweroff", "keep_awake"):
+                    self.node_strategies[str(k)] = str(v)
+        if "device_id" in payload and "strategy" in payload:
+            dev_id = str(payload["device_id"])
+            strat = str(payload["strategy"])
+            if strat in ("default", "suspend", "eco", "poweroff", "keep_awake"):
+                self.node_strategies[dev_id] = strat
         if "target_devices" in payload and isinstance(payload["target_devices"], list):
             self.target_devices = [str(d) for d in payload["target_devices"] if str(d) not in PROTECTED_DEVICE_IDS]
         if "schedule_enabled" in payload:
@@ -313,12 +337,27 @@ class NightModeService:
                     port = dev.get("port", 9100)
                     self._capture_current_power_mode(dev_id, dev)
 
+                    # 節點專屬自訂休眠策略 (若設為 default 則繼承全域策略)
+                    node_strat = self.node_strategies.get(dev_id, "default")
+                    dev_strat = chosen_strategy if (node_strat == "default" or not node_strat) else node_strat
+
+                    if dev_strat in ("keep_awake", "ignore", "none"):
+                        results.append({
+                            "id": dev_id,
+                            "name": name,
+                            "status": "skipped",
+                            "strategy": "keep_awake",
+                            "detail": "依自訂設定保持全速運作 (不進入休眠)"
+                        })
+                        continue
+
                     if dry_run:
                         results.append({
                             "id": dev_id,
                             "name": name,
                             "status": "success",
-                            "detail": f"[模擬演練] 已觸發夜間模式 ({chosen_strategy})"
+                            "strategy": dev_strat,
+                            "detail": f"[模擬演練] 已觸發節點專屬休眠策略 ({dev_strat})"
                         })
                         continue
 
@@ -328,12 +367,13 @@ class NightModeService:
                             "id": dev_id,
                             "name": name,
                             "status": "already_sleeping",
+                            "strategy": dev_strat,
                             "detail": "設備目前已處於休眠或關機狀態"
                         })
                         continue
 
                     # 策略 1: ECO 靜音省電待命 (不斷線切換最低功耗檔位)
-                    if chosen_strategy == "eco":
+                    if dev_strat == "eco":
                         eco_mode_id = ECO_NIGHT_POWER_MODES.get(dev_id)
                         if eco_mode_id is not None:
                             try:
@@ -343,29 +383,32 @@ class NightModeService:
                                         "id": dev_id,
                                         "name": name,
                                         "status": "success",
-                                        "detail": f"已切換至夜間低功耗靜音模式 (Mode #{eco_mode_id})"
+                                        "strategy": "eco",
+                                        "detail": f"已切換至節點專屬 ECO 靜音省電模式 (Mode #{eco_mode_id})"
                                     })
                                 else:
                                     results.append({
                                         "id": dev_id,
                                         "name": name,
                                         "status": "warning",
+                                        "strategy": "eco",
                                         "detail": f"功耗切換回應 {r.status_code}"
                                     })
                             except Exception as e:
-                                results.append({"id": dev_id, "name": name, "status": "failed", "detail": str(e)})
+                                results.append({"id": dev_id, "name": name, "status": "failed", "strategy": "eco", "detail": str(e)})
                         else:
                             results.append({
                                 "id": dev_id,
                                 "name": name,
                                 "status": "skipped",
+                                "strategy": "eco",
                                 "detail": "此節點無多段功耗檔位，維持低負載常駐"
                             })
                         continue
 
                     # 策略 2 & 3: S3 系統休眠掛起 (suspend) 或 安全關機斷電 (poweroff)
-                    endpoint = "/api/suspend" if chosen_strategy == "suspend" else "/api/poweroff"
-                    action_label = "S3 系統休眠掛起" if chosen_strategy == "suspend" else "安全關機斷電"
+                    endpoint = "/api/suspend" if dev_strat == "suspend" else "/api/poweroff"
+                    action_label = "S3 系統休眠掛起" if dev_strat == "suspend" else "安全關機斷電"
                     ok = False
                     try:
                         r = await client.post(f"http://{ip}:{port}{endpoint}")
@@ -379,13 +422,14 @@ class NightModeService:
                         ssh_user = dev.get("ssh_user", "root")
                         ssh_pass = dev.get("ssh_pass", "")
                         ok = await loop.run_in_executor(
-                            None, self._ssh_fallback_sleep, ip, ssh_user, ssh_pass, chosen_strategy
+                            None, self._ssh_fallback_sleep, ip, ssh_user, ssh_pass, dev_strat
                         )
 
                     results.append({
                         "id": dev_id,
                         "name": name,
                         "status": "success" if ok else "failed",
+                        "strategy": dev_strat,
                         "detail": f"已發送 {action_label} 指令 (已自動啟用 WoL 喚醒準備)" if ok else f"無法傳送 {action_label} 指令"
                     })
 
@@ -455,6 +499,18 @@ class NightModeService:
                     port = dev.get("port", 9100)
                     mac = self.known_macs.get(dev_id) or dev.get("mac")
                     day_mode_id = self.saved_power_modes.get(dev_id, DEFAULT_DAY_POWER_MODES.get(dev_id))
+
+                    # 節點專屬策略檢查：若設為 keep_awake 則跳過
+                    node_strat = self.node_strategies.get(dev_id, "default")
+                    dev_strat = self.sleep_strategy if (node_strat == "default" or not node_strat) else node_strat
+                    if dev_strat in ("keep_awake", "ignore", "none"):
+                        results.append({
+                            "id": dev_id,
+                            "name": name,
+                            "status": "skipped",
+                            "detail": "此設備設定為保持全速運作，維持日間常駐"
+                        })
+                        continue
 
                     if dry_run:
                         results.append({
