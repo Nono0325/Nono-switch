@@ -1,0 +1,16 @@
+<?xml version="1.0" standalone='no'?><!--*-nxml-*-->
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<!--
+  Rack Master Zero-Config mDNS Broadcast
+  安裝路徑: /etc/avahi/services/rackmaster.service
+  插電開機後同網段電腦/手機可直接開啟 http://rackmaster.local:8080 免查 IP！
+-->
+<service-group>
+  <name replace-wildcards="yes">Rack Master Controller on %h</name>
+  <service>
+    <type>_http._tcp</type>
+    <port>8080</port>
+    <txt-record>product=RackMaster</txt-record>
+    <txt-record>version=2.0.0</txt-record>
+  </service>
+</service-group>

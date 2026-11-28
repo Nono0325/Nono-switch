@@ -25,11 +25,75 @@ except ImportError:
     HAS_JTOP = False
 
 try:
-    from fastapi import FastAPI, HTTPException
+    from fastapi import FastAPI, HTTPException, Request
     import uvicorn
     HAS_FASTAPI = True
 except ImportError:
     HAS_FASTAPI = False
+
+import hmac
+import stat
+
+AGENT_VERSION = "2.0.0"
+TOKEN_FILE = os.environ.get("AGENT_TOKEN_FILE", os.path.expanduser("~/.rack-agent-token"))
+
+def _load_agent_token():
+    env_tok = os.environ.get("AGENT_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    try:
+        if os.path.exists(TOKEN_FILE):
+            with open(TOKEN_FILE, "r", encoding="utf-8") as f:
+                return f.read().strip()
+    except Exception:
+        pass
+    return ""
+
+_PAIRED_AGENT_TOKEN = _load_agent_token()
+
+def verify_agent_token(provided_token):
+    if not _PAIRED_AGENT_TOKEN:
+        return True
+    if not provided_token:
+        return False
+    return hmac.compare_digest(str(provided_token).strip(), _PAIRED_AGENT_TOKEN)
+
+def bind_agent_token(new_token, current_header_token=""):
+    global _PAIRED_AGENT_TOKEN
+    if _PAIRED_AGENT_TOKEN and not verify_agent_token(current_header_token):
+        return False
+    if not new_token or len(str(new_token).strip()) < 8:
+        return False
+    _PAIRED_AGENT_TOKEN = str(new_token).strip()
+    try:
+        with open(TOKEN_FILE, "w", encoding="utf-8") as f:
+            f.write(_PAIRED_AGENT_TOKEN)
+        os.chmod(TOKEN_FILE, stat.S_IRUSR | stat.S_IWUSR)
+    except Exception:
+        pass
+    return True
+
+def probe_disk_smart(dev_name):
+    """非阻塞讀取單顆磁碟 SMART 健康狀態與溫度"""
+    info = {"smart_healthy": True, "temp_c": None}
+    if sys.platform == "win32":
+        return {"smart_healthy": True, "temp_c": 38.0}
+    try:
+        res = subprocess.run(
+            ["sudo", "-n", "smartctl", "-j", "-H", "-A", f"/dev/{dev_name}"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=1.5
+        )
+        if res.stdout:
+            data = json.loads(res.stdout)
+            passed = data.get("smart_status", {}).get("passed")
+            if isinstance(passed, bool):
+                info["smart_healthy"] = passed
+            temp = data.get("temperature", {}).get("current")
+            if isinstance(temp, (int, float)) and 0 < temp < 120:
+                info["temp_c"] = float(temp)
+    except Exception:
+        pass
+    return info
 
 HOSTNAME = socket.gethostname()
 
@@ -419,6 +483,7 @@ def scan_storage_devices():
                     total_hdd_bytes += size
                     used_hdd_bytes += dev_used
 
+                smart_info = probe_disk_smart(name)
                 disks.append({
                     "name": name,
                     "model": model or f"Storage ({name})",
@@ -427,6 +492,8 @@ def scan_storage_devices():
                     "interface": "NVME" if is_nvme else "SATA",
                     "total_gb": round(size / (1024**3), 2),
                     "used_gb": round(dev_used / (1024**3), 2),
+                    "smart_healthy": smart_info["smart_healthy"],
+                    "temp_c": smart_info["temp_c"],
                     "partitions": partitions
                 })
     except Exception:
@@ -484,7 +551,8 @@ def udp_beacon_loop():
         "name": DEVICE_NAME,
         "type": "jetson",
         "port": PORT,
-        "capabilities": ["gpu", "power_modes", "pcie_nas"],
+        "agent_version": AGENT_VERSION,
+        "capabilities": ["gpu", "power_modes", "pcie_nas", "smart"],
         "hostname": HOSTNAME
     }
 
@@ -616,9 +684,12 @@ def get_status():
     data = {
         "id": DEVICE_ID,
         "name": DEVICE_NAME,
+        "hostname": HOSTNAME,
         "type": "jetson",
+        "agent_version": AGENT_VERSION,
+        "paired": bool(_PAIRED_AGENT_TOKEN),
         "online": True,
-        "capabilities": ["gpu", "power_modes", "pcie_nas"],
+        "capabilities": ["gpu", "power_modes", "pcie_nas", "smart"],
         "available_power_modes": _cached_nvpmodel_modes or AVAILABLE_POWER_MODES,
         "gpu_util": _hw_state["gpu_util"],
         "temp_c": _hw_state["temp_c"],
@@ -706,31 +777,52 @@ def trigger_suspend():
 if HAS_FASTAPI:
     app = FastAPI(title="Jetson Rack Agent & NAS Storage Hub")
 
+    def _require_token(request: Request):
+        tok = request.headers.get("X-Rack-Agent-Token", "")
+        if not verify_agent_token(tok):
+            raise HTTPException(status_code=401, detail="Unauthorized Agent Token")
+
     @app.get("/api/status")
     def api_get_status():
         return get_status()
+
+    @app.get("/api/version")
+    def api_get_version():
+        return {"agent_version": AGENT_VERSION, "id": DEVICE_ID, "paired": bool(_PAIRED_AGENT_TOKEN)}
+
+    @app.post("/api/pair")
+    async def api_pair_agent(request: Request):
+        payload = await request.json()
+        current_tok = request.headers.get("X-Rack-Agent-Token", "")
+        if not bind_agent_token(payload.get("agent_token", ""), current_tok):
+            raise HTTPException(status_code=401, detail="Agent already paired or invalid token")
+        return {"status": "paired", "id": DEVICE_ID, "agent_version": AGENT_VERSION}
 
     @app.get("/api/nas/storage")
     def api_get_nas_storage():
         return scan_storage_devices()
 
     @app.post("/api/power-mode/{mode_id}")
-    def api_set_power_mode(mode_id: int):
+    def api_set_power_mode(mode_id: int, request: Request):
+        _require_token(request)
         try:
             return apply_power_mode(mode_id)
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
 
     @app.post("/api/reboot")
-    def api_reboot():
+    def api_reboot(request: Request):
+        _require_token(request)
         return trigger_reboot()
 
     @app.post("/api/poweroff")
-    def api_poweroff():
+    def api_poweroff(request: Request):
+        _require_token(request)
         return trigger_poweroff()
 
     @app.post("/api/suspend")
-    def api_suspend():
+    def api_suspend(request: Request):
+        _require_token(request)
         return trigger_suspend()
 else:
     # 模式 B: ASGI 相容 Callable (無 FastAPI 時仍支援 ASGI 伺服器)
@@ -791,6 +883,8 @@ class JetsonHTTPHandler(http.server.BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/api/status":
             self.send_json(get_status())
+        elif parsed.path == "/api/version":
+            self.send_json({"agent_version": AGENT_VERSION, "id": DEVICE_ID, "paired": bool(_PAIRED_AGENT_TOKEN)})
         elif parsed.path == "/api/nas/storage":
             self.send_json(scan_storage_devices())
         else:
@@ -799,6 +893,21 @@ class JetsonHTTPHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        hdr_tok = self.headers.get("X-Rack-Agent-Token", "")
+        if path == "/api/pair":
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+            payload = json.loads(raw_body or "{}")
+            if bind_agent_token(payload.get("agent_token", ""), hdr_tok):
+                self.send_json({"status": "paired", "id": DEVICE_ID, "agent_version": AGENT_VERSION})
+            else:
+                self.send_json({"detail": "Agent already paired or invalid token"}, status_code=401)
+            return
+
+        if not verify_agent_token(hdr_tok):
+            self.send_json({"detail": "Unauthorized Agent Token"}, status_code=401)
+            return
+
         if path == "/api/reboot":
             self.send_json(trigger_reboot())
         elif path == "/api/poweroff":

@@ -233,6 +233,11 @@ async def run_all_tests():
 
         with patch.object(master_main.collector, 'fetch_agent_metrics', mock_fetch_agent_metrics):
             with TestClient(master_main.app) as client_master:
+                # 0. v2.0 資安驗證：未登入應返回 401，登入後自動帶入 HttpOnly Session Cookie
+                r_unauth = client_master.get("/api/devices")
+                r_login = client_master.post("/api/auth/login", json={"username": "Nono", "password": "50915133"})
+                record_test("Master v2.0 資安閘道 (401 攔截與登入驗證)", r_unauth.status_code == 401 and r_login.status_code == 200,
+                            f"未授權攔截: {r_unauth.status_code}, 登入成功授權版本: {r_login.json().get('license', {}).get('edition_label')}")
 
                 # 1. 設備清單 API
                 r_devs = client_master.get("/api/devices")

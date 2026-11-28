@@ -1,0 +1,177 @@
+<template>
+  <div class="space-y-6">
+    <!-- 頂部橫幅 -->
+    <div class="bg-gradient-to-r from-emerald-950/70 via-rack-panel to-slate-900 border border-emerald-500/30 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div>
+        <h2 class="text-lg sm:text-xl font-bold text-emerald-300">🤖 邊緣 AI 算力中樞 & 一鍵應用市集</h2>
+        <p class="text-xs text-slate-400 mt-1">將跨機 Ollama 推論、Open WebUI 免密對話台與 OpenClaw 自動配對代理封裝為一鍵部署卡片</p>
+      </div>
+      <button @click="loadMarketplace" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 self-start md:self-auto">
+        🔄 重新整理服務狀態
+      </button>
+    </div>
+
+    <!-- 四大一鍵 AI 套件卡片 -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div v-for="app in aiData.catalog || []" :key="app.app_id"
+        class="bg-rack-panel border border-rack-border rounded-2xl p-5 flex flex-col justify-between space-y-4">
+        <div class="space-y-3">
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-[11px] px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30">{{ app.category }}</span>
+                <span v-if="app.tier === 'pro'" class="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">PRO</span>
+              </div>
+              <h3 class="text-base sm:text-lg font-bold text-white mt-1.5">{{ app.name }}</h3>
+              <p class="text-xs text-slate-400">{{ app.subtitle }}</p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full text-xs font-semibold border shrink-0"
+              :class="app.online ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-400 border-slate-700'">
+              {{ app.online ? '運行中' : '未啟動' }}
+            </span>
+          </div>
+
+          <ul class="space-y-1 text-xs text-slate-300">
+            <li v-for="f in app.features" :key="f" class="flex items-center gap-1.5">
+              <span class="text-emerald-400">✓</span> {{ f }}
+            </li>
+          </ul>
+
+          <div v-if="app.logs_text" class="bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-[11px] font-mono text-slate-300 max-h-28 overflow-y-auto whitespace-pre-wrap">{{ app.logs_text }}</div>
+        </div>
+
+        <div class="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <select v-model="selectedTarget[app.app_id]" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200">
+              <option v-for="n in deployableNodes" :key="n.id" :value="n.id">{{ n.name }} ({{ n.ip }})</option>
+            </select>
+            <button @click="deployApp(app)" :disabled="deployingId === app.app_id"
+              class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition">
+              {{ deployingId === app.app_id ? '部署中...' : (app.online ? '⚡ 重新部署/修復' : '🚀 一鍵安裝') }}
+            </button>
+          </div>
+          <a v-if="app.online && app.url && app.app_id !== 'ollama'" :href="app.url" target="_blank"
+            class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition">
+            開啟服務介面 ↗
+          </a>
+        </div>
+      </div>
+    </div>
+
+    <!-- Ollama 模型管理與即時推論測試台 -->
+    <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-base font-bold text-white">🧠 已掛載大模型清單 & 線上即時對話測試 ({{ aiData.ollama?.host }})</h3>
+          <p class="text-xs text-slate-400">直接驗證 Jetson AGX Xavier GPU 推論速度與回應品質</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <input v-model="pullModelName" class="bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-xs font-mono" placeholder="例如 qwen2.5:3b" />
+          <button @click="pullModel" class="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold rounded-lg">⬇️ 拉取模型</button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap gap-2">
+        <span v-for="m in (aiData.ollama?.models || [])" :key="m.name"
+          @click="chatModel = m.name"
+          class="cursor-pointer px-3 py-1.5 rounded-xl border text-xs font-mono transition"
+          :class="chatModel === m.name ? 'bg-emerald-600/25 border-emerald-400 text-emerald-200' : 'bg-slate-900 border-slate-800 text-slate-300'">
+          {{ m.name }} ({{ ((m.size || 0) / 1e9).toFixed(1) }} GB)
+        </span>
+      </div>
+
+      <div class="flex gap-2">
+        <input v-model="chatPrompt" @keyup.enter="runQuickChat" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-sky-500" placeholder="輸入問題直接測試邊緣大模型推論..." />
+        <button @click="runQuickChat" :disabled="chatLoading" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl">
+          {{ chatLoading ? '推論中...' : '發送測試' }}
+        </button>
+      </div>
+      <div v-if="chatReply" class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 whitespace-pre-wrap leading-relaxed">{{ chatReply }}</div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, reactive, computed, onMounted } from 'vue'
+import { apiFetch } from '../api'
+
+const props = defineProps({
+  nodes: { type: Object, default: () => ({}) }
+})
+const emit = defineEmits(['toast'])
+
+const aiData = ref({ ollama: { models: [] }, catalog: [] })
+const selectedTarget = reactive({
+  ollama: 'jetson_agx',
+  open_webui: 'jetson_nano',
+  openclaw: 'jetson_nano',
+  faster_whisper: 'jetson_agx'
+})
+const deployingId = ref('')
+const pullModelName = ref('')
+const chatModel = ref('qwen2.5:1.5b')
+const chatPrompt = ref('請用繁體中文簡短自我介紹')
+const chatReply = ref('')
+const chatLoading = ref(false)
+
+const deployableNodes = computed(() =>
+  Object.values(props.nodes || {}).filter(n => !['switch', 'router'].includes(n.type))
+)
+
+async function loadMarketplace() {
+  try {
+    aiData.value = await apiFetch('/api/ai/marketplace')
+    const firstModel = aiData.value?.ollama?.models?.[0]?.name
+    if (firstModel && !chatModel.value) chatModel.value = firstModel
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
+async function deployApp(app) {
+  deployingId.value = app.app_id
+  try {
+    const target = selectedTarget[app.app_id] || deployableNodes.value[0]?.id
+    await apiFetch('/api/ai/marketplace/deploy', {
+      method: 'POST',
+      body: { app_id: app.app_id, target_device_id: target }
+    })
+    emit('toast', `已啟動背景部署 ${app.name}`)
+    setTimeout(loadMarketplace, 2500)
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    deployingId.value = ''
+  }
+}
+
+async function pullModel() {
+  if (!pullModelName.value.trim()) return
+  try {
+    const res = await apiFetch('/api/ai/pull', { method: 'POST', body: { name: pullModelName.value.trim() } })
+    emit('toast', res.message)
+    pullModelName.value = ''
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
+async function runQuickChat() {
+  if (!chatPrompt.value.trim()) return
+  chatLoading.value = true
+  chatReply.value = ''
+  try {
+    const res = await apiFetch('/api/ai/generate', {
+      method: 'POST',
+      body: { model: chatModel.value, prompt: chatPrompt.value }
+    })
+    chatReply.value = res.response || JSON.stringify(res)
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    chatLoading.value = false
+  }
+}
+
+onMounted(loadMarketplace)
+</script>

@@ -17,11 +17,53 @@ except ImportError:
     HAS_PSUTIL = False
 
 try:
-    from fastapi import FastAPI
+    from fastapi import FastAPI, HTTPException, Request
     import uvicorn
     HAS_FASTAPI = True
 except ImportError:
     HAS_FASTAPI = False
+
+import hmac
+import stat
+
+AGENT_VERSION = "2.0.0"
+TOKEN_FILE = os.environ.get("AGENT_TOKEN_FILE", os.path.expanduser("~/.rack-agent-token"))
+
+def _load_agent_token():
+    env_tok = os.environ.get("AGENT_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+    try:
+        if os.path.exists(TOKEN_FILE):
+            with open(TOKEN_FILE, "r", encoding="utf-8") as f:
+                return f.read().strip()
+    except Exception:
+        pass
+    return ""
+
+_PAIRED_AGENT_TOKEN = _load_agent_token()
+
+def verify_agent_token(provided_token):
+    if not _PAIRED_AGENT_TOKEN:
+        return True
+    if not provided_token:
+        return False
+    return hmac.compare_digest(str(provided_token).strip(), _PAIRED_AGENT_TOKEN)
+
+def bind_agent_token(new_token, current_header_token=""):
+    global _PAIRED_AGENT_TOKEN
+    if _PAIRED_AGENT_TOKEN and not verify_agent_token(current_header_token):
+        return False
+    if not new_token or len(str(new_token).strip()) < 8:
+        return False
+    _PAIRED_AGENT_TOKEN = str(new_token).strip()
+    try:
+        with open(TOKEN_FILE, "w", encoding="utf-8") as f:
+            f.write(_PAIRED_AGENT_TOKEN)
+        os.chmod(TOKEN_FILE, stat.S_IRUSR | stat.S_IWUSR)
+    except Exception:
+        pass
+    return True
 
 HOSTNAME = socket.gethostname()
 DEFAULT_ID = os.environ.get("AGENT_ID", "rpi_worker")
@@ -200,6 +242,7 @@ def udp_beacon_loop():
         "name": DEFAULT_NAME,
         "type": "rpi_worker",
         "port": PORT,
+        "agent_version": AGENT_VERSION,
         "capabilities": ["homeassistant", "containers", "worker", "ssh"],
         "hostname": HOSTNAME
     }
@@ -248,13 +291,17 @@ def get_status():
     return {
         "id": DEFAULT_ID,
         "name": DEFAULT_NAME,
+        "hostname": HOSTNAME,
         "type": "rpi_worker",
+        "agent_version": AGENT_VERSION,
+        "paired": bool(_PAIRED_AGENT_TOKEN),
         "online": True,
         "capabilities": ["homeassistant", "containers", "worker", "ssh"],
         "cpu_percent": cpu_percent,
         "memory": memory_data,
         "disk_percent": disk_percent,
         "temp_c": temp,
+        "power_w": round(2.4 + (cpu_percent / 100.0) * 3.8, 1),
         "network": get_network_metrics()
     }
 
@@ -282,20 +329,38 @@ def trigger_suspend():
 if HAS_FASTAPI:
     app = FastAPI(title="Worker Agent")
 
+    def _require_token(request: Request):
+        if not verify_agent_token(request.headers.get("X-Rack-Agent-Token", "")):
+            raise HTTPException(status_code=401, detail="Unauthorized Agent Token")
+
     @app.get("/api/status")
     def api_get_status():
         return get_status()
 
+    @app.get("/api/version")
+    def api_get_version():
+        return {"agent_version": AGENT_VERSION, "id": DEFAULT_ID, "paired": bool(_PAIRED_AGENT_TOKEN)}
+
+    @app.post("/api/pair")
+    async def api_pair(request: Request):
+        payload = await request.json()
+        if not bind_agent_token(payload.get("agent_token", ""), request.headers.get("X-Rack-Agent-Token", "")):
+            raise HTTPException(status_code=401, detail="Agent already paired or invalid token")
+        return {"status": "paired", "id": DEFAULT_ID, "agent_version": AGENT_VERSION}
+
     @app.post("/api/reboot")
-    def api_reboot():
+    def api_reboot(request: Request):
+        _require_token(request)
         return trigger_reboot()
 
     @app.post("/api/poweroff")
-    def api_poweroff():
+    def api_poweroff(request: Request):
+        _require_token(request)
         return trigger_poweroff()
 
     @app.post("/api/suspend")
-    def api_suspend():
+    def api_suspend(request: Request):
+        _require_token(request)
         return trigger_suspend()
 else:
     # 模式 B: ASGI 相容 Callable
@@ -347,11 +412,28 @@ class RpiHTTPHandler(http.server.BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path == "/api/status":
             self.send_json(get_status())
+        elif parsed.path == "/api/version":
+            self.send_json({"agent_version": AGENT_VERSION, "id": DEFAULT_ID, "paired": bool(_PAIRED_AGENT_TOKEN)})
         else:
             self.send_json({"error": "Not Found", "path": parsed.path}, status_code=404)
 
     def do_POST(self):
         parsed = urllib.parse.urlparse(self.path)
+        hdr_tok = self.headers.get("X-Rack-Agent-Token", "")
+        if parsed.path == "/api/pair":
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+            payload = json.loads(raw_body or "{}")
+            if bind_agent_token(payload.get("agent_token", ""), hdr_tok):
+                self.send_json({"status": "paired", "id": DEFAULT_ID, "agent_version": AGENT_VERSION})
+            else:
+                self.send_json({"detail": "Agent already paired or invalid token"}, status_code=401)
+            return
+
+        if not verify_agent_token(hdr_tok):
+            self.send_json({"detail": "Unauthorized Agent Token"}, status_code=401)
+            return
+
         if parsed.path == "/api/reboot":
             self.send_json(trigger_reboot())
         elif parsed.path == "/api/poweroff":

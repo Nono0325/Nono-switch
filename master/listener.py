@@ -1,20 +1,16 @@
 # ==============================================================================
-#  Rack Master - 監聽與採集模組 (Listener & Prober Daemon)
-#  職責:
-#    1. UDP 廣播監聽 (Port 9102 設備自適應發現)
-#    2. 網路與節點探測 (CM754 交換機 ICMP/Web 探測、Agent 9100 端口定時輪詢)
-#    3. 整合 Home Assistant、Pi-hole、Tailscale 與 GPIO 繼電器硬體
-#    4. 快取機架最新指標快照供伺服器端 (Server) 讀取與 WebSocket 推播
+#  Rack Master v2.0 - 監聽與採集核心模組 (Listener, Vault, Pairing & Analytics)
 # ==============================================================================
 
 import os
-import sys
 import asyncio
 import logging
-import yaml
 import httpx
 from typing import Dict, Any, Optional
 
+from core.database import DatabaseManager
+from core.licensing import LicenseManager
+from core.migration import bootstrap_or_migrate, build_runtime_config
 from services.gpio_controller import GPIOController
 from services.discovery import DeviceRegistry, DiscoveryService
 from services.collector import MetricsCollector
@@ -22,19 +18,35 @@ from services.pihole_service import PiHoleService
 from services.tailscale_service import TailscaleService
 from services.homeassistant_service import HomeAssistantService
 from services.night_mode_service import NightModeService
+from services.ai_marketplace import AIMarketplaceService
+from services.energy_analytics import EnergyAnalyticsService
+from services.alert_service import AlertService
+from services.ota_manager import OTAManager
 
 logger = logging.getLogger("RackMaster.Listener")
 
-CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.yaml")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+REPO_ROOT = os.path.dirname(BASE_DIR)
+CONFIG_PATH = os.path.join(BASE_DIR, "config.yaml")
+DEFAULT_DATA_DIR = os.path.join(BASE_DIR, "data")
+
 
 class RackListener:
-    """機架集中監聽、設備自適應發現與健康狀態採集核心"""
-    def __init__(self, config_path: str = CONFIG_PATH):
+    """機架集中監聽、SQLite 加密儲存、安全配對、省電精算、告警與 OTA 協調核心"""
+
+    def __init__(
+        self,
+        config_path: str = CONFIG_PATH,
+        data_dir: Optional[str] = None,
+        strict_pairing: bool = True,
+    ):
         self.config_path = config_path
-        self.config = self._load_config()
-        
+        self.data_dir = data_dir or os.environ.get("RACKMASTER_DATA_DIR") or DEFAULT_DATA_DIR
+        self.db = DatabaseManager(self.data_dir)
+        self.config = bootstrap_or_migrate(self.db, self.config_path)
+
         initial_devices = self.config.get("devices", [])
-        self.registry = DeviceRegistry(initial_devices=initial_devices)
+        self.registry = DeviceRegistry(initial_devices=initial_devices, db=self.db, strict_pairing=strict_pairing)
         self.discovery = DiscoveryService(self.registry, broadcast_port=9102)
         self.gpio = GPIOController(self.config.get("gpio", {}))
         self.collector = MetricsCollector(self.config, self.registry)
@@ -45,98 +57,143 @@ class RackListener:
             self.config,
             self.registry,
             self.gpio,
-            save_config_fn=self._save_config
+            save_config_fn=self._persist_night_mode_to_db,
         )
+        self.ai_marketplace = AIMarketplaceService(self.db)
+        self.energy = EnergyAnalyticsService(self.db)
+        self.alerts = AlertService(self.db, ha_service=self.ha)
+        self.ota = OTAManager(self.db, repo_root=REPO_ROOT)
 
         self._running = False
         self._tasks = []
         self._latest_snapshot: Dict[str, Any] = {}
 
-    def _load_config(self) -> dict:
-        if os.path.exists(self.config_path):
-            with open(self.config_path, "r", encoding="utf-8") as f:
-                return yaml.safe_load(f) or {}
-        return {}
+    def get_license_status(self) -> Dict[str, Any]:
+        return LicenseManager.get_status(self.db.get_meta("license_key"))
 
-    def _save_config(self, cfg: dict):
-        with open(self.config_path, "w", encoding="utf-8") as f:
-            yaml.safe_dump(cfg, f, allow_unicode=True, sort_keys=False)
+    def _persist_night_mode_to_db(self, cfg: dict):
+        nm = (cfg or {}).get("night_mode", {})
+        self.db.set_service_config("night_mode", True, nm, {})
 
     def reload_config(self):
-        """熱重載設定檔並更新各監聽服務參數"""
-        self.config = self._load_config()
-        self.collector.cm754_ip = self.config.get("switch", {}).get("ip", self.collector.cm754_ip)
-        self.collector.cm754_username = self.config.get("switch", {}).get("username", self.collector.cm754_username)
-        self.collector.cm754_password = self.config.get("switch", {}).get("password", self.collector.cm754_password)
-        if hasattr(self.collector, "cm754_probe"):
-            from services.cm754_probe import CM754Probe
-            self.collector.cm754_probe = CM754Probe(
-                self.collector.cm754_ip,
-                self.collector.cm754_username,
-                self.collector.cm754_password
-            )
-        self.collector.router_ip = self.config.get("router", {}).get("ip", getattr(self.collector, "router_ip", "192.168.50.1"))
-        self.collector.router_username = self.config.get("router", {}).get("username", getattr(self.collector, "router_username", "Nono"))
-        self.collector.router_password = self.config.get("router", {}).get("password", getattr(self.collector, "router_password", "50915133"))
-        if hasattr(self.collector, "router_probe"):
-            from services.asus_router_probe import AsusRouterProbe
-            self.collector.router_probe = AsusRouterProbe(
-                self.collector.router_ip,
-                self.collector.router_username,
-                self.collector.router_password
-            )
-        if hasattr(self, "night_mode"):
-            self.night_mode.reload_from_config(self.config)
+        """從加密 SQLite 重載設定並即時更新所有驅動與監聽器"""
+        self.config = build_runtime_config(self.db, self.config)
+        self.gpio = GPIOController(self.config.get("gpio", {}))
+        self.collector.reload_drivers(self.config)
+        self.pihole = PiHoleService(self.config)
+        self.tailscale = TailscaleService(self.config)
+        self.ha = HomeAssistantService(self.config)
+        self.alerts.ha_service = self.ha
+        self.night_mode.gpio = self.gpio
+        self.night_mode.reload_from_config(self.config)
+
+    async def approve_pending_device(self, dev_id: str, overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """管理員核准待配對節點：檢查版本節點上限、產生專屬 Agent Token 並透過 HTTP 綁定"""
+        overrides = overrides or {}
+        lic = self.get_license_status()
+        current_devs = await self.registry.get_all_devices()
+        if len(current_devs) >= lic["node_limit"]:
+            raise ValueError(f"Community 社群版最多支援 {lic['node_limit']} 台設備，請升級 Pro 版解鎖無限節點。")
+
+        pending_list = await self.registry.list_pending()
+        p_item = next((p for p in pending_list if p["id"] == dev_id), None)
+        if not p_item and not overrides.get("ip"):
+            raise KeyError(f"找不到待核准設備: {dev_id}")
+
+        base = p_item or {}
+        agent_token = self.db.security.generate_agent_token()
+        ip = overrides.get("ip") or base.get("ip")
+        port = int(overrides.get("port") or base.get("port") or 9100)
+
+        # 嘗試主動將專屬 Token 綁定至遠端 Agent
+        paired_remote = False
+        try:
+            async with httpx.AsyncClient(timeout=2.5) as client:
+                resp = await client.post(f"http://{ip}:{port}/api/pair", json={"agent_token": agent_token})
+                paired_remote = resp.status_code == 200
+        except Exception:
+            pass
+
+        dev_record = {
+            "id": dev_id,
+            "rack_id": overrides.get("rack_id", "default"),
+            "name": overrides.get("name") or base.get("name", dev_id),
+            "hostname": base.get("hostname", ""),
+            "category": overrides.get("category") or ("算力" if "gpu" in (base.get("capabilities") or []) else "節點"),
+            "type": overrides.get("type") or base.get("type", "universal_agent"),
+            "driver": overrides.get("driver", "agent"),
+            "ip": ip,
+            "port": port,
+            "mac": overrides.get("mac") or base.get("mac", ""),
+            "gpio_pin": overrides.get("gpio_pin"),
+            "ssh_user": overrides.get("ssh_user", "root"),
+            "ssh_pass": overrides.get("ssh_pass", ""),
+            "agent_token": agent_token,
+            "paired": 1,
+        }
+        self.db.upsert_device(dev_record)
+        self.reload_config()
+        await self.registry.register(dev_record, trusted=True)
+        return {"status": "approved", "device_id": dev_id, "remote_token_bound": paired_remote}
 
     async def start(self):
-        """啟動所有背景監聽任務 (UDP 廣播監聽與週期性數據採集)"""
         if self._running:
             return
         self._running = True
-        logger.info("啟動機架監聽核心 (RackListener)...")
+        logger.info("啟動機架監聽核心 (RackListener v2.0)...")
 
-        # 1. 註冊種子設備
         for dev in self.config.get("devices", []):
-            await self.registry.register(dev)
+            await self.registry.register(dev, trusted=True)
 
-        # 2. 啟動 UDP 廣播監聽 (9102 端口)
         udp_task = asyncio.create_task(self.discovery.start_udp_listener())
         self._tasks.append(udp_task)
 
-        # 3. 啟動週期性採集輪詢任務
         poll_task = asyncio.create_task(self._poll_loop())
         self._tasks.append(poll_task)
 
-        logger.info("✓ UDP 設備發現監聽器與指標採集輪詢已成功啟動！")
+        logger.info("✓ UDP 安全配對發現器、指標採集、省電時序與告警引擎已啟動！")
 
     async def _poll_loop(self):
-        """背景定時輪詢監聽所有機架節點、交換機與服務"""
         interval = self.config.get("server", {}).get("refresh_interval", 2.0)
         while self._running:
             try:
-                snapshot = await self.collector.collect_all()
-                snapshot["night_mode"] = self.night_mode.get_status(snapshot.get("nodes"))
+                snapshot = await self._build_enriched_snapshot()
                 self._latest_snapshot = snapshot
                 await self.night_mode.check_schedule(snapshot.get("nodes"))
+                self.energy.maybe_record_sample(snapshot)
+                lic = self.get_license_status()
+                await self.alerts.evaluate_snapshot(snapshot, allow_external_push=lic["features"]["active_push_alerts"])
             except Exception as e:
                 logger.error(f"監聽採集輪詢異常: {e}")
             await asyncio.sleep(interval)
 
+    async def _build_enriched_snapshot(self) -> Dict[str, Any]:
+        snapshot = await self.collector.collect_all()
+        snapshot["night_mode"] = self.night_mode.get_status(snapshot.get("nodes"))
+        snapshot["pending_devices"] = await self.registry.list_pending()
+        snapshot["racks"] = self.db.list_racks()
+        snapshot["energy_live"] = self.energy.estimate_rack_watts(
+            snapshot.get("nodes"),
+            night_active=bool(snapshot["night_mode"].get("active")),
+        )
+        unack = [e for e in self.alerts.list_events(15) if not e.get("acknowledged")]
+        snapshot["active_alerts_count"] = len(unack)
+        return snapshot
+
     async def get_latest_snapshot(self) -> Dict[str, Any]:
-        """獲取最新快照 (若無快照則立即採集一次)"""
         if self._latest_snapshot:
             self._latest_snapshot["night_mode"] = self.night_mode.get_status(self._latest_snapshot.get("nodes"))
+            self._latest_snapshot["pending_devices"] = await self.registry.list_pending()
+            self._latest_snapshot["racks"] = self.db.list_racks()
             return self._latest_snapshot
-        snap = await self.collector.collect_all()
-        snap["night_mode"] = self.night_mode.get_status(snap.get("nodes"))
-        return snap
+        self._latest_snapshot = await self._build_enriched_snapshot()
+        return self._latest_snapshot
 
     async def scan_subnet(self, subnet_prefix: str = "192.168.50", port: int = 9100):
-        """觸發主動式局域網網段掃描探測"""
-        await self.discovery.scan_subnet(subnet_prefix=subnet_prefix, port=port)
+        return await self.discovery.scan_subnet(subnet_prefix=subnet_prefix, port=port)
 
     async def execute_control(self, device_id: str, action: str, payload: dict = None) -> dict:
-        """執行硬體電源控制 (GPIO 繼電器) 或轉發至受控節點 Agent 執行"""
+        """執行硬體電源控制 (GPIO 繼電器) 或附帶 X-Rack-Agent-Token 簽章轉發至受控節點"""
         payload = payload or {}
 
         if action == "power_short_press":
@@ -146,53 +203,44 @@ class RackListener:
             ok = self.gpio.long_power_press(device_id)
             return {"status": "success" if ok else "failed", "action": "power_long_press"}
 
-        device = await self.registry.get_device(device_id)
+        device = self.db.get_device(device_id, include_secrets=True) or await self.registry.get_device(device_id)
         if not device:
             raise KeyError(f"設備 {device_id} 不存在")
 
         ip = device.get("ip")
         port = device.get("port", 9100)
         url_base = f"http://{ip}:{port}"
+        headers = {}
+        if device.get("agent_token"):
+            headers["X-Rack-Agent-Token"] = device["agent_token"]
 
         async with httpx.AsyncClient() as client:
             if action == "reboot":
-                r = await client.post(f"{url_base}/api/reboot", timeout=3.0)
-                return r.json()
+                r = await client.post(f"{url_base}/api/reboot", headers=headers, timeout=3.0)
             elif action == "poweroff":
-                r = await client.post(f"{url_base}/api/poweroff", timeout=3.0)
-                return r.json()
+                r = await client.post(f"{url_base}/api/poweroff", headers=headers, timeout=3.0)
             elif action == "suspend":
-                r = await client.post(f"{url_base}/api/suspend", timeout=3.0)
-                return r.json()
+                r = await client.post(f"{url_base}/api/suspend", headers=headers, timeout=3.0)
             elif action == "power_mode":
                 mode_id = payload.get("mode_id", 0)
-                r = await client.post(f"{url_base}/api/power-mode/{mode_id}", timeout=5.0)
-                return r.json()
+                r = await client.post(f"{url_base}/api/power-mode/{mode_id}", headers=headers, timeout=5.0)
             else:
                 raise ValueError(f"不支援的操作: {action}")
 
+            if r.status_code >= 400:
+                raise RuntimeError(f"Agent 回應錯誤 ({r.status_code}): {r.text}")
+            return r.json()
+
     async def stop(self):
-        """停止所有監聽任務"""
         self._running = False
         for t in self._tasks:
             t.cancel()
         self._tasks.clear()
-        logger.info("已停止機架監聽核心。")
 
     async def run_forever(self):
-        """獨立守護行程運行入口"""
         await self.start()
         try:
             while self._running:
                 await asyncio.sleep(1)
         except (asyncio.CancelledError, KeyboardInterrupt):
             await self.stop()
-
-if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    print("🚀 啟動獨立機架監聽採集守護程式 (Rack Master Listener Daemon)...")
-    listener = RackListener()
-    try:
-        asyncio.run(listener.run_forever())
-    except KeyboardInterrupt:
-        print("\n已安全退出監聽守護行程。")

@@ -15,6 +15,18 @@ env/
 venv/
 ENV/
 
+# Rack Master v2.0 runtime encrypted vault (never commit!)
+master/data/
+*.db
+*.db-shm
+*.db-wal
+*.key
+rackmaster-data/
+
+# Frontend build dependencies
+frontend/node_modules/
+frontend/.vite/
+
 # Temporary debug & capture scripts
 capture_*.py
 check_*.py
@@ -32,6 +44,7 @@ test_settings_api.py
 take_final_shot.py
 create_long_token.py
 ha_long_token.txt
+scripts/
 
 # Media and screenshots
 *.png
@@ -43,3 +56,4 @@ ha_long_token.txt
 Thumbs.db
 .vscode/
 .idea/
+*.log

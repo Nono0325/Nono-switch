@@ -1,0 +1,10 @@
+services:
+  rack-master:
+    build: .
+    container_name: rack-master
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./rackmaster-data:/app/master/data
+    environment:
+      - TZ=Asia/Taipei

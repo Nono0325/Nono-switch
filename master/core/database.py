@@ -1,0 +1,502 @@
+# ==============================================================================
+#  Rack Master v2.0 - SQLite 加密儲存與時序資料庫核心 (Database & Schema Manager)
+# ==============================================================================
+
+import os
+import json
+import time
+import sqlite3
+import threading
+from typing import Dict, Any, List, Optional
+
+from core.security import SecurityManager
+
+
+class DatabaseManager:
+    """統一管理 SQLite 資料庫 (管理員、多機櫃、加密設備憑證、待配對節點、功耗時序、告警與 OTA 紀錄)"""
+
+    def __init__(self, data_dir: str, security: Optional[SecurityManager] = None):
+        self.data_dir = data_dir
+        os.makedirs(self.data_dir, exist_ok=True)
+        self.db_path = os.path.join(self.data_dir, "rackmaster.db")
+        self.security = security or SecurityManager(self.data_dir)
+        self._lock = threading.RLock()
+        self._init_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path, timeout=15.0, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA journal_mode=WAL;")
+        conn.execute("PRAGMA foreign_keys=ON;")
+        return conn
+
+    def _init_schema(self):
+        with self._lock, self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS system_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS users (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT UNIQUE NOT NULL,
+                    password_hash TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'admin',
+                    created_at REAL NOT NULL,
+                    last_login REAL
+                );
+
+                CREATE TABLE IF NOT EXISTS racks (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    location TEXT DEFAULT '',
+                    sort_order INTEGER DEFAULT 0,
+                    created_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS devices (
+                    id TEXT PRIMARY KEY,
+                    rack_id TEXT NOT NULL DEFAULT 'default',
+                    name TEXT NOT NULL,
+                    hostname TEXT DEFAULT '',
+                    category TEXT DEFAULT '節點',
+                    type TEXT DEFAULT 'universal_agent',
+                    driver TEXT DEFAULT 'agent',
+                    ip TEXT NOT NULL,
+                    port INTEGER DEFAULT 9100,
+                    mac TEXT DEFAULT '',
+                    gpio_pin INTEGER,
+                    ssh_user TEXT DEFAULT 'root',
+                    ssh_pass_enc TEXT DEFAULT '',
+                    agent_token_enc TEXT DEFAULT '',
+                    extra_config_enc TEXT DEFAULT '',
+                    paired INTEGER DEFAULT 1,
+                    sort_order INTEGER DEFAULT 0,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS pending_devices (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    hostname TEXT DEFAULT '',
+                    type TEXT DEFAULT 'universal_agent',
+                    ip TEXT NOT NULL,
+                    port INTEGER DEFAULT 9100,
+                    mac TEXT DEFAULT '',
+                    capabilities_json TEXT DEFAULT '[]',
+                    agent_version TEXT DEFAULT '',
+                    first_seen REAL NOT NULL,
+                    last_seen REAL NOT NULL,
+                    status TEXT DEFAULT 'pending'
+                );
+
+                CREATE TABLE IF NOT EXISTS service_configs (
+                    service_key TEXT PRIMARY KEY,
+                    enabled INTEGER DEFAULT 1,
+                    public_json TEXT DEFAULT '{}',
+                    secret_enc TEXT DEFAULT '',
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS energy_samples (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    total_watts REAL NOT NULL,
+                    baseline_watts REAL NOT NULL,
+                    saved_watts REAL NOT NULL,
+                    night_mode_active INTEGER DEFAULT 0,
+                    online_nodes INTEGER DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_energy_ts ON energy_samples(ts);
+
+                CREATE TABLE IF NOT EXISTS notification_channels (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    enabled INTEGER DEFAULT 1,
+                    config_enc TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS alert_rules (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    metric TEXT NOT NULL,
+                    operator TEXT NOT NULL DEFAULT '>',
+                    threshold REAL NOT NULL,
+                    cooldown_secs INTEGER DEFAULT 300,
+                    trigger_ha_fan INTEGER DEFAULT 0,
+                    ha_fan_entity TEXT DEFAULT '',
+                    enabled INTEGER DEFAULT 1
+                );
+
+                CREATE TABLE IF NOT EXISTS alert_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    severity TEXT NOT NULL,
+                    device_id TEXT DEFAULT '',
+                    rule_id TEXT DEFAULT '',
+                    title TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    notified INTEGER DEFAULT 0,
+                    acknowledged INTEGER DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_alerts_ts ON alert_events(ts DESC);
+
+                CREATE TABLE IF NOT EXISTS ai_deployments (
+                    id TEXT PRIMARY KEY,
+                    app_id TEXT NOT NULL,
+                    target_device_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    url TEXT DEFAULT '',
+                    config_json TEXT DEFAULT '{}',
+                    logs_text TEXT DEFAULT '',
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS ota_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    target_id TEXT NOT NULL,
+                    from_version TEXT DEFAULT '',
+                    to_version TEXT DEFAULT '',
+                    status TEXT NOT NULL,
+                    rollback_performed INTEGER DEFAULT 0,
+                    detail TEXT DEFAULT ''
+                );
+                """
+            )
+            # Ensure default rack exists
+            cur = conn.execute("SELECT COUNT(*) AS c FROM racks")
+            if cur.fetchone()["c"] == 0:
+                conn.execute(
+                    "INSERT INTO racks (id, name, location, sort_order, created_at) VALUES (?, ?, ?, ?, ?)",
+                    ("default", "主機櫃 (Main Rack)", "機房 / 書房", 0, time.time()),
+                )
+            # Ensure default alert rules exist
+            cur_rules = conn.execute("SELECT COUNT(*) AS c FROM alert_rules")
+            if cur_rules.fetchone()["c"] == 0:
+                default_rules = [
+                    ("disk_temp_high", "NAS 硬碟溫度過高告警", "disk_temp_c", ">", 52.0, 300, 1, "switch.rack_exhaust_fan", 1),
+                    ("node_temp_high", "運算節點核心過熱告警", "node_temp_c", ">", 78.0, 300, 1, "switch.rack_exhaust_fan", 1),
+                    ("smart_unhealthy", "硬碟 SMART 健康異常", "smart_failed", ">=", 1.0, 600, 0, "", 1),
+                    ("node_offline", "關鍵節點異常離線", "node_offline_secs", ">", 90.0, 600, 0, "", 1),
+                ]
+                conn.executemany(
+                    """INSERT INTO alert_rules
+                       (id, name, metric, operator, threshold, cooldown_secs, trigger_ha_fan, ha_fan_entity, enabled)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    default_rules,
+                )
+
+    # ------------------------------------------------------------------
+    # System Meta Helpers
+    # ------------------------------------------------------------------
+    def get_meta(self, key: str, default: Optional[str] = None) -> Optional[str]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT value FROM system_meta WHERE key = ?", (key,)).fetchone()
+            return row["value"] if row else default
+
+    def set_meta(self, key: str, value: Any):
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """INSERT INTO system_meta (key, value, updated_at)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
+                (key, str(value), time.time()),
+            )
+
+    def is_setup_completed(self) -> bool:
+        return self.get_meta("setup_completed", "false") == "true"
+
+    # ------------------------------------------------------------------
+    # Users & Auth
+    # ------------------------------------------------------------------
+    def count_users(self) -> int:
+        with self._lock, self._connect() as conn:
+            return int(conn.execute("SELECT COUNT(*) AS c FROM users").fetchone()["c"])
+
+    def upsert_user(self, username: str, password: str, role: str = "admin"):
+        pw_hash = self.security.hash_password(password)
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """INSERT INTO users (username, password_hash, role, created_at)
+                   VALUES (?, ?, ?, ?)
+                   ON CONFLICT(username) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role""",
+                (username.strip(), pw_hash, role, now),
+            )
+
+    def authenticate_user(self, username: str, password: str) -> Optional[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM users WHERE username = ?", (username.strip(),)).fetchone()
+            if not row:
+                return None
+            if not self.security.verify_password(password, row["password_hash"]):
+                return None
+            conn.execute("UPDATE users SET last_login = ? WHERE id = ?", (time.time(), row["id"]))
+            return {"id": row["id"], "username": row["username"], "role": row["role"]}
+
+    def list_users(self) -> List[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT id, username, role, created_at, last_login FROM users ORDER BY id").fetchall()
+            return [dict(r) for r in rows]
+
+    # ------------------------------------------------------------------
+    # Racks (Multi-Rack Support)
+    # ------------------------------------------------------------------
+    def list_racks(self) -> List[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM racks ORDER BY sort_order, created_at").fetchall()
+            return [dict(r) for r in rows]
+
+    def upsert_rack(self, rack_id: str, name: str, location: str = "", sort_order: int = 0):
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """INSERT INTO racks (id, name, location, sort_order, created_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET name = excluded.name, location = excluded.location, sort_order = excluded.sort_order""",
+                (rack_id, name, location, sort_order, time.time()),
+            )
+
+    def delete_rack(self, rack_id: str):
+        if rack_id == "default":
+            raise ValueError("預設主機櫃不可刪除")
+        with self._lock, self._connect() as conn:
+            conn.execute("UPDATE devices SET rack_id = 'default' WHERE rack_id = ?", (rack_id,))
+            conn.execute("DELETE FROM racks WHERE id = ?", (rack_id,))
+
+    # ------------------------------------------------------------------
+    # Devices (Encrypted Credentials Vault)
+    # ------------------------------------------------------------------
+    def upsert_device(self, dev: Dict[str, Any]):
+        dev_id = dev["id"]
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            existing = conn.execute("SELECT * FROM devices WHERE id = ?", (dev_id,)).fetchone()
+            ssh_pass_raw = dev.get("ssh_pass")
+            if ssh_pass_raw is None and existing:
+                ssh_pass_enc = existing["ssh_pass_enc"]
+            elif ssh_pass_raw == "********" and existing:
+                ssh_pass_enc = existing["ssh_pass_enc"]
+            else:
+                ssh_pass_enc = self.security.encrypt_secret(ssh_pass_raw or "")
+
+            agent_token_raw = dev.get("agent_token")
+            if agent_token_raw is None and existing:
+                agent_token_enc = existing["agent_token_enc"]
+            else:
+                agent_token_enc = self.security.encrypt_secret(agent_token_raw or "")
+
+            extra_cfg = dev.get("extra_config")
+            if extra_cfg is None and existing:
+                extra_enc = existing["extra_config_enc"]
+            else:
+                extra_enc = self.security.encrypt_json(extra_cfg or {})
+
+            sort_order = dev.get("sort_order")
+            if sort_order is None:
+                if existing:
+                    sort_order = existing["sort_order"]
+                else:
+                    max_row = conn.execute("SELECT COALESCE(MAX(sort_order), -1) AS m FROM devices").fetchone()
+                    sort_order = int(max_row["m"]) + 1
+
+            conn.execute(
+                """INSERT INTO devices
+                   (id, rack_id, name, hostname, category, type, driver, ip, port, mac, gpio_pin,
+                    ssh_user, ssh_pass_enc, agent_token_enc, extra_config_enc, paired, sort_order, updated_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT(id) DO UPDATE SET
+                    rack_id = excluded.rack_id,
+                    name = excluded.name,
+                    hostname = excluded.hostname,
+                    category = excluded.category,
+                    type = excluded.type,
+                    driver = excluded.driver,
+                    ip = excluded.ip,
+                    port = excluded.port,
+                    mac = CASE WHEN excluded.mac != '' THEN excluded.mac ELSE devices.mac END,
+                    gpio_pin = COALESCE(excluded.gpio_pin, devices.gpio_pin),
+                    ssh_user = excluded.ssh_user,
+                    ssh_pass_enc = excluded.ssh_pass_enc,
+                    agent_token_enc = excluded.agent_token_enc,
+                    extra_config_enc = excluded.extra_config_enc,
+                    paired = excluded.paired,
+                    sort_order = excluded.sort_order,
+                    updated_at = excluded.updated_at""",
+                (
+                    dev_id,
+                    dev.get("rack_id", existing["rack_id"] if existing else "default"),
+                    dev.get("name", dev_id),
+                    dev.get("hostname", existing["hostname"] if existing else ""),
+                    dev.get("category", existing["category"] if existing else "節點"),
+                    dev.get("type", existing["type"] if existing else "universal_agent"),
+                    dev.get("driver", existing["driver"] if existing else "agent"),
+                    dev.get("ip", "127.0.0.1"),
+                    int(dev.get("port", existing["port"] if existing else 9100)),
+                    dev.get("mac", existing["mac"] if existing else ""),
+                    dev.get("gpio_pin", existing["gpio_pin"] if existing else None),
+                    dev.get("ssh_user", existing["ssh_user"] if existing else "root"),
+                    ssh_pass_enc,
+                    agent_token_enc,
+                    extra_enc,
+                    int(dev.get("paired", existing["paired"] if existing else 1)),
+                    int(sort_order),
+                    now,
+                ),
+            )
+            conn.execute("DELETE FROM pending_devices WHERE id = ? OR ip = ?", (dev_id, dev.get("ip", "")))
+
+    def list_devices(self, include_secrets: bool = False) -> List[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute("SELECT * FROM devices ORDER BY sort_order ASC, updated_at ASC").fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                ssh_pass = self.security.decrypt_secret(d.pop("ssh_pass_enc", ""))
+                agent_token = self.security.decrypt_secret(d.pop("agent_token_enc", ""))
+                extra_cfg = self.security.decrypt_json(d.pop("extra_config_enc", ""))
+                if include_secrets:
+                    d["ssh_pass"] = ssh_pass
+                    d["agent_token"] = agent_token
+                    d["extra_config"] = extra_cfg
+                else:
+                    d["has_ssh_pass"] = bool(ssh_pass)
+                    d["has_agent_token"] = bool(agent_token)
+                    # Mask secret fields in extra_config
+                    safe_extra = {
+                        k: ("********" if any(s in k.lower() for s in ["pass", "secret", "token", "community"]) and v else v)
+                        for k, v in extra_cfg.items()
+                    }
+                    d["extra_config"] = safe_extra
+                d["paired"] = bool(d.get("paired", 1))
+                out.append(d)
+            return out
+
+    def get_device(self, dev_id: str, include_secrets: bool = True) -> Optional[Dict[str, Any]]:
+        for d in self.list_devices(include_secrets=include_secrets):
+            if d["id"] == dev_id:
+                return d
+        return None
+
+    def delete_device(self, dev_id: str):
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM devices WHERE id = ?", (dev_id,))
+
+    def reorder_devices(self, order_ids: List[str]):
+        with self._lock, self._connect() as conn:
+            for idx, did in enumerate(order_ids):
+                conn.execute("UPDATE devices SET sort_order = ? WHERE id = ?", (idx, did))
+
+    # ------------------------------------------------------------------
+    # Pending Unapproved Devices (Discovery Pairing Queue)
+    # ------------------------------------------------------------------
+    def record_pending_device(self, info: Dict[str, Any]):
+        dev_id = info.get("id")
+        ip = info.get("ip")
+        if not dev_id or not ip:
+            return
+        now = time.time()
+        caps = json.dumps(info.get("capabilities", []), ensure_ascii=False)
+        with self._lock, self._connect() as conn:
+            # Skip if already paired by id or ip
+            already = conn.execute("SELECT id FROM devices WHERE id = ? OR ip = ?", (dev_id, ip)).fetchone()
+            if already:
+                return
+            existing = conn.execute("SELECT status, first_seen FROM pending_devices WHERE id = ?", (dev_id,)).fetchone()
+            if existing and existing["status"] == "rejected":
+                return
+            first_seen = existing["first_seen"] if existing else now
+            conn.execute(
+                """INSERT INTO pending_devices
+                   (id, name, hostname, type, ip, port, mac, capabilities_json, agent_version, first_seen, last_seen, status)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')
+                   ON CONFLICT(id) DO UPDATE SET
+                    name = excluded.name,
+                    hostname = excluded.hostname,
+                    type = excluded.type,
+                    ip = excluded.ip,
+                    port = excluded.port,
+                    mac = CASE WHEN excluded.mac != '' THEN excluded.mac ELSE pending_devices.mac END,
+                    capabilities_json = excluded.capabilities_json,
+                    agent_version = excluded.agent_version,
+                    last_seen = excluded.last_seen""",
+                (
+                    dev_id,
+                    info.get("name", dev_id),
+                    info.get("hostname", ""),
+                    info.get("type", "universal_agent"),
+                    ip,
+                    int(info.get("port", 9100)),
+                    info.get("mac", ""),
+                    caps,
+                    info.get("agent_version", ""),
+                    first_seen,
+                    now,
+                ),
+            )
+
+    def list_pending_devices(self) -> List[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM pending_devices WHERE status = 'pending' ORDER BY last_seen DESC"
+            ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                try:
+                    d["capabilities"] = json.loads(d.pop("capabilities_json", "[]"))
+                except Exception:
+                    d["capabilities"] = []
+                out.append(d)
+            return out
+
+    def reject_pending_device(self, dev_id: str):
+        with self._lock, self._connect() as conn:
+            conn.execute("UPDATE pending_devices SET status = 'rejected' WHERE id = ?", (dev_id,))
+
+    # ------------------------------------------------------------------
+    # Service Configs (Switch, Router, HA, Pi-hole, Tailscale, NightMode)
+    # ------------------------------------------------------------------
+    def set_service_config(self, service_key: str, enabled: bool, public_cfg: Dict[str, Any], secret_cfg: Dict[str, Any]):
+        with self._lock, self._connect() as conn:
+            existing = conn.execute("SELECT secret_enc FROM service_configs WHERE service_key = ?", (service_key,)).fetchone()
+            merged_secrets = self.security.decrypt_json(existing["secret_enc"]) if existing else {}
+            for k, v in (secret_cfg or {}).items():
+                if v is not None and v != "********":
+                    merged_secrets[k] = v
+            conn.execute(
+                """INSERT INTO service_configs (service_key, enabled, public_json, secret_enc, updated_at)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT(service_key) DO UPDATE SET
+                    enabled = excluded.enabled,
+                    public_json = excluded.public_json,
+                    secret_enc = excluded.secret_enc,
+                    updated_at = excluded.updated_at""",
+                (
+                    service_key,
+                    1 if enabled else 0,
+                    json.dumps(public_cfg or {}, ensure_ascii=False),
+                    self.security.encrypt_json(merged_secrets),
+                    time.time(),
+                ),
+            )
+
+    def get_service_config(self, service_key: str, include_secrets: bool = True) -> Dict[str, Any]:
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT * FROM service_configs WHERE service_key = ?", (service_key,)).fetchone()
+            if not row:
+                return {}
+            pub = json.loads(row["public_json"] or "{}")
+            sec = self.security.decrypt_json(row["secret_enc"])
+            merged = {"enabled": bool(row["enabled"]), **pub}
+            if include_secrets:
+                merged.update(sec)
+            else:
+                for k, v in sec.items():
+                    merged[k] = "********" if v else ""
+            return merged

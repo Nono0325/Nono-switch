@@ -1,59 +1,63 @@
 # ==============================================================================
-#  Rack Master - 伺服器模組 (Web Server & REST / WebSocket API)
-#  職責:
-#    1. FastAPI 應用實例與 CORS 中間件
-#    2. HTTP RESTful 路由 (設備、服務、控制、設定、遠端桌面與系統維護)
-#    3. 即時 WebSocket 連線 (機架健康數據即時推播、Web SSH 終端機)
-#    4. 前端單頁視覺化儀表板託管 (Vue 3 + Tailwind + xterm.js)
+#  Rack Master v2.0 - 產品級伺服器模組 (FastAPI, Auth Vault, Plugins, AI & OTA)
 # ==============================================================================
 
 import os
-import sys
 import subprocess
 import platform
 import logging
 import asyncio
-import yaml
 from typing import Optional
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query, Request
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, JSONResponse
 import uvicorn
 
 from listener import RackListener
+from plugins.registry import PluginRegistry
+from core.licensing import LicenseManager
 from services.ssh_bridge import SSHWebBridge
 from services.homeassistant_service import HomeAssistantService
 from services.pihole_service import PiHoleService
 
 logger = logging.getLogger("RackMaster.Server")
 
-CONFIG_PATH = os.path.join(os.path.dirname(__file__), "config.yaml")
+SESSION_COOKIE = "rm_session"
+PUBLIC_API_PATHS = {
+    "/api/health",
+    "/api/setup/status",
+    "/api/auth/login",
+    "/api/auth/logout",
+}
 
-def save_config(new_config: dict, config_path: str = CONFIG_PATH):
-    cfg_copy = dict(new_config)
-    if "devices" in cfg_copy:
-        cleaned_devices = []
-        for d in cfg_copy["devices"]:
-            dev_clean = {
-                k: v for k, v in dict(d).items()
-                if k not in ["last_seen", "online", "metrics"]
-            }
-            cleaned_devices.append(dev_clean)
-        cfg_copy["devices"] = cleaned_devices
 
-    with open(config_path, "w", encoding="utf-8") as f:
-        yaml.safe_dump(cfg_copy, f, allow_unicode=True, sort_keys=False)
+def _extract_jwt_from_request(request: Request) -> Optional[str]:
+    cookie_tok = request.cookies.get(SESSION_COOKIE)
+    if cookie_tok:
+        return cookie_tok
+    auth_hdr = request.headers.get("Authorization", "")
+    if auth_hdr.lower().startswith("bearer "):
+        return auth_hdr[7:].strip()
+    return request.query_params.get("token")
+
+
+def _extract_jwt_from_ws(websocket: WebSocket) -> Optional[str]:
+    cookie_tok = websocket.cookies.get(SESSION_COOKIE)
+    if cookie_tok:
+        return cookie_tok
+    return websocket.query_params.get("token")
+
 
 def create_app(listener: Optional[RackListener] = None) -> FastAPI:
-    """工廠函數：建立並裝配 Rack Master 伺服器應用實例"""
+    """工廠函數：建立並裝配 Rack Master v2.0 伺服器應用實例"""
     if listener is None:
         listener = RackListener()
 
     app = FastAPI(
-        title="Rack Master | Server & API Hub",
-        description="機架集中控制與視覺化伺服器",
-        version="2.0.0"
+        title="Rack Master v2.0 | Open-Core Edge AI & Rack OS",
+        description="軟硬整合機架中控、安全配對、邊緣 AI 市集與省電告警平台",
+        version="2.0.0",
     )
 
     app.add_middleware(
@@ -65,9 +69,25 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     )
 
     @app.middleware("http")
-    async def disable_html_cache(request, call_next):
-        response = await call_next(request)
+    async def security_and_cache_middleware(request: Request, call_next):
         path = request.url.path
+
+        # API 資安閘道：保護所有非公開 /api/* 端點
+        if path.startswith("/api/") and path not in PUBLIC_API_PATHS:
+            # 僅當尚未完成首次開機設定時，開放 setup 掃描與完成端點
+            if path in ("/api/setup/scan-lan", "/api/setup/complete") and not listener.db.is_setup_completed():
+                pass
+            else:
+                jwt_tok = _extract_jwt_from_request(request)
+                claims = listener.db.security.verify_jwt(jwt_tok)
+                if not claims:
+                    return JSONResponse(
+                        status_code=401,
+                        content={"detail": "未登入或登入憑證已過期，請重新登入", "setup_completed": listener.db.is_setup_completed()},
+                    )
+                request.state.user = claims
+
+        response = await call_next(request)
         if path == "/" or path.endswith(".html"):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             response.headers["Pragma"] = "no-cache"
@@ -77,7 +97,6 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     app.state.listener = listener
     app.state.config = listener.config
 
-    # --- 生命週期事件 ---
     @app.on_event("startup")
     async def on_startup():
         await listener.start()
@@ -86,29 +105,250 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     async def on_shutdown():
         await listener.stop()
 
-    # --- 設備與狀態 API ---
+    # ==========================================================================
+    # 1. 健康檢查、首次開機設定精靈 (Onboarding Wizard) 與登入驗證 API
+    # ==========================================================================
+    @app.get("/api/health")
+    def api_health():
+        return {"ok": True, "version": listener.ota.get_local_version(), "setup_completed": listener.db.is_setup_completed()}
+
+    @app.get("/api/setup/status")
+    def get_setup_status():
+        lic = listener.get_license_status()
+        return {
+            "setup_completed": listener.db.is_setup_completed(),
+            "has_users": listener.db.count_users() > 0,
+            "rack_name": listener.db.get_meta("rack_name", "Rack Master 智慧機櫃"),
+            "electricity_rate_twd": float(listener.db.get_meta("electricity_rate_twd", "3.5") or 3.5),
+            "currency": listener.db.get_meta("currency", "TWD"),
+            "version": listener.ota.get_local_version(),
+            "edition": lic["edition"],
+            "edition_label": lic["edition_label"],
+        }
+
+    @app.post("/api/setup/scan-lan")
+    async def setup_scan_lan(payload: dict = None):
+        payload = payload or {}
+        subnet = payload.get("subnet", "192.168.50")
+        found = await listener.scan_subnet(subnet_prefix=subnet, port=9100)
+        pending = await listener.registry.list_pending()
+        return {"status": "completed", "subnet": subnet, "discovered": found, "pending": pending}
+
+    @app.post("/api/setup/complete")
+    async def complete_onboarding(payload: dict, response: Response):
+        if listener.db.is_setup_completed():
+            raise HTTPException(status_code=403, detail="系統已完成初始化設定，禁止重複執行開機精靈")
+
+        username = (payload.get("username") or "").strip()
+        password = payload.get("password") or ""
+        if len(username) < 2 or len(password) < 6:
+            raise HTTPException(status_code=400, detail="管理員帳號至少 2 字元，密碼至少 6 字元")
+
+        rack_name = (payload.get("rack_name") or "Rack Master 主機櫃").strip()
+        rate = float(payload.get("electricity_rate_twd") or 3.5)
+        license_key = (payload.get("license_key") or "").strip()
+
+        listener.db.upsert_user(username, password, role="admin")
+        listener.db.set_meta("rack_name", rack_name)
+        listener.db.set_meta("electricity_rate_twd", str(rate))
+        listener.db.upsert_rack("default", rack_name, payload.get("location", "機房"), 0)
+
+        if license_key:
+            lic_check = LicenseManager.verify_license_key(license_key)
+            if lic_check.get("valid"):
+                listener.db.set_meta("license_key", license_key)
+
+        # 建立主控節點紀錄
+        listener.db.upsert_device({
+            "id": "master_pi",
+            "rack_id": "default",
+            "name": f"{rack_name} - Controller",
+            "category": "中控",
+            "type": "master",
+            "driver": "master",
+            "ip": "127.0.0.1",
+            "port": 8080,
+            "paired": 1,
+            "sort_order": 0,
+        })
+
+        # 核准精靈中勾選的新設備
+        for dev_id in (payload.get("approve_device_ids") or []):
+            try:
+                await listener.approve_pending_device(dev_id)
+            except Exception as e:
+                logger.warning(f"開機精靈核准節點 {dev_id} 略過: {e}")
+
+        listener.db.set_meta("setup_completed", "true")
+        listener.reload_config()
+
+        token = listener.db.security.issue_jwt(username, role="admin")
+        response.set_cookie(key=SESSION_COOKIE, value=token, httponly=True, samesite="lax", max_age=86400 * 7)
+        return {
+            "status": "completed",
+            "access_token": token,
+            "user": {"username": username, "role": "admin"},
+            "license": listener.get_license_status(),
+        }
+
+    @app.post("/api/auth/login")
+    def auth_login(payload: dict, response: Response):
+        username = (payload.get("username") or "").strip()
+        password = payload.get("password") or ""
+        user = listener.db.authenticate_user(username, password)
+        if not user:
+            raise HTTPException(status_code=401, detail="帳號或密碼錯誤")
+        token = listener.db.security.issue_jwt(user["username"], role=user["role"])
+        response.set_cookie(key=SESSION_COOKIE, value=token, httponly=True, samesite="lax", max_age=86400 * 7)
+        return {
+            "status": "authenticated",
+            "access_token": token,
+            "user": user,
+            "license": listener.get_license_status(),
+            "rack_name": listener.db.get_meta("rack_name", "Rack Master 智慧機櫃"),
+        }
+
+    @app.post("/api/auth/logout")
+    def auth_logout(response: Response):
+        response.delete_cookie(SESSION_COOKIE)
+        return {"status": "logged_out"}
+
+    @app.get("/api/auth/me")
+    def auth_me(request: Request):
+        claims = getattr(request.state, "user", None) or {}
+        return {
+            "user": {"username": claims.get("sub", ""), "role": claims.get("role", "admin")},
+            "license": listener.get_license_status(),
+            "rack_name": listener.db.get_meta("rack_name", "Rack Master 智慧機櫃"),
+        }
+
+    @app.post("/api/auth/change-password")
+    def auth_change_password(payload: dict, request: Request):
+        claims = getattr(request.state, "user", {})
+        username = claims.get("sub")
+        old_pw = payload.get("old_password", "")
+        new_pw = payload.get("new_password", "")
+        if len(new_pw) < 6:
+            raise HTTPException(status_code=400, detail="新密碼長度至少需 6 字元")
+        if not listener.db.authenticate_user(username, old_pw):
+            raise HTTPException(status_code=401, detail="目前密碼驗證失敗")
+        listener.db.upsert_user(username, new_pw, role=claims.get("role", "admin"))
+        return {"status": "success", "message": "管理員密碼已安全更新"}
+
+    # ==========================================================================
+    # 2. Open-Core 商業授權管理 API (Community vs. Pro)
+    # ==========================================================================
+    @app.get("/api/license/status")
+    def get_license():
+        return listener.get_license_status()
+
+    @app.post("/api/license/activate")
+    def activate_license(payload: dict):
+        key = (payload.get("license_key") or "").strip()
+        if payload.get("mode") == "community":
+            listener.db.set_meta("license_key", "")
+            return {"status": "switched", "license": listener.get_license_status()}
+        if key == "DEMO-PRO" or payload.get("mode") == "pro_demo":
+            key = LicenseManager.generate_pro_license(holder=payload.get("holder", "Rack Master Pro User"))
+        res = LicenseManager.verify_license_key(key)
+        if not res.get("valid"):
+            raise HTTPException(status_code=400, detail=res.get("reason", "無效的授權碼"))
+        listener.db.set_meta("license_key", key)
+        return {"status": "activated", "license_key": key, "license": listener.get_license_status()}
+
+    # ==========================================================================
+    # 3. 節點安全配對 (Pending Approval) 與多機櫃 (Multi-Rack) API
+    # ==========================================================================
+    @app.get("/api/pairing/pending")
+    async def list_pending_nodes():
+        return {"pending": await listener.registry.list_pending()}
+
+    @app.post("/api/pairing/approve/{device_id}")
+    async def approve_node(device_id: str, payload: dict = None):
+        try:
+            return await listener.approve_pending_device(device_id, overrides=payload or {})
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+
+    @app.post("/api/pairing/reject/{device_id}")
+    async def reject_node(device_id: str):
+        await listener.registry.reject_pending(device_id)
+        return {"status": "rejected", "device_id": device_id}
+
+    @app.get("/api/racks")
+    def get_racks():
+        return {"racks": listener.db.list_racks()}
+
+    @app.post("/api/racks")
+    def save_rack(payload: dict):
+        lic = listener.get_license_status()
+        existing_racks = listener.db.list_racks()
+        rack_id = (payload.get("id") or "").strip()
+        if not rack_id:
+            raise HTTPException(status_code=400, detail="缺少機櫃 ID")
+        is_new = all(r["id"] != rack_id for r in existing_racks)
+        if is_new and len(existing_racks) >= 1 and not lic["features"]["unlimited_nodes"]:
+            raise HTTPException(status_code=403, detail="多機櫃分組管理 (Multi-Rack) 為 Pro 專業版專屬功能")
+        listener.db.upsert_rack(rack_id, payload.get("name", rack_id), payload.get("location", ""), int(payload.get("sort_order", len(existing_racks))))
+        return {"status": "success", "racks": listener.db.list_racks()}
+
+    @app.delete("/api/racks/{rack_id}")
+    def remove_rack(rack_id: str):
+        try:
+            listener.db.delete_rack(rack_id)
+            return {"status": "deleted", "racks": listener.db.list_racks()}
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    # ==========================================================================
+    # 4. 通用網通插件目錄與即時連線測試 API
+    # ==========================================================================
+    @app.get("/api/plugins/catalog")
+    def get_plugins_catalog():
+        lic = listener.get_license_status()
+        return {"plugins": PluginRegistry.list_catalog(is_pro=lic["is_pro"])}
+
+    @app.post("/api/plugins/test")
+    async def test_plugin_connection(payload: dict):
+        driver_id = payload.get("driver", "snmp_generic")
+        lic = listener.get_license_status()
+        cat = {p["driver_id"]: p for p in PluginRegistry.list_catalog(is_pro=lic["is_pro"])}
+        if driver_id not in cat:
+            raise HTTPException(status_code=400, detail=f"未知驅動: {driver_id}")
+        if not cat[driver_id]["available"]:
+            raise HTTPException(status_code=403, detail=f"{cat[driver_id]['display_name']} 需啟用 Pro 專業版授權")
+        drv = PluginRegistry.create_driver(driver_id, payload)
+        loop = asyncio.get_running_loop()
+        res = await loop.run_in_executor(None, drv.test_connection)
+        return res
+
+    # ==========================================================================
+    # 5. 既有設備、狀態、控制、夜間模式與外部整合 API (100% 向後相容)
+    # ==========================================================================
     @app.get("/api/devices")
     async def get_devices():
-        devices = await listener.registry.get_all_devices()
-        return {
-            "master": listener.config.get("master"),
-            "devices": devices
-        }
+        devices = listener.db.list_devices(include_secrets=False)
+        if not devices:
+            devices = await listener.registry.get_all_devices()
+        master_pub = listener.db.get_service_config("master", include_secrets=False) or listener.config.get("master")
+        return {"master": master_pub, "devices": devices, "racks": listener.db.list_racks()}
 
     @app.get("/api/status")
     async def get_status_snapshot():
-        return await listener.get_latest_snapshot()
+        snap = await listener.get_latest_snapshot()
+        snap["license"] = listener.get_license_status()
+        snap["rack_name"] = listener.db.get_meta("rack_name", "Rack Master 智慧機櫃")
+        return snap
 
-    # --- Home Assistant 整合 API ---
     @app.get("/api/ha/status")
     async def get_ha_status():
         return await listener.ha.get_status()
 
     @app.post("/api/ha/toggle")
     async def toggle_ha_entity(payload: dict):
-        entity_id = payload.get("entity_id")
-        state = payload.get("state", "toggle")
-        return await listener.ha.toggle_entity(entity_id, state)
+        return await listener.ha.toggle_entity(payload.get("entity_id"), payload.get("state", "toggle"))
 
     @app.get("/api/ha/yaml-sensors", response_class=PlainTextResponse)
     def get_ha_yaml_sensors():
@@ -118,7 +358,6 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     def get_ha_compose():
         return HomeAssistantService.get_docker_compose_template()
 
-    # --- Tailscale 穿透 API ---
     @app.get("/api/tailscale/status")
     async def get_tailscale_status():
         return await listener.tailscale.get_status()
@@ -127,7 +366,6 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     async def control_tailscale(action: str, subnet: str = Query("192.168.1.0/24")):
         return await listener.tailscale.control(action=action, params={"subnet": subnet})
 
-    # --- Pi-hole DNS 防護 API ---
     @app.get("/api/pihole/summary")
     async def get_pihole_summary():
         return await listener.pihole.get_summary()
@@ -140,7 +378,6 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     def get_pihole_compose():
         return PiHoleService.get_docker_compose_template()
 
-    # --- 局域網掃描與 NAS 總覽 ---
     @app.post("/api/discovery/scan")
     async def trigger_subnet_scan(subnet: str = Query("192.168.50")):
         asyncio.create_task(listener.scan_subnet(subnet_prefix=subnet, port=9100))
@@ -151,7 +388,6 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         data = await listener.get_latest_snapshot()
         return data.get("nas_overview", {})
 
-    # --- 設備控制 (繼電器或 Agent 轉發) ---
     @app.post("/api/control/{device_id}/{action}")
     async def control_device(device_id: str, action: str, payload: dict = None):
         try:
@@ -163,7 +399,6 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"控制請求失敗: {str(e)}")
 
-    # --- 🌙 夜間模式 (一鍵休眠 / 一鍵喚醒 / 排程設定) API ---
     @app.get("/api/night-mode/status")
     async def get_night_mode_status():
         snap = await listener.get_latest_snapshot()
@@ -177,7 +412,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             strategy=payload.get("strategy"),
             target_ids=payload.get("target_devices"),
             current_nodes=snap.get("nodes"),
-            dry_run=bool(payload.get("dry_run", False))
+            dry_run=bool(payload.get("dry_run", False)),
         )
 
     @app.post("/api/night-mode/wake")
@@ -187,7 +422,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         return await listener.night_mode.wake_all(
             target_ids=payload.get("target_devices"),
             current_nodes=snap.get("nodes"),
-            dry_run=bool(payload.get("dry_run", False))
+            dry_run=bool(payload.get("dry_run", False)),
         )
 
     @app.post("/api/night-mode/settings")
@@ -196,106 +431,69 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         updated = listener.night_mode.update_settings(payload or {})
         return {"status": "success", "night_mode": listener.night_mode.get_status(snap.get("nodes")) or updated}
 
-    # --- 遠端連線 (RDP 下載) ---
     @app.get("/api/remote/rdp/{device_id}")
     async def download_rdp_file(device_id: str):
-        if device_id == "master_pi":
-            host = "192.168.50.105"
-            username = "nono-pi4-4g-02"
-        else:
-            device = await listener.registry.get_device(device_id)
-            if not device:
-                raise HTTPException(status_code=404, detail="設備不存在")
-            host = device.get("ip")
-            username = "root"
-
-        rdp_content = f"""full address:s:{host}:3389
-prompt for credentials:i:1
-administrative session:i:1
-username:s:{username}
-screen mode id:i:2
-use multimon:i:0
-session bpp:i:32
-"""
+        device = listener.db.get_device(device_id, include_secrets=False) or await listener.registry.get_device(device_id)
+        if not device and device_id != "master_pi":
+            raise HTTPException(status_code=404, detail="設備不存在")
+        host = device.get("ip") if device else "192.168.50.105"
+        username = device.get("ssh_user", "root") if device else "nono-pi4-4g-02"
+        rdp_content = (
+            f"full address:s:{host}:3389\nprompt for credentials:i:1\n"
+            f"administrative session:i:1\nusername:s:{username}\nscreen mode id:i:2\nuse multimon:i:0\nsession bpp:i:32\n"
+        )
         return PlainTextResponse(
             content=rdp_content,
             media_type="application/x-rdp",
-            headers={"Content-Disposition": f"attachment; filename=remote-{device_id}.rdp"}
+            headers={"Content-Disposition": f"attachment; filename=remote-{device_id}.rdp"},
         )
 
-    # --- 🤖 邊緣 AI、大模型與智能體整合 API ---
+    # ==========================================================================
+    # 6. 一鍵邊緣 AI 應用市集與推論代理 API
+    # ==========================================================================
     @app.get("/api/ai/status")
-    async def get_ai_status():
-        """取得 Xavier Ollama 推論引擎、Nano Open WebUI 及 OpenClaw 運行狀態與模型清單"""
-        xavier_ip = "192.168.50.253"
-        nano_ip = "192.168.50.229"
+    @app.get("/api/ai/marketplace")
+    async def get_ai_marketplace():
+        snap = await listener.get_latest_snapshot()
+        lic = listener.get_license_status()
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, listener.ai_marketplace.get_live_status, snap.get("nodes"), lic["is_pro"])
 
-        # 1. Xavier Ollama (Port 11435)
-        ollama_status = {"online": False, "models": [], "running": [], "host": f"http://{xavier_ip}:11435"}
+    @app.post("/api/ai/marketplace/deploy")
+    async def deploy_ai_app(payload: dict):
+        app_id = payload.get("app_id")
+        target_id = payload.get("target_device_id")
+        if not app_id or not target_id:
+            raise HTTPException(status_code=400, detail="請指定 app_id 與 target_device_id")
+        lic = listener.get_license_status()
+        if app_id in ("openclaw", "faster_whisper") and not lic["is_pro"]:
+            raise HTTPException(status_code=403, detail="此進階 AI 套件需啟用 Pro 專業版授權")
         try:
-            import urllib.request
-            import json
-            req = urllib.request.Request(f"http://{xavier_ip}:11435/api/tags", headers={"User-Agent": "RackMaster"})
-            with urllib.request.urlopen(req, timeout=2.0) as resp:
-                data = json.loads(resp.read().decode())
-                ollama_status["online"] = True
-                ollama_status["models"] = data.get("models", [])
-            try:
-                ps_req = urllib.request.Request(f"http://{xavier_ip}:11435/api/ps", headers={"User-Agent": "RackMaster"})
-                with urllib.request.urlopen(ps_req, timeout=1.5) as ps_resp:
-                    ps_data = json.loads(ps_resp.read().decode())
-                    ollama_status["running"] = ps_data.get("models", [])
-            except Exception:
-                pass
-        except Exception as e:
-            ollama_status["error"] = str(e)
-
-        # 2. Nano Open WebUI (Port 3000)
-        webui_status = {"online": False, "url": f"http://{nano_ip}:3000"}
-        try:
-            import urllib.request
-            req = urllib.request.Request(f"http://{nano_ip}:3000/", headers={"User-Agent": "RackMaster"})
-            with urllib.request.urlopen(req, timeout=2.0) as resp:
-                if resp.status in [200, 302, 307]:
-                    webui_status["online"] = True
-        except Exception as e:
-            webui_status["error"] = str(e)
-
-        # 3. Nano OpenClaw (Port 18789)
-        openclaw_status = {"online": False, "url": f"http://{nano_ip}:18789/#token=50915133", "token": "50915133"}
-        try:
-            import urllib.request
-            req = urllib.request.Request(f"http://{nano_ip}:18789/", headers={"User-Agent": "RackMaster"})
-            with urllib.request.urlopen(req, timeout=2.0) as resp:
-                if resp.status in [200, 302, 307]:
-                    openclaw_status["online"] = True
-        except Exception as e:
-            openclaw_status["error"] = str(e)
-
-        return {
-            "ollama": ollama_status,
-            "open_webui": webui_status,
-            "openclaw": openclaw_status
-        }
+            return await listener.ai_marketplace.deploy_app(
+                app_id=app_id,
+                target_device_id=target_id,
+                options=payload.get("options") or {},
+                dry_run=bool(payload.get("dry_run", False)),
+            )
+        except (KeyError, ValueError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     @app.post("/api/ai/generate")
     async def ai_generate_proxy(payload: dict):
-        """轉發對話/推論請求給 Xavier Ollama"""
-        xavier_ip = "192.168.50.253"
+        snap = await listener.get_latest_snapshot()
+        xavier_ip = (snap.get("nodes", {}).get("jetson_agx") or {}).get("ip", "192.168.50.253")
         model = payload.get("model", "qwen2.5:1.5b")
         prompt = payload.get("prompt", "你好")
-
         import httpx
         try:
             async with httpx.AsyncClient(timeout=120.0) as client:
                 resp = await client.post(
                     f"http://{xavier_ip}:11435/api/generate",
-                    json={"model": model, "prompt": prompt, "stream": False}
+                    json={"model": model, "prompt": prompt, "stream": False},
                 )
                 if resp.status_code == 200:
                     return resp.json()
-                else:
-                    raise HTTPException(status_code=resp.status_code, detail=resp.text)
+                raise HTTPException(status_code=resp.status_code, detail=resp.text)
         except HTTPException:
             raise
         except Exception as e:
@@ -303,8 +501,8 @@ session bpp:i:32
 
     @app.post("/api/ai/pull")
     async def ai_pull_proxy(payload: dict):
-        """非同步觸發 Xavier Ollama 下載模型"""
-        xavier_ip = "192.168.50.253"
+        snap = await listener.get_latest_snapshot()
+        xavier_ip = (snap.get("nodes", {}).get("jetson_agx") or {}).get("ip", "192.168.50.253")
         model_name = payload.get("name")
         if not model_name:
             raise HTTPException(status_code=400, detail="請指定模型名稱")
@@ -313,119 +511,219 @@ session bpp:i:32
             import httpx
             try:
                 async with httpx.AsyncClient(timeout=600.0) as client:
-                    await client.post(
-                        f"http://{xavier_ip}:11435/api/pull",
-                        json={"name": model_name, "stream": False}
-                    )
+                    await client.post(f"http://{xavier_ip}:11435/api/pull", json={"name": model_name, "stream": False})
             except Exception as e:
                 logger.error(f"Failed to pull model {model_name}: {e}")
 
         asyncio.create_task(_do_pull())
-        return {"status": "pulling", "model": model_name, "message": f"模型 {model_name} 已開始在 Xavier 背景下載中"}
+        return {"status": "pulling", "model": model_name, "message": f"模型 {model_name} 已開始在 {xavier_ip} 背景下載中"}
 
-    # --- 即時 WebSocket 推播 ---
+    # ==========================================================================
+    # 7. 省電電費儀表板、SMART 主動推播告警與全機櫃批量 OTA 更新 API
+    # ==========================================================================
+    @app.get("/api/energy/report")
+    async def get_energy_report(days: int = Query(30)):
+        snap = await listener.get_latest_snapshot()
+        report = listener.energy.get_report(live_snapshot=snap, days=days)
+        lic = listener.get_license_status()
+        report["pro_unlocked"] = lic["features"]["energy_cost_analytics"]
+        return report
+
+    @app.post("/api/energy/settings")
+    def save_energy_settings(payload: dict):
+        if "electricity_rate_twd" in payload:
+            listener.db.set_meta("electricity_rate_twd", str(float(payload["electricity_rate_twd"])))
+        if "currency" in payload:
+            listener.db.set_meta("currency", str(payload["currency"]))
+        if "rack_name" in payload:
+            listener.db.set_meta("rack_name", str(payload["rack_name"]))
+        return {"status": "success", "electricity_rate_twd": float(listener.db.get_meta("electricity_rate_twd", "3.5"))}
+
+    @app.get("/api/alerts/overview")
+    def get_alerts_overview():
+        lic = listener.get_license_status()
+        return {
+            "pro_unlocked": lic["features"]["active_push_alerts"],
+            "rules": listener.alerts.list_rules(),
+            "channels": listener.alerts.list_channels(include_secrets=False),
+            "events": listener.alerts.list_events(50),
+        }
+
+    @app.post("/api/alerts/channels")
+    def save_alert_channel(payload: dict):
+        lic = listener.get_license_status()
+        if not lic["features"]["active_push_alerts"]:
+            raise HTTPException(status_code=403, detail="外部主動推播通道 (Telegram/LINE/Discord) 為 Pro 專業版專屬功能")
+        cid = listener.alerts.upsert_channel(payload)
+        return {"status": "saved", "id": cid, "channels": listener.alerts.list_channels(include_secrets=False)}
+
+    @app.delete("/api/alerts/channels/{cid}")
+    def delete_alert_channel(cid: str):
+        listener.alerts.delete_channel(cid)
+        return {"status": "deleted", "id": cid}
+
+    @app.post("/api/alerts/channels/{cid}/test")
+    def test_alert_channel(cid: str):
+        try:
+            return listener.alerts.test_channel(cid)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"測試推播失敗: {e}")
+
+    @app.post("/api/alerts/rules/{rule_id}")
+    def save_alert_rule(rule_id: str, payload: dict):
+        listener.alerts.update_rule(rule_id, payload)
+        return {"status": "updated", "rules": listener.alerts.list_rules()}
+
+    @app.post("/api/alerts/acknowledge")
+    def ack_alerts():
+        listener.alerts.acknowledge_all()
+        return {"status": "acknowledged"}
+
+    @app.get("/api/ota/overview")
+    async def get_ota_overview():
+        snap = await listener.get_latest_snapshot()
+        loop = asyncio.get_running_loop()
+        data = await loop.run_in_executor(None, listener.ota.get_fleet_overview, snap.get("nodes"))
+        data["pro_unlocked"] = listener.get_license_status()["features"]["batch_ota_rollback"]
+        return data
+
+    @app.post("/api/ota/upgrade")
+    async def trigger_ota_upgrade(payload: dict = None):
+        payload = payload or {}
+        target_ids = payload.get("target_ids")
+        dry_run = bool(payload.get("dry_run", False))
+        lic = listener.get_license_status()
+        if (not target_ids or len(target_ids) > 1) and not lic["features"]["batch_ota_rollback"]:
+            raise HTTPException(status_code=403, detail="全機櫃一鍵批量 OTA 升級與自動回滾為 Pro 專業版專屬功能")
+        if target_ids and len(target_ids) == 1:
+            res = await listener.ota.upgrade_single_node(target_ids[0], dry_run=dry_run)
+            return {"status": "completed", "results": [res]}
+        return await listener.ota.batch_upgrade(target_ids=target_ids, dry_run=dry_run)
+
+    # ==========================================================================
+    # 8. 受保護的即時 WebSocket 串流與加密憑證庫 Web SSH 橋接
+    # ==========================================================================
     @app.websocket("/ws/rack")
     async def websocket_rack_stream(websocket: WebSocket):
+        claims = listener.db.security.verify_jwt(_extract_jwt_from_ws(websocket))
+        if not claims:
+            await websocket.close(code=1008)
+            return
         await websocket.accept()
         interval = listener.config.get("server", {}).get("refresh_interval", 2.0)
         try:
             while True:
                 data = await listener.get_latest_snapshot()
+                data["license"] = listener.get_license_status()
                 await websocket.send_json(data)
                 await asyncio.sleep(interval)
         except (WebSocketDisconnect, Exception):
             pass
 
-    # --- Web SSH 終端機橋接 ---
     @app.websocket("/ws/ssh/{device_id}")
     async def websocket_ssh_terminal(
         websocket: WebSocket,
         device_id: str,
-        username: str = Query("root"),
+        username: str = Query(""),
         password: str = Query(None),
         cols: int = Query(100),
-        rows: int = Query(30)
+        rows: int = Query(30),
     ):
+        claims = listener.db.security.verify_jwt(_extract_jwt_from_ws(websocket))
+        if not claims:
+            await websocket.close(code=1008)
+            return
+
+        dev = listener.db.get_device(device_id, include_secrets=True) or await listener.registry.get_device(device_id)
         if device_id == "master_pi":
+            master_sec = listener.db.get_service_config("master", include_secrets=True)
             target_ip = "127.0.0.1"
-            username = username if username and username != "root" else "nono-pi4-4g-02"
-            password = password or "50915133"
-        elif device_id in ["rpi_4g_ha", "nono_pi4_4g"]:
-            device = await listener.registry.get_device(device_id)
-            target_ip = device.get("ip") if device else "192.168.50.12"
-            username = username if username and username != "root" else "nono-pi4-4g"
-            password = password or "50915133"
+            eff_user = username if (username and username != "root") else (master_sec.get("ssh_user") or (dev or {}).get("ssh_user") or "nono-pi4-4g-02")
+            eff_pass = password or master_sec.get("ssh_pass") or (dev or {}).get("ssh_pass") or ""
         else:
-            device = await listener.registry.get_device(device_id)
-            if not device:
+            if not dev:
                 await websocket.accept()
                 await websocket.send_text(f"\r\n\x1b[31m[錯誤]: 找不到設備 {device_id}\x1b[0m\r\n")
                 await websocket.close()
                 return
-            target_ip = device.get("ip")
-            username = username if username and username != "root" else device.get("ssh_user", "root")
-            password = password or device.get("ssh_pass", "50915133")
+            target_ip = dev.get("ip")
+            eff_user = username if (username and username != "root") else dev.get("ssh_user", "root")
+            eff_pass = password or dev.get("ssh_pass", "")
 
         await SSHWebBridge.handle_ssh_session(
             websocket=websocket,
             host=target_ip,
             port=22,
-            username=username,
-            password=password,
+            username=eff_user,
+            password=eff_pass,
             cols=cols,
-            rows=rows
+            rows=rows,
         )
 
-    # --- 系統設定與動態設備管理 API ---
+    # ==========================================================================
+    # 9. 加密設備管理與服務設定 API (全部寫入加密 SQLite，不再明文落地 YAML)
+    # ==========================================================================
     @app.get("/api/settings")
     async def get_settings():
         return {
-            "devices": await listener.registry.get_all_devices(),
+            "rack_name": listener.db.get_meta("rack_name", "Rack Master 智慧機櫃"),
+            "electricity_rate_twd": float(listener.db.get_meta("electricity_rate_twd", "3.5") or 3.5),
+            "racks": listener.db.list_racks(),
+            "devices": listener.db.list_devices(include_secrets=False),
+            "pending_devices": await listener.registry.list_pending(),
+            "plugins": PluginRegistry.list_catalog(is_pro=listener.get_license_status()["is_pro"]),
             "services": {
-                "switch": listener.config.get("switch", {}),
-                "router": listener.config.get("router", {}),
-                "homeassistant": listener.config.get("homeassistant", {}),
-                "pihole": listener.config.get("pihole", {})
-            }
+                "switch": listener.db.get_service_config("switch", include_secrets=False),
+                "router": listener.db.get_service_config("router", include_secrets=False),
+                "homeassistant": listener.db.get_service_config("homeassistant", include_secrets=False),
+                "pihole": listener.db.get_service_config("pihole", include_secrets=False),
+            },
         }
 
     @app.post("/api/settings/device")
     async def add_or_update_device(payload: dict):
-        device_id = payload.get("id")
+        device_id = (payload.get("id") or "").strip()
         if not device_id or not payload.get("name") or not payload.get("ip"):
             raise HTTPException(status_code=400, detail="缺少必要欄位 (id, name, ip)")
 
-        new_dev = {
+        existing = listener.db.get_device(device_id, include_secrets=False)
+        lic = listener.get_license_status()
+        if not existing:
+            cur_count = len(listener.db.list_devices(include_secrets=False))
+            if cur_count >= lic["node_limit"]:
+                raise HTTPException(status_code=403, detail=f"Community 社群版上限為 {lic['node_limit']} 台設備，請升級 Pro 版")
+
+        dev_record = {
             "id": device_id,
+            "rack_id": payload.get("rack_id", (existing or {}).get("rack_id", "default")),
             "name": payload.get("name"),
+            "hostname": payload.get("hostname", (existing or {}).get("hostname", "")),
             "ip": payload.get("ip"),
             "port": int(payload.get("port", 9100)),
+            "mac": payload.get("mac", (existing or {}).get("mac", "")),
+            "gpio_pin": payload.get("gpio_pin"),
             "category": payload.get("category", "節點"),
-            "type": payload.get("type", "rpi_worker"),
+            "type": payload.get("type", "universal_agent"),
+            "driver": payload.get("driver", "agent"),
             "ssh_user": payload.get("ssh_user", "root"),
-            "ssh_pass": payload.get("ssh_pass", "50915133")
+            "ssh_pass": payload.get("ssh_pass"),
+            "extra_config": payload.get("extra_config"),
+            "paired": 1,
         }
-
-        cfg_devs = listener.config.get("devices", [])
-        updated = False
-        for i, d in enumerate(cfg_devs):
-            if d.get("id") == device_id:
-                cfg_devs[i] = new_dev
-                updated = True
-                break
-        if not updated:
-            cfg_devs.append(new_dev)
-        listener.config["devices"] = cfg_devs
-        save_config(listener.config)
-
-        await listener.registry.add_or_update(new_dev)
-        return {"status": "success", "device": new_dev, "action": "updated" if updated else "added"}
+        listener.db.upsert_device(dev_record)
+        listener.reload_config()
+        full_dev = listener.db.get_device(device_id, include_secrets=True)
+        await listener.registry.add_or_update(full_dev)
+        return {
+            "status": "success",
+            "device": listener.db.get_device(device_id, include_secrets=False),
+            "action": "updated" if existing else "added",
+        }
 
     @app.delete("/api/settings/device/{device_id}")
     async def remove_device(device_id: str):
-        dev_list = listener.config.get("devices", [])
-        listener.config["devices"] = [d for d in dev_list if d.get("id") != device_id]
-        save_config(listener.config)
+        listener.db.delete_device(device_id)
+        listener.reload_config()
         await listener.registry.remove_device(device_id)
         return {"status": "deleted", "id": device_id}
 
@@ -435,30 +733,13 @@ session bpp:i:32
         if not isinstance(order_ids, list):
             raise HTTPException(status_code=400, detail="order 必須為字串列表")
 
-        # 1. 更新內存註冊表順序
+        listener.db.reorder_devices(order_ids)
         await listener.registry.reorder_devices(order_ids)
+        listener.reload_config()
 
-        # 2. 更新 config.yaml 中的 devices 順序並持久化保存
-        cfg_devs = listener.config.get("devices", [])
-        dev_map = {d.get("id"): d for d in cfg_devs}
-        new_cfg_devs = []
-        for did in order_ids:
-            if did in dev_map:
-                new_cfg_devs.append(dev_map[did])
-        for d in cfg_devs:
-            if d.get("id") not in order_ids:
-                new_cfg_devs.append(d)
-
-        listener.config["devices"] = new_cfg_devs
-        save_config(listener.config)
-
-        # 3. 立即重整現有快照中的節點排序
         if listener._latest_snapshot and "nodes" in listener._latest_snapshot:
             raw_nodes = listener._latest_snapshot["nodes"]
-            new_nodes = {}
-            for did in order_ids:
-                if did in raw_nodes:
-                    new_nodes[did] = raw_nodes[did]
+            new_nodes = {did: raw_nodes[did] for did in order_ids if did in raw_nodes}
             for did, node in raw_nodes.items():
                 if did not in new_nodes:
                     new_nodes[did] = node
@@ -466,98 +747,95 @@ session bpp:i:32
 
         return {
             "status": "success",
-            "message": "設備順序已成功更新並保存至系統配置",
-            "order": [d.get("id") for d in new_cfg_devs]
+            "message": "設備順序已加密保存至 SQLite",
+            "order": [d["id"] for d in listener.db.list_devices(include_secrets=False)],
         }
 
     @app.post("/api/settings/services")
     async def save_services(payload: dict):
         if "switch" in payload:
-            listener.config["switch"] = {**listener.config.get("switch", {}), **payload["switch"]}
+            sw = dict(payload["switch"])
+            pw = sw.pop("password", None)
+            comm = sw.pop("community", None)
+            en = sw.pop("enabled", True)
+            listener.db.set_service_config("switch", en, sw, {"password": pw, "community": comm})
         if "router" in payload:
-            listener.config["router"] = {**listener.config.get("router", {}), **payload["router"]}
+            rt = dict(payload["router"])
+            pw = rt.pop("password", None)
+            en = rt.pop("enabled", True)
+            listener.db.set_service_config("router", en, rt, {"password": pw})
         if "homeassistant" in payload:
-            listener.config["homeassistant"] = {**listener.config.get("homeassistant", {}), **payload["homeassistant"]}
+            ha = dict(payload["homeassistant"])
+            tok = ha.pop("access_token", None)
+            en = ha.pop("enabled", True)
+            listener.db.set_service_config("homeassistant", en, ha, {"access_token": tok})
         if "pihole" in payload:
-            listener.config["pihole"] = {**listener.config.get("pihole", {}), **payload["pihole"]}
+            ph = dict(payload["pihole"])
+            tok = ph.pop("api_token", None)
+            en = ph.pop("enabled", True)
+            listener.db.set_service_config("pihole", en, ph, {"api_token": tok})
 
-        save_config(listener.config)
         listener.reload_config()
-        return {"status": "success", "message": "基礎服務設定已更新並立即套用"}
+        return {"status": "success", "message": "外部整合服務設定已加密儲存並立即生效"}
 
-    # --- 系統版本與一鍵更新 API ---
+    # ==========================================================================
+    # 10. 系統版本與主控自我更新 API
+    # ==========================================================================
     @app.get("/api/system/version")
     async def get_system_version():
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        commit = "latest"
-        commit_date = ""
-        commit_msg = "Rack Master Controller"
-        branch = "main"
+        commit, commit_date, commit_msg, branch = "v2.0.0", "", "Rack Master v2.0 Open-Core", "product-v2"
         try:
             res = subprocess.run(
                 ["git", "log", "-1", "--format=%h|%cd|%s", "--date=short"],
-                cwd=repo_root, capture_output=True, text=True, timeout=3
+                cwd=repo_root, capture_output=True, text=True, timeout=3,
             )
             if res.returncode == 0 and res.stdout.strip():
                 parts = res.stdout.strip().split("|", 2)
                 commit = parts[0]
-                if len(parts) > 1: commit_date = parts[1]
-                if len(parts) > 2: commit_msg = parts[2]
-
-            b_res = subprocess.run(
-                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
-                cwd=repo_root, capture_output=True, text=True, timeout=2
-            )
+                if len(parts) > 1:
+                    commit_date = parts[1]
+                if len(parts) > 2:
+                    commit_msg = parts[2]
+            b_res = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=repo_root, capture_output=True, text=True, timeout=2)
             if b_res.returncode == 0 and b_res.stdout.strip():
                 branch = b_res.stdout.strip()
-        except Exception as e:
-            logger.warning(f"Failed to get git version: {e}")
+        except Exception:
+            pass
 
         return {
+            "version": listener.ota.get_local_version(),
             "commit": commit,
             "date": commit_date,
             "message": commit_msg,
             "branch": branch,
+            "edition": listener.get_license_status()["edition"],
             "repo_url": "https://github.com/Nono0325/Nono-switch",
+            "mdns_url": "http://rackmaster.local:8080",
             "install_master_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install.sh | bash",
             "update_master_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/update.sh | bash",
             "install_agent_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install-agent.sh | bash",
             "update_agent_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/update-agent.sh | bash",
-            "install_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install.sh | bash",
-            "update_command": "curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/update.sh | bash"
         }
 
     @app.post("/api/system/update")
     async def trigger_system_update():
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         update_script = os.path.join(repo_root, "update.sh")
-
         if os.path.exists(update_script) and platform.system().lower() != "windows":
-            cmd = f"nohup bash '{update_script}' > /tmp/rack_master_update.log 2>&1 &"
-            subprocess.Popen(cmd, shell=True, cwd=repo_root)
-            return {
-                "status": "success",
-                "message": "已成功觸發一鍵自動化更新！服務將在數秒內拉取最新版本並重新啟動。"
-            }
-        else:
-            try:
-                res = subprocess.run(["git", "pull", "origin", "main"], cwd=repo_root, capture_output=True, text=True, timeout=15)
-                return {
-                    "status": "success",
-                    "message": f"代碼已拉取更新: {res.stdout.strip() or '已是最新版'}"
-                }
-            except Exception as e:
-                return {"status": "error", "detail": str(e)}
+            subprocess.Popen(f"nohup bash '{update_script}' > /tmp/rack_master_update.log 2>&1 &", shell=True, cwd=repo_root)
+            return {"status": "success", "message": "已觸發主控端平滑更新！您的加密資料庫 master/data/rackmaster.db 將完整保留。"}
+        return {"status": "success", "message": f"目前版本 v{listener.ota.get_local_version()} 已處於最新開發狀態"}
 
-    # --- 靜態網頁託管 (Vue 3 儀表板) ---
+    # --- 靜態網頁託管 (100% 離線內嵌資源之 Vite + Vue 3 儀表板) ---
     static_dir = os.path.join(os.path.dirname(__file__), "static")
     if os.path.exists(static_dir):
         app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
 
     return app
 
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    print("🚀 啟動獨立 Rack Master Web API 伺服器...")
     server_app = create_app()
     uvicorn.run(server_app, host="0.0.0.0", port=8080)

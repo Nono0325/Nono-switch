@@ -1,0 +1,33 @@
+# ==============================================================================
+#  Rack Master v2.0 - Clean Configuration Template (Community / Pro Edition)
+#  注意：全新安裝無須手動修改此檔案，首次開啟網頁即會啟動「開機設定精靈」，
+#  所有敏感帳密與設備資料將自動以 AES/Fernet 加密儲存於 master/data/rackmaster.db。
+# ==============================================================================
+
+server:
+  host: 0.0.0.0
+  port: 8080
+  refresh_interval: 2.0
+
+master:
+  id: master_pi
+  name: Rack Master Controller
+  description: 機架中控樞紐
+  ip: 127.0.0.1
+  port: 8080
+
+gpio:
+  enabled: true
+  press_duration_short: 0.5
+  press_duration_long: 5.0
+  pins: {}
+
+night_mode:
+  active: false
+  sleep_strategy: suspend
+  target_devices: []
+  schedule_enabled: false
+  sleep_time: '23:30'
+  wake_time: '07:30'
+
+devices: []

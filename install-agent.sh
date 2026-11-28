@@ -103,8 +103,11 @@ if [ "$IS_JETSON" = true ]; then
         AGENT_NAME="Jetson AGX Xavier Developer Kit"
     fi
     echo -e "${YELLOW}  👉 偵測到 NVIDIA Jetson 平台: ${BOLD}${AGENT_NAME}${NC}${YELLOW} (ID: ${AGENT_ID})${NC}"
+elif [ "$(uname -m)" = "x86_64" ] || [ -d "/etc/pve" ]; then
+    AGENT_TYPE="universal"
+    echo -e "${GREEN}  👉 偵測到 x86_64 Mini PC / Proxmox 通用平台 (啟用 RAPL 瓦數與 SMART 硬碟健康監控)${NC}"
 else
-    echo -e "${GREEN}  👉 偵測到 樹莓派 / Linux 通用運算節點 (啟用 CPU/RAM/磁碟/溫度 監控)${NC}"
+    echo -e "${GREEN}  👉 偵測到 樹莓派 / ARM Linux 運算節點 (啟用 CPU/RAM/磁碟/溫度 監控)${NC}"
 fi
 
 echo -e "\n${BLUE}[3/5] 下載最新 Agent 程式碼至 ${INSTALL_DIR}...${NC}"
@@ -113,6 +116,9 @@ mkdir -p "${INSTALL_DIR}"
 if [ "$AGENT_TYPE" = "jetson" ]; then
     curl -fsSL "${RAW_BASE}/agents/jetson/agent.py" -o "${INSTALL_DIR}/agent.py"
     curl -fsSL "${RAW_BASE}/agents/jetson/requirements.txt" -o "${INSTALL_DIR}/requirements.txt"
+elif [ "$AGENT_TYPE" = "universal" ]; then
+    curl -fsSL "${RAW_BASE}/agents/universal/agent.py" -o "${INSTALL_DIR}/agent.py"
+    curl -fsSL "${RAW_BASE}/agents/universal/requirements.txt" -o "${INSTALL_DIR}/requirements.txt"
 else
     curl -fsSL "${RAW_BASE}/agents/rpi_worker/agent.py" -o "${INSTALL_DIR}/agent.py"
     curl -fsSL "${RAW_BASE}/agents/rpi_worker/requirements.txt" -o "${INSTALL_DIR}/requirements.txt"

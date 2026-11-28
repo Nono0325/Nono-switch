@@ -58,7 +58,7 @@ if echo "$UPDATE_OUTPUT" | grep -iq "splitting up.*into data and signature faile
 fi
 
 MISSING_PKGS=""
-for pkg in git curl python3 python3-pip; do
+for pkg in git curl python3 python3-pip avahi-daemon; do
     if ! command -v "$pkg" >/dev/null 2>&1; then
         MISSING_PKGS="$MISSING_PKGS $pkg"
     fi
@@ -137,7 +137,12 @@ EOF"
 $SUDO_CMD systemctl daemon-reload
 $SUDO_CMD systemctl enable rack-master.service
 $SUDO_CMD systemctl restart rack-master.service
-echo -e "${GREEN}✓ systemd 服務註冊並已成功啟動！${NC}"
+
+if [ -d "/etc/avahi/services" ] && [ -f "${INSTALL_DIR}/packaging/avahi/rackmaster.service" ]; then
+    $SUDO_CMD cp "${INSTALL_DIR}/packaging/avahi/rackmaster.service" /etc/avahi/services/rackmaster.service 2>/dev/null || true
+    $SUDO_CMD systemctl restart avahi-daemon 2>/dev/null || true
+fi
+echo -e "${GREEN}✓ systemd 服務與 mDNS 廣播註冊成功！${NC}"
 
 echo -e "\n${BLUE}[5/5] 檢查服務狀態與獲取訪問網址...${NC}"
 sleep 2
