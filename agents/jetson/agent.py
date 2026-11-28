@@ -57,7 +57,7 @@ def parse_nvpmodel_conf():
 def query_nvpmodel_cli():
     """透過輕量 nvpmodel -q 指令讀取功耗模式 (不阻塞 HTTP 請求)"""
     try:
-        res = subprocess.run(["nvpmodel", "-q"], capture_output=True, text=True, timeout=1.5)
+        res = subprocess.run(["nvpmodel", "-q"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=1.5)
         if res.returncode == 0:
             for line in res.stdout.splitlines():
                 if "NV Power Mode:" in line:
@@ -336,7 +336,7 @@ def scan_storage_devices():
         # 使用廣泛支援的通用選項，避免舊版 Ubuntu 18.04 lsblk 崩潰
         res = subprocess.run(
             ["lsblk", "-J", "-b", "-o", "NAME,SIZE,TYPE,MOUNTPOINT,FSTYPE,MODEL,ROTA,TRAN"],
-            capture_output=True, text=True, timeout=2
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=2
         )
         if res.returncode == 0:
             data = json.loads(res.stdout)
@@ -649,14 +649,15 @@ def get_status():
     return data
 
 def apply_power_mode(mode_id: int):
-    """執行 nvpmodel 切換功耗模式 (自動帶入 no 防止需重啟檔位卡死標準輸入)"""
+    """執行 nvpmodel 切換功耗模式 (相容 Python 3.6+ 並自動帶入 no 防止需重啟檔位卡死標準輸入)"""
     import shutil
     if shutil.which("nvpmodel"):
         res = subprocess.run(
             ["sudo", "-n", "nvpmodel", "-m", str(mode_id)],
             input="no\n",
-            text=True,
-            capture_output=True,
+            universal_newlines=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             timeout=3.0
         )
         if res.returncode == 0:
@@ -673,7 +674,7 @@ def arm_wol():
         ["sudo", "-n", "/usr/sbin/ethtool", "-s", "eth0", "wol", "g"]
     ]:
         try:
-            res = subprocess.run(cmd, capture_output=True, timeout=1.5)
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=1.5)
             if res.returncode == 0:
                 break
         except Exception:
