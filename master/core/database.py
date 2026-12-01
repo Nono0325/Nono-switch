@@ -346,6 +346,41 @@ class DatabaseManager:
                     pushed INTEGER DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS idx_news_brief_ts ON news_briefings(ts DESC);
+
+                CREATE TABLE IF NOT EXISTS node_metrics_ts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    device_id TEXT NOT NULL,
+                    cpu_pct REAL DEFAULT 0,
+                    gpu_pct REAL DEFAULT 0,
+                    mem_pct REAL DEFAULT 0,
+                    temp_c REAL DEFAULT 0,
+                    power_w REAL DEFAULT 0,
+                    gpu_vram_gb REAL DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_node_metrics_dev_ts ON node_metrics_ts(device_id, ts DESC);
+
+                CREATE TABLE IF NOT EXISTS service_uptime_checks (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    service_id TEXT NOT NULL,
+                    up INTEGER NOT NULL DEFAULT 0,
+                    latency_ms REAL DEFAULT 0,
+                    status_code INTEGER DEFAULT 0,
+                    note TEXT DEFAULT ''
+                );
+                CREATE INDEX IF NOT EXISTS idx_uptime_svc_ts ON service_uptime_checks(service_id, ts DESC);
+
+                CREATE TABLE IF NOT EXISTS backup_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    filename TEXT NOT NULL,
+                    size_bytes INTEGER DEFAULT 0,
+                    destination TEXT NOT NULL DEFAULT 'local',
+                    status TEXT NOT NULL DEFAULT 'success',
+                    note TEXT DEFAULT ''
+                );
+                CREATE INDEX IF NOT EXISTS idx_backup_ts ON backup_history(ts DESC);
                 """
             )
             # Ensure default rack exists

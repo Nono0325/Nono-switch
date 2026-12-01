@@ -164,7 +164,7 @@ class DevStudioService:
     def _default_public_config(self) -> Dict[str, Any]:
         return {
             "llm_provider": "xavier_ollama",         # xavier_ollama | openai_compatible
-            "ollama_model": "qwen2.5:7b",            # 若 Xavier 有 qwen2.5-coder:7b 可於介面切換或一鍵拉取
+            "ollama_model": "qwen2.5-coder:7b",      # GPU 加速上線，優先使用程式碼專精模型 (若尚未下載會自動降級至已安裝模型)
             "cloud_llm_base_url": "https://api.openai.com/v1",
             "cloud_llm_model": "gpt-4o-mini",
             "github_owner": "Nono0325",
@@ -479,6 +479,8 @@ class DevStudioService:
                     cur_prompt = self._build_fix_prompt(job["prompt"], job["files"], job["security_report"], job["test_report"])
                     continue
 
+                if job.get("files"):
+                    job["prev_files"] = dict(job["files"])
                 job["files"] = parsed_files
                 log(f"📦 已生成 {len(parsed_files)} 個檔案：{', '.join(sorted(parsed_files.keys()))}")
 

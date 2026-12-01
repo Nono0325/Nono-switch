@@ -1449,6 +1449,97 @@ class QuantTradingEngine:
             "promotion_note": note,
         }
 
+    def compute_institutional_metrics(self, role: str = "champion") -> Dict[str, Any]:
+        """計算專業機構級量化指標 (Sharpe / Sortino / Profit Factor / Calmar / 最大連虧 / 總手續費)"""
+        with self.db._lock, self.db._connect() as conn:
+            eq_rows = conn.execute(
+                "SELECT ts, equity_usdt, drawdown_pct FROM quant_equity_ts WHERE role = ? ORDER BY ts ASC",
+                (role,),
+            ).fetchall()
+            ord_rows = conn.execute(
+                "SELECT side, status, pnl_usdt, fee_usdt FROM quant_orders WHERE role = ? AND status = 'filled' ORDER BY ts ASC",
+                (role,),
+            ).fetchall()
+
+        equities = [float(r["equity_usdt"] or 0.0) for r in eq_rows if float(r["equity_usdt"] or 0.0) > 0]
+        returns = []
+        for i in range(1, len(equities)):
+            if equities[i - 1] > 0:
+                returns.append((equities[i] - equities[i - 1]) / equities[i - 1])
+
+        sharpe = 0.0
+        sortino = 0.0
+        if len(returns) >= 2:
+            mean_r = sum(returns) / len(returns)
+            var_r = sum((x - mean_r) ** 2 for x in returns) / max(1, len(returns) - 1)
+            std_r = math.sqrt(var_r)
+            down = [min(0.0, x) for x in returns]
+            down_var = sum(x * x for x in down) / max(1, len(down))
+            down_std = math.sqrt(down_var)
+            ann_factor = math.sqrt(96 * 365)  # 15m bar 年化因子
+            if std_r > 1e-9:
+                sharpe = round((mean_r / std_r) * ann_factor, 2)
+            if down_std > 1e-9:
+                sortino = round((mean_r / down_std) * ann_factor, 2)
+
+        closed_pnls = [float(r["pnl_usdt"] or 0.0) for r in ord_rows if r["side"] == "sell"]
+        total_fees = round(sum(float(r["fee_usdt"] or 0.0) for r in ord_rows), 4)
+        wins = [p for p in closed_pnls if p > 0]
+        losses = [p for p in closed_pnls if p < 0]
+        gross_profit = sum(wins)
+        gross_loss = abs(sum(losses))
+        profit_factor = round(gross_profit / gross_loss, 2) if gross_loss > 1e-9 else (round(gross_profit, 2) if gross_profit > 0 else 0.0)
+        win_rate_pct = round((len(wins) / len(closed_pnls)) * 100.0, 1) if closed_pnls else 0.0
+        avg_pnl = round(sum(closed_pnls) / len(closed_pnls), 2) if closed_pnls else 0.0
+
+        max_consec_losses = 0
+        cur_losses = 0
+        for p in closed_pnls:
+            if p < 0:
+                cur_losses += 1
+                max_consec_losses = max(max_consec_losses, cur_losses)
+            else:
+                cur_losses = 0
+
+        max_dd = max([float(r["drawdown_pct"] or 0.0) for r in eq_rows] or [0.0])
+        total_ret_pct = ((equities[-1] - equities[0]) / equities[0] * 100.0) if len(equities) >= 2 and equities[0] > 0 else 0.0
+        calmar = round(total_ret_pct / max_dd, 2) if max_dd > 0.05 else 0.0
+
+        return {
+            "sharpe_ratio": sharpe,
+            "sortino_ratio": sortino,
+            "profit_factor": profit_factor,
+            "calmar_ratio": calmar,
+            "win_rate_pct": win_rate_pct,
+            "closed_trades": len(closed_pnls),
+            "avg_trade_pnl_usdt": avg_pnl,
+            "max_consecutive_losses": max_consec_losses,
+            "total_fees_usdt": total_fees,
+        }
+
+    def export_orders_csv(self) -> str:
+        """匯出所有模擬委託與成交紀錄為 UTF-8-SIG CSV 對帳單"""
+        import csv
+        import io
+        with self.db._lock, self.db._connect() as conn:
+            rows = conn.execute("SELECT * FROM quant_orders ORDER BY ts DESC LIMIT 500").fetchall()
+
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([
+            "order_id", "timestamp", "role", "mode", "inst_id", "side",
+            "qty", "price", "notional_usdt", "fee_usdt", "stop_loss",
+            "status", "realized_pnl_usdt", "reason",
+        ])
+        for r in rows:
+            ts_iso = datetime.datetime.fromtimestamp(float(r["ts"] or 0)).strftime("%Y-%m-%d %H:%M:%S")
+            writer.writerow([
+                r["id"], ts_iso, r["role"], r["mode"], r["inst_id"], r["side"],
+                r["qty"], r["price"], r["notional_usdt"], r["fee_usdt"], r["stop_loss_px"],
+                r["status"], r["pnl_usdt"], r["reason"],
+            ])
+        return "\ufeff" + buf.getvalue()
+
     def get_overview(self) -> Dict[str, Any]:
         champ_pf = self._get_portfolio_state("champion")
         demo_stats = self._get_demo_stats()
@@ -1497,6 +1588,7 @@ class QuantTradingEngine:
             "markets": list(self.market_cache.values()),
             "signals": list(self.signal_cache.values()),
             "risk": self.firewall.get_status(),
+            "institutional_metrics": self.compute_institutional_metrics("champion"),
             "demo_stats": demo_stats,
             "live_unlock": live_elig,
             "arena": self._compute_arena_comparison(),

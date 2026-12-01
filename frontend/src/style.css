@@ -103,6 +103,50 @@ body {
 }
 
 /* ============================================================================
+   P0-1 Minimalist Unification Layer
+   Harmonizes all 7 legacy sub-views (Quant, Dev Studio, Firewall, News,
+   AI Marketplace, Energy, Settings) to crisp hairline cards with zero noisy
+   neon gradients in BOTH Obsidian Dark and Swiss Light themes.
+   ============================================================================ */
+main [class*="bg-gradient-to-"] {
+  background-image: none !important;
+  background-color: var(--rm-surface) !important;
+  border-color: var(--rm-border) !important;
+  box-shadow: none !important;
+}
+
+main .bg-rack-panel {
+  background-color: var(--rm-surface);
+  border-color: var(--rm-border);
+  box-shadow: none;
+}
+
+main .rounded-2xl {
+  border-radius: 0.875rem;
+}
+
+[data-theme='dark'] main .bg-slate-900,
+[data-theme='dark'] main .bg-slate-900\/90,
+[data-theme='dark'] main .bg-slate-900\/80,
+[data-theme='dark'] main .bg-slate-900\/75,
+[data-theme='dark'] main .bg-slate-900\/70,
+[data-theme='dark'] main .bg-slate-900\/60 {
+  background-color: #18181b;
+}
+
+[data-theme='dark'] main .bg-slate-950,
+[data-theme='dark'] main .bg-slate-950\/90,
+[data-theme='dark'] main .bg-slate-950\/80 {
+  background-color: #09090b;
+}
+
+[data-theme='dark'] main .border-slate-800,
+[data-theme='dark'] main .border-slate-800\/80,
+[data-theme='dark'] main .border-slate-700 {
+  border-color: #27272a;
+}
+
+/* ============================================================================
    Swiss Minimal Light — Automatic Legibility Bridge for Sub-Views
    Ensures all existing domain views (Quant, Dev Studio, Firewall, News, etc.)
    render cleanly in Swiss Minimal Light mode without contrast issues.

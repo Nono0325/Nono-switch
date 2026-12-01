@@ -1,0 +1,17 @@
+{
+  "name": "Rack Master v3.1 — Edge AI & Quant Rack OS",
+  "short_name": "Rack Master",
+  "description": "極簡主義迷你機櫃中控、OKX 量化模擬、AI 開發工廠與智慧家庭整合平台",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#09090b",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

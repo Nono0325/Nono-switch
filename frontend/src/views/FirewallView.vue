@@ -16,7 +16,10 @@
       </button>
     </div>
 
-    <!-- 1. 頂部雙層防火牆總覽橫幅 -->
+    <!-- 1. 24h 核心服務 SLA 可用率綠條牆 (對標 Uptime Kuma) -->
+    <UptimeWallCard @toast="$emit('toast', $event)" />
+
+    <!-- 2. 頂部雙層防火牆總覽橫幅 -->
     <div class="bg-gradient-to-r from-emerald-950/50 via-rack-panel to-sky-950/50 border border-emerald-500/35 rounded-2xl p-4 sm:p-5 shadow-lg">
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div class="space-y-1.5">
@@ -228,6 +231,7 @@
 <script setup>
 import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
+import UptimeWallCard from '../components/UptimeWallCard.vue'
 
 const props = defineProps({
   tailscale: { type: Object, default: () => ({}) },
