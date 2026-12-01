@@ -37,6 +37,10 @@ PUBLIC_API_PATHS = {
 
 
 def _extract_client_ip(request: Request) -> str:
+    # Cloudflare Tunnel 真實來源 IP 優先，避免防火牆誤封本機 cloudflared 節點
+    cf_ip = (request.headers.get("CF-Connecting-IP") or "").strip()
+    if cf_ip:
+        return cf_ip
     real_ip = (request.headers.get("X-Real-IP") or "").strip()
     if real_ip:
         return real_ip
@@ -44,6 +48,16 @@ def _extract_client_ip(request: Request) -> str:
     if xff:
         return xff
     return request.client.host if request.client else ""
+
+
+def _is_https_request(request: Request) -> bool:
+    xfp = (request.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+    if xfp == "https":
+        return True
+    cf_vis = (request.headers.get("CF-Visitor") or "").lower()
+    if '"https"' in cf_vis:
+        return True
+    return request.url.scheme == "https"
 
 
 def _extract_jwt_from_request(request: Request) -> Optional[str]:
@@ -114,6 +128,11 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
                 request.state.user = claims
 
         response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        if _is_https_request(request):
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         if path == "/" or path.endswith(".html"):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             response.headers["Pragma"] = "no-cache"
@@ -269,7 +288,14 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             raise HTTPException(status_code=401, detail="帳號或密碼錯誤")
         listener.firewall.record_login_success(client_ip)
         token = listener.db.security.issue_jwt(user["username"], role=user["role"])
-        response.set_cookie(key=SESSION_COOKIE, value=token, httponly=True, samesite="lax", max_age=86400 * 7)
+        response.set_cookie(
+            key=SESSION_COOKIE,
+            value=token,
+            httponly=True,
+            secure=_is_https_request(request),
+            samesite="lax",
+            max_age=86400 * 7,
+        )
         return {
             "status": "authenticated",
             "access_token": token,

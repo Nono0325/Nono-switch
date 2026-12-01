@@ -238,6 +238,12 @@ class TestMinimalistV3(unittest.TestCase):
         ls2 = client.get("/api/legal/status")
         self.assertTrue(ls2.json()["accepted"])
 
+        # 5. 驗證 Cloudflare Tunnel 安全標頭 (HSTS / nosniff / X-Frame-Options)
+        cf_r = client.get("/api/health", headers={"X-Forwarded-Proto": "https", "CF-Connecting-IP": "198.51.100.22"})
+        self.assertEqual(cf_r.status_code, 200)
+        self.assertEqual(cf_r.headers.get("X-Content-Type-Options"), "nosniff")
+        self.assertIn("max-age=", cf_r.headers.get("Strict-Transport-Security", ""))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
