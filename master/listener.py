@@ -31,6 +31,8 @@ from services.workload_tracker import ClusterWorkloadTracker
 from services.telemetry_history import TelemetryHistoryService
 from services.uptime_service import UptimeMonitorService
 from services.backup_service import DisasterBackupService
+from services.docker_service import ClusterDockerService
+from services.audit_2fa_service import AuditAnd2FAService
 
 logger = logging.getLogger("RackMaster.Listener")
 
@@ -95,6 +97,8 @@ class RackListener:
         self.telemetry_history = TelemetryHistoryService(self.db)
         self.uptime = UptimeMonitorService(self.db, alert_service=self.alerts)
         self.backup = DisasterBackupService(self.db, alert_service=self.alerts)
+        self.docker_fleet = ClusterDockerService(self.db)
+        self.audit_2fa = AuditAnd2FAService(self.db)
 
         self._running = False
         self._tasks = []

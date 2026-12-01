@@ -7,15 +7,17 @@ import subprocess
 import platform
 import logging
 import asyncio
+from contextlib import asynccontextmanager
 from typing import Optional
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse, JSONResponse, FileResponse
+from fastapi.responses import PlainTextResponse, JSONResponse
 import uvicorn
 
 from listener import RackListener
 from plugins.registry import PluginRegistry
+from routers.v3_ops import create_v3_ops_router
 from core.licensing import LicenseManager
 from services.ssh_bridge import SSHWebBridge
 from services.homeassistant_service import HomeAssistantService
@@ -78,14 +80,23 @@ def _extract_jwt_from_ws(websocket: WebSocket) -> Optional[str]:
 
 
 def create_app(listener: Optional[RackListener] = None) -> FastAPI:
-    """工廠函數：建立並裝配 Rack Master v2.0 伺服器應用實例"""
+    """工廠函數：建立並裝配 Rack Master v3.2 伺服器應用實例 (現代 FastAPI lifespan + APIRouter)"""
     if listener is None:
         listener = RackListener()
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        await listener.start()
+        try:
+            yield
+        finally:
+            await listener.stop()
+
     app = FastAPI(
-        title="Rack Master v2.0 | Open-Core Edge AI & Rack OS",
-        description="軟硬整合機架中控、安全配對、邊緣 AI 市集與省電告警平台",
-        version="2.0.0",
+        title="Rack Master v3.2 | Minimalist Edge AI, Quant & Rack OS",
+        description="極簡主義軟硬整合機架中控、量化模擬、AI 開發工廠與智慧家庭平台",
+        version="3.2.0",
+        lifespan=lifespan,
     )
 
     app.add_middleware(
@@ -142,13 +153,8 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     app.state.listener = listener
     app.state.config = listener.config
 
-    @app.on_event("startup")
-    async def on_startup():
-        await listener.start()
-
-    @app.on_event("shutdown")
-    async def on_shutdown():
-        await listener.stop()
+    # 掛載模組化 v3 運維與資安路由 (Docker Fleet / Audit / 2FA / History / Uptime / Backup / Workloads)
+    app.include_router(create_v3_ops_router(listener, _extract_client_ip))
 
     # ==========================================================================
     # 1. 健康檢查、首次開機設定精靈 (Onboarding Wizard) 與登入驗證 API
@@ -280,13 +286,25 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         user = listener.db.authenticate_user(username, password)
         if not user:
             bf = listener.firewall.record_login_failure(client_ip, username=username)
+            listener.audit_2fa.record(username or "unknown", "login_failed", username, "failed", f"attempts={bf.get('attempts', 0)}", ip=client_ip)
             if bf.get("banned"):
                 raise HTTPException(
                     status_code=403,
                     detail=f"連續登入失敗過多，您的 IP ({client_ip}) 已被防火牆自動封鎖 {bf.get('ban_minutes', 30)} 分鐘",
                 )
             raise HTTPException(status_code=401, detail="帳號或密碼錯誤")
+
+        # 選配 TOTP 兩步驟驗證 (僅當該帳號已啟用 2FA 時觸發)
+        if listener.audit_2fa.is_2fa_enabled(user["username"]):
+            totp_code = str(payload.get("totp_code") or "").strip()
+            if not totp_code:
+                return {"status": "requires_2fa", "requires_2fa": True, "username": user["username"]}
+            if not listener.audit_2fa.verify_user_login_code(user["username"], totp_code):
+                listener.audit_2fa.record(user["username"], "login_2fa_failed", user["username"], "failed", "驗證碼錯誤", ip=client_ip)
+                raise HTTPException(status_code=401, detail="兩步驟動態驗證碼 (2FA) 錯誤或已過期")
+
         listener.firewall.record_login_success(client_ip)
+        listener.audit_2fa.record(user["username"], "login_success", user["username"], "success", "管理員登入成功", ip=client_ip)
         token = listener.db.security.issue_jwt(user["username"], role=user["role"])
         response.set_cookie(
             key=SESSION_COOKIE,
@@ -485,14 +503,18 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         return data.get("nas_overview", {})
 
     @app.post("/api/control/{device_id}/{action}")
-    async def control_device(device_id: str, action: str, payload: dict = None):
+    async def control_device(device_id: str, action: str, request: Request, payload: dict = None):
+        actor = (getattr(request.state, "user", None) or {}).get("sub", "admin")
         try:
-            return await listener.execute_control(device_id, action, payload)
+            res = await listener.execute_control(device_id, action, payload)
+            listener.audit_2fa.record(actor, f"device_{action}", device_id, "success", str(payload or ""), ip=_extract_client_ip(request))
+            return res
         except KeyError as e:
             raise HTTPException(status_code=404, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
+            listener.audit_2fa.record(actor, f"device_{action}", device_id, "failed", str(e)[:120], ip=_extract_client_ip(request))
             raise HTTPException(status_code=502, detail=f"控制請求失敗: {str(e)}")
 
     @app.get("/api/night-mode/status")
@@ -544,56 +566,8 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             headers={"Content-Disposition": f"attachment; filename=remote-{device_id}.rdp"},
         )
 
-    @app.get("/api/workloads")
-    async def get_cluster_workloads():
-        snap = await listener.get_latest_snapshot()
-        return listener.workloads.build_summary(snap.get("nodes"))
-
-    @app.get("/api/compute-queue")
-    async def get_compute_queue_status():
-        return listener.compute_queue.get_status()
-
-    @app.get("/api/nodes/{device_id}/history")
-    async def get_node_telemetry_history(device_id: str, hours: int = Query(24)):
-        return listener.telemetry_history.get_node_history(device_id=device_id, hours=hours)
-
-    @app.get("/api/uptime/overview")
-    async def get_uptime_overview(hours: int = Query(24)):
-        snap = await listener.get_latest_snapshot()
-        return listener.uptime.get_overview(nodes=snap.get("nodes"), hours=hours)
-
-    @app.post("/api/uptime/check")
-    async def run_uptime_check_now():
-        snap = await listener.get_latest_snapshot()
-        await listener.uptime.check_all(nodes=snap.get("nodes"))
-        return listener.uptime.get_overview(nodes=snap.get("nodes"))
-
-    @app.get("/api/backups/overview")
-    def get_backups_overview():
-        return listener.backup.get_overview()
-
-    @app.post("/api/backups/create")
-    async def create_disaster_backup(payload: dict = None):
-        payload = payload or {}
-        sync_remote = payload.get("sync_remote")
-        loop = asyncio.get_running_loop()
-        res = await loop.run_in_executor(None, listener.backup.create_backup, sync_remote, "manual")
-        return {"result": res, "overview": listener.backup.get_overview()}
-
-    @app.post("/api/backups/settings")
-    def save_backup_settings(payload: dict):
-        cfg = listener.backup.update_config(payload or {})
-        return {"status": "saved", "config": cfg, "overview": listener.backup.get_overview()}
-
-    @app.get("/api/backups/download/{filename}")
-    def download_disaster_backup(filename: str):
-        path = listener.backup.get_backup_path(filename)
-        if not path:
-            raise HTTPException(status_code=404, detail="找不到指定的備份檔案")
-        return FileResponse(path, media_type="application/gzip", filename=os.path.basename(path))
-
     # ==========================================================================
-    # 6. 一鍵邊緣 AI 應用市集與推論代理 API
+    # 6. 一鍵邊緣 AI 應用市集與推論代理 API (v3 運維路由已移至 routers/v3_ops.py)
     # ==========================================================================
     @app.get("/api/ai/status")
     @app.get("/api/ai/marketplace")

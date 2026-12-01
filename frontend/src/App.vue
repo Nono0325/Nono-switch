@@ -25,7 +25,7 @@
             <span class="hidden md:inline-block text-xs rm-text-muted">/</span>
             <span class="hidden md:inline-block text-xs rm-text-secondary truncate max-w-[180px]">{{ rackName }}</span>
             <span class="hidden sm:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-rack-border rm-text-muted">
-              v3.1
+              v3.2
             </span>
           </div>
 
@@ -170,6 +170,10 @@
           @toast="showToast"
         />
 
+        <DockerFleetView v-else-if="currentTab === 'docker'"
+          @toast="showToast"
+        />
+
         <NewsCenterView v-else-if="currentTab === 'news'"
           @toast="showToast"
         />
@@ -256,6 +260,7 @@ import QuantTradingView from './views/QuantTradingView.vue'
 import DevStudioView from './views/DevStudioView.vue'
 import EnergyAlertsView from './views/EnergyAlertsView.vue'
 import FirewallView from './views/FirewallView.vue'
+import DockerFleetView from './views/DockerFleetView.vue'
 import NewsCenterView from './views/NewsCenterView.vue'
 import IntegrationsView from './views/IntegrationsView.vue'
 import SettingsOtaView from './views/SettingsOtaView.vue'
@@ -323,6 +328,7 @@ const DOMAIN_SUBTABS = {
   finance: [{ id: 'quant', label: 'OKX 量化模擬' }],
   infrastructure: [
     { id: 'netsec', label: '防火牆與網安' },
+    { id: 'docker', label: 'Docker 容器' },
     { id: 'energy', label: '省電與告警' },
     { id: 'nas', label: 'PCIe NAS' },
     { id: 'ha', label: '智慧家庭 HA' }
@@ -339,6 +345,7 @@ const TAB_TO_DOMAIN = {
   quant: 'finance',
   netsec: 'infrastructure',
   firewall: 'infrastructure',
+  docker: 'infrastructure',
   energy: 'infrastructure',
   nas: 'infrastructure',
   ha: 'infrastructure',
@@ -409,6 +416,7 @@ function navigateToTab(target) {
     devstudio: 'devstudio',
     ai: 'ai',
     news: 'news',
+    docker: 'docker',
     energy: 'energy',
     nas: 'nas',
     ha: 'ha',

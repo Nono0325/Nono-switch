@@ -181,8 +181,8 @@ def run_all_tests():
             blocked_buy = await engine.place_manual_test_order("BTC-USDT", "buy", 200.0)
             check(
                 "一鍵緊急急停自動平倉並全面鎖死後續買單",
-                len(ks_res["closed_positions"]) == 1 and blocked_buy["status"] == "rejected" and engine.firewall.kill_switch_active,
-                f"closed={len(ks_res['closed_positions'])}, next_buy={blocked_buy['status']}",
+                len(ks_res["closed_positions"]) >= 1 and len(engine._get_positions("champion")) == 0 and blocked_buy["status"] == "rejected" and engine.firewall.kill_switch_active,
+                f"closed={len(ks_res['closed_positions'])}, remaining={len(engine._get_positions('champion'))}, next_buy={blocked_buy['status']}",
             )
             await engine.reset_kill_switch()
 
