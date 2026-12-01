@@ -381,6 +381,18 @@ class DatabaseManager:
                     note TEXT DEFAULT ''
                 );
                 CREATE INDEX IF NOT EXISTS idx_backup_ts ON backup_history(ts DESC);
+
+                CREATE TABLE IF NOT EXISTS audit_trail (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    actor TEXT NOT NULL DEFAULT 'admin',
+                    ip TEXT DEFAULT '',
+                    action TEXT NOT NULL,
+                    target TEXT DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'success',
+                    detail TEXT DEFAULT ''
+                );
+                CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_trail(ts DESC);
                 """
             )
             # Ensure default rack exists

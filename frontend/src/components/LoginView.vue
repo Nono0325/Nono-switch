@@ -28,6 +28,13 @@
             placeholder="輸入密碼" />
         </div>
 
+        <div v-if="needs2fa" class="space-y-1.5">
+          <label class="block text-xs text-emerald-500 font-medium">兩步驟動態驗證碼 (Google Authenticator 6 位碼)</label>
+          <input v-model="totpCode" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required
+            class="w-full rm-inset px-3.5 py-2.5 text-sm font-mono tracking-[0.25em] text-center rm-text outline-none focus:border-emerald-500 transition"
+            placeholder="000000" />
+        </div>
+
         <div v-if="error" class="p-3 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-400">
           {{ error }}
         </div>
@@ -64,6 +71,8 @@ const emit = defineEmits(['logged-in', 'open-legal'])
 
 const username = ref('')
 const password = ref('')
+const totpCode = ref('')
+const needs2fa = ref(false)
 const loading = ref(false)
 const error = ref('')
 
@@ -71,10 +80,16 @@ async function submitLogin() {
   error.value = ''
   loading.value = true
   try {
+    const body = { username: username.value, password: password.value }
+    if (needs2fa.value && totpCode.value) body.totp_code = totpCode.value
     const res = await apiFetch('/api/auth/login', {
       method: 'POST',
-      body: { username: username.value, password: password.value }
+      body
     })
+    if (res.requires_2fa) {
+      needs2fa.value = true
+      return
+    }
     if (res.access_token) setAuthToken(res.access_token)
     emit('logged-in', res)
   } catch (e) {

@@ -59,6 +59,7 @@ const allItems = computed(() => {
     { id: 'nav_news', group: '工作台', title: '每日國際新聞情報中心', subtitle: '免費國際 RSS 聚合與 08:00 繁中 AI 晨報', action: () => emit('navigate', 'news') },
     { id: 'nav_quant', group: '金融', title: 'OKX 量化模擬與硬風控', subtitle: '模擬盤淨值、機構級 Sharpe/Sortino 指標與影子擂台', action: () => emit('navigate', 'quant') },
     { id: 'nav_netsec', group: '安全', title: '雙層智慧防火牆與 SLA 監控', subtitle: 'WAF 防爆破、UFW 規則與 24h 服務可用率綠條牆', action: () => emit('navigate', 'netsec') },
+    { id: 'nav_docker', group: '設施', title: '跨機 Docker 容器控制中心', subtitle: 'OpenClaw · Open WebUI · Home Assistant · Matter Hub 日誌與重啟', action: () => emit('navigate', 'docker') },
     { id: 'nav_energy', group: '設施', title: '省電電費精算與告警', subtitle: '月度電費預估與 SMART 異常推播', action: () => emit('navigate', 'energy') },
     { id: 'nav_nas', group: '設施', title: 'PCIe NAS 儲存陣列', subtitle: '硬碟健康與空間統計', action: () => emit('navigate', 'nas') },
     { id: 'nav_ha', group: '智慧家庭', title: 'Home Assistant × Google Home Matter', subtitle: 'Matter Bridge 配對碼與智慧開關聯動', action: () => emit('navigate', 'ha') },

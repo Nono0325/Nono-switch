@@ -17,6 +17,7 @@ SUITES = [
     ("AI Dev Studio Gate & Sandbox", "tests/test_dev_studio.py"),
     ("Dual-Layer Firewall & Global News", "tests/test_firewall_and_news.py"),
     ("Minimalist v3.0 Queue & Workloads", "tests/test_minimalist_v3.py"),
+    ("v3.2 Docker Fleet, 2FA & Audit", "tests/test_v32_p1_p2.py"),
 ]
 
 
