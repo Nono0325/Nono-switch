@@ -1,64 +1,66 @@
-# Rack Master v2.0 — Open-Core Edge AI & Mini-Rack OS
+# Rack Master v3.0 — Minimalist Edge AI, Quant & Rack OS
 
-專為 **10 吋 / 19 吋迷你伺服器機櫃（Homelab / Edge AI Lab）** 打造的軟硬整合集中控制作業系統，結合 **GPIO 帶外實體電源控制（平價 IPMI）**、**異質邊緣 AI 叢集編排**、**PCIe NAS 與 SMART 健康告警**、**通用網通設備插件** 與 **夜間一鍵休眠省電精算**。
-
----
-
-## 👑 Open-Core 商業授權分層（Community vs. Pro）
-
-| 核心能力 | Community 社群開源版 (免費) | Pro 專業旗艦版 (商業授權) |
-| :--- | :---: | :---: |
-| **節點規模與機櫃分組** | 單一機櫃 / 最高 8 節點 | **無限節點 + 多機櫃分組 (Multi-Rack)** |
-| **首次開機設定精靈 + AES 加密 SQLite 憑證庫** | ✅ 完整支援 | ✅ 完整支援 |
-| **UDP 自動發現 + 新節點核准配對 (`X-Rack-Agent-Token`)** | ✅ 完整支援 | ✅ 完整支援 |
-| **100% 斷網可用離線前端 (Vite + Vue 3 + xterm.js)** | ✅ 完整支援 | ✅ 完整支援 |
-| **跨平台 Agent (x86 Mini PC / Proxmox / Jetson / RPi)** | ✅ 完整支援 | ✅ 完整支援 |
-| **網通驅動插件 (CM754 / ASUS / SNMP v2c / OpenWrt)** | ✅ 基礎插件 | ✅ **解鎖 UniFi / MikroTik 進階驅動** |
-| **一鍵邊緣 AI 應用市集 (Ollama / Open WebUI / OpenClaw)** | ✅ 基礎引擎與對話台 | ✅ **解鎖 OpenClaw 自動配對代理與語音模型** |
-| **省電度數 (`kWh`) 與電費精算歷史報表** | 即時瓦數顯示 | ✅ **完整月度省電金額、減碳量與 90 天曲線** |
-| **SMART 異常告警 & 全機櫃批量 OTA 更新** | 面板內告警 / 單機更新 | ✅ **Telegram/LINE/Discord 推播 + 一鍵批量 OTA 與 15s 自動回滾** |
+專為 **迷你伺服器機櫃（Homelab / Edge AI & Quant Lab）** 打造的軟硬整合集中控制作業系統，採用對標科技與金融精品的 **極簡主義（Minimalism）** 介面設計（支援 **極簡曜石黑 Obsidian** 與 **瑞士極簡白 Swiss Light** 一鍵切換），將全機櫃硬體遙測、各機即時專案進度、OKX 模擬盤自我學習量化、自然語言 AI 開發工廠、雙層防火牆與每日國際新聞收斂為 **5 大清晰領域**。
 
 ---
 
-## ⚡ 三種開箱即用部署方式
+## 五大精簡功能領域
 
-### 方式 A：預封裝 Raspberry Pi OS 映像檔（零指令、免接螢幕）
-1. 執行 `sudo bash packaging/pi-image/build-img.sh` 產出 `RackMaster-OS-v2.0.0-arm64.img.xz`（或自 Releases 下載）。
-2. 使用 **Raspberry Pi Imager** 燒錄至記憶卡並插電開機。
-3. 瀏覽器直接開啟 **`http://rackmaster.local:8080`**，依 **4 步驟首次開機設定精靈** 完成管理員建立與區網節點配對！
+| 領域 | 包含模組 | 核心能力 |
+| :--- | :--- | :--- |
+| **總覽 (Overview)** | 機架與專案總覽、夜間省電、安全配對 | **每台機器即時執行的專案與進度條**、Xavier 算力佇列狀態、每台自訂睡眠策略、CM754 / ASUS 網路骨幹 |
+| **工作台 (Workspace)** | AI 開發工廠 · 邊緣 AI 市集 · 國際新聞 | 自然語言多檔生成 + AST/防洩密安檢 + 隔離沙盒自動修復 + GitHub 安全推送；Ollama / OpenClaw / Open WebUI；8 源免費國際 RSS + 08:00 繁中 AI 晨報 |
+| **量化金融 (Finance)** | OKX 量化模擬引擎與影子擂台 | 預設鎖死本地紙上模擬 / OKX 官方模擬盤（實體鎖防誤開實盤 + 禁提幣金鑰）、硬風控防火牆（-3% 日熔斷 / -8% 回撤 / 急停）、每週自動喚醒 Xavier Walk-Forward 自我學習與每日 AI 覆盤 |
+| **安全與設施 (Infrastructure)** | 防火牆與網安 · 省電告警 · NAS · HA | 應用層 WAF 防爆破 + 7 項核心防鎖死規則 + UFW 30 秒自動回滾、電費精算與 SMART 推播、PCIe NAS、Home Assistant |
+| **系統 (System)** | 設定、Open-Core 授權與批量 OTA | AES/Fernet SQLite 加密憑證庫、JWT 安全登入、節點一鍵批量 OTA 與自動回滾 |
 
-### 方式 B：Linux / 樹莓派 / x86 Mini PC 一行指令安裝
+---
+
+## 底層架構與效能優化 (v3.0)
+
+- **Xavier 算力互斥佇列 (`master/services/compute_queue.py`)**：序列化派往 Jetson AGX Xavier 的所有重度 AI/訓練任務，防止併發互搶逾時，並於機架總覽即時呈現排程進度。
+- **全機櫃專案追蹤器 (`master/services/workload_tracker.py`)**：彙整 Pi 4 Master / Jetson Xavier / Jetson Nano / Pi 4 HA / Windows PC 上所有專案與完成百分比，搭配 **15 秒 TTL 背景快取** 零阻塞 2 秒 WebSocket 主迴圈。
+- **100% 離線前端與統一測試總入口**：Vite + Vue 3 + Tailwind 零外部 CDN，一行執行全系統 5 大自動化回歸測試。
+
+---
+
+## 快速安裝與自動化測試
+
 ```bash
-# 1. 安裝主控中心 (Master Controller)
-curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install.sh | bash
+# 一鍵執行全系統 5 大自動化測試套件 (Core v2 + Quant Safety + Dev Studio + Firewall/News + Minimalist v3)
+python tests/run_all_suites.py
+```
 
-# 2. 在任何受控節點 (x86 Mini PC / Proxmox / NVIDIA Jetson / 樹莓派) 安裝通用 Agent
+```bash
+# Linux / 樹莓派 / x86 Mini PC 一鍵部署
+curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install.sh | bash
 curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install-agent.sh | bash
 ```
 
-### 方式 C：Docker Compose 一鍵啟動
-```bash
-docker compose up -d
+Windows 工作站無黑窗開機自啟動：
+```powershell
+powershell -ExecutionPolicy Bypass -File .\install-agent.ps1
 ```
 
 ---
 
-## 🗂️ v2.0 模組化專案架構
+## 專案目錄結構
 
 ```text
 NAS/
-├── VERSION                          # 語意化版本號 (2.0.0)
+├── VERSION                          # 語意化版本號 (3.0.0-rc1)
 ├── Dockerfile & docker-compose.yml  # 容器化 All-in-One 部署
-├── frontend/                        # Vite + Vue 3 + Tailwind + xterm.js 100% 離線模組化原始碼
+├── frontend/                        # Vite + Vue 3 + Minimalist Design Tokens 100% 離線原始碼
 ├── master/
-│   ├── core/                        # SQLite WAL 資料庫、AES/Fernet 憑證加密庫、JWT、Open-Core 授權與無痛遷移
-│   ├── plugins/                     # 通用網通插件總線 (SNMP v2c, OpenWrt, UniFi, MikroTik, CM754, ASUS)
-│   ├── services/                    # AI 應用市集、省電電費精算、SMART 推播告警、批量 OTA 自動回滾、夜間休眠
-│   └── static/                      # 本地編譯完成的零外部 CDN 靜態前端產物
+│   ├── core/                        # SQLite WAL 加密庫、JWT、Open-Core 授權與資料遷移
+│   ├── plugins/                     # 網通插件總線 (CM754, ASUS, SNMP v2c, OpenWrt, UniFi, MikroTik)
+│   ├── services/                    # compute_queue, workload_tracker, quant_*, dev_studio, firewall, news, night_mode, ai_marketplace
+│   └── static/                      # 本地編譯零 CDN 靜態產物
 ├── agents/
-│   ├── universal/                   # 跨平台 x86 Mini PC / Proxmox / RAPL 瓦數 / SMART 統一 Agent
-│   ├── jetson/                      # NVIDIA Jetson AGX Xavier / Orin / Nano 專用 Agent
-│   └── rpi_worker/                  # 樹莓派輕量運算節點 Agent
-├── packaging/                       # Avahi mDNS (rackmaster.local) 與 Raspberry Pi .img.xz 映像檔封裝工具
-└── tests/                           # 完整自動化回歸與 v2.0 資安/授權驗收測試套件
+│   ├── universal/                   # Windows / Linux x86 / Proxmox 通用 Agent
+│   ├── jetson/                      # NVIDIA Jetson AGX Xavier / Nano Agent
+│   ├── rpi_worker/                  # 樹莓派輕量運算節點 Agent
+│   └── quant_trainer/               # Jetson Xavier Purged Walk-Forward GBDT 自我學習訓練器
+├── packaging/                       # Avahi mDNS 與 Raspberry Pi 映像檔封裝工具
+└── tests/                           # 5 大自動化安全與功能測試套件 + run_all_suites.py
 ```

@@ -1,72 +1,105 @@
 <template>
-  <div class="min-h-screen flex flex-col bg-rack-dark text-slate-100">
+  <div class="min-h-screen flex flex-col bg-rack-dark rm-text transition-colors duration-200">
     <!-- 載入中畫面 -->
-    <div v-if="bootState === 'loading'" class="min-h-screen flex items-center justify-center text-sm text-slate-400">
-      正在載入 Rack Master v2.0 安全核心...
+    <div v-if="bootState === 'loading'" class="min-h-screen flex flex-col items-center justify-center gap-3">
+      <div class="w-5 h-5 rounded-full border-2 border-zinc-500 border-t-transparent animate-spin"></div>
+      <div class="text-xs tracking-wide rm-text-muted">正在載入 Rack Master v3.0...</div>
     </div>
 
-    <!-- 首次開機設定精靈 (Onboarding Wizard) -->
+    <!-- 首次開機設定精靈 -->
     <OnboardingWizard v-else-if="bootState === 'onboarding'" @completed="handleAuthReady" />
 
     <!-- 管理員安全登入頁 -->
     <LoginView v-else-if="bootState === 'login'" :setup-info="setupInfo" @logged-in="handleAuthReady" />
 
-    <!-- 主控中心介面 -->
+    <!-- 極簡主義主控介面 (5 大清晰領域 + 髮絲次導航 + 黑白主題切換) -->
     <template v-else>
-      <header class="bg-rack-panel/95 backdrop-blur-md border-b border-rack-border px-3 sm:px-6 py-2.5 sm:py-3 sticky top-0 z-40 shadow-xl">
-        <div class="max-w-7xl mx-auto flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-2.5">
-          <!-- 左側品牌與行動端狀態區 -->
-          <div class="flex items-center justify-between gap-2 min-w-0">
-            <div class="flex items-center gap-2.5 min-w-0">
-              <div class="w-3 h-8 bg-sky-500 rounded-sm shrink-0"></div>
-              <div class="min-w-0">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <span class="text-sm sm:text-lg font-bold tracking-wider text-sky-400">RACK MASTER</span>
-                  <span class="text-[10px] px-2 py-0.5 rounded border font-semibold whitespace-nowrap"
-                    :class="license?.is_pro ? 'bg-amber-500/15 text-amber-300 border-amber-500/40' : 'bg-sky-500/10 text-sky-300 border-sky-500/30'">
-                    {{ license?.edition_label || 'v2.0' }}
-                  </span>
-                </div>
-                <p class="hidden sm:block text-[11px] text-slate-400 truncate">
-                  {{ rackName }} · 100% 離線加密架構 · GPIO IPMI · 邊緣 AI · 省電精算
-                </p>
-              </div>
-            </div>
-
-            <!-- 快捷狀態列 -->
-            <div class="flex items-center gap-1.5 shrink-0">
-              <button @click="snapshot.night_mode?.active ? handleNightWake() : handleNightSleep()"
-                :disabled="nightLoading"
-                class="px-2.5 py-1 rounded-full border text-[11px] font-semibold transition whitespace-nowrap"
-                :class="snapshot.night_mode?.active ? 'bg-indigo-600/30 border-indigo-400/50 text-indigo-200' : 'bg-slate-900 border-rack-border text-amber-300'">
-                {{ snapshot.night_mode?.active ? '☀️ 喚醒' : '🌙 晚上模式' }}
-              </button>
-              <span class="flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900 border border-rack-border text-[11px]">
-                <span class="w-2 h-2 rounded-full" :class="wsConnected ? 'bg-emerald-400 led-pulse' : 'bg-amber-400'"></span>
-                <span>{{ wsConnected ? '即時' : '輪詢' }}</span>
-              </span>
-              <button @click="logout" class="px-2.5 py-1 rounded-full bg-slate-900 hover:bg-rose-600/40 border border-rack-border text-[11px] text-slate-300" title="安全登出">
-                登出
-              </button>
-            </div>
+      <header class="sticky top-0 z-40 bg-rack-dark/90 backdrop-blur-md border-b border-rack-border">
+        <div class="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+          <!-- 左側：極簡品牌識別 -->
+          <div class="flex items-center gap-3 min-w-0">
+            <button @click="selectDomain('overview')" class="flex items-center gap-2.5 text-left group shrink-0">
+              <span class="w-2.5 h-2.5 rounded-sm bg-current opacity-90 transition group-hover:scale-110"></span>
+              <span class="text-sm font-semibold tracking-tight rm-text">RACK MASTER</span>
+            </button>
+            <span class="hidden md:inline-block text-xs rm-text-muted">/</span>
+            <span class="hidden md:inline-block text-xs rm-text-secondary truncate max-w-[180px]">{{ rackName }}</span>
+            <span class="hidden sm:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-rack-border rm-text-muted">
+              v3.0
+            </span>
           </div>
 
-          <!-- 導航分頁列 -->
-          <nav class="flex items-center gap-1 bg-slate-900/90 p-1 rounded-xl border border-rack-border overflow-x-auto no-scrollbar">
-            <button v-for="t in tabs" :key="t.id" @click="currentTab = t.id"
-              :class="currentTab === t.id ? 'bg-sky-600 text-white font-semibold' : 'text-slate-400 hover:text-white'"
-              class="shrink-0 whitespace-nowrap px-3 py-1.5 rounded-lg text-xs transition flex items-center gap-1.5">
-              <span>{{ t.label }}</span>
-              <span v-if="t.badge" class="text-[10px] px-1.5 py-0.2 rounded-full font-mono" :class="t.badgeClass || 'bg-slate-800 text-sky-300'">
-                {{ t.badge }}
+          <!-- 中央：精簡 5 大領域導航 (零溢出、零雜訊) -->
+          <nav class="hidden lg:flex items-center gap-1">
+            <button v-for="d in domains" :key="d.id" @click="selectDomain(d.id)"
+              class="relative px-3.5 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap"
+              :class="activeDomain === d.id
+                ? 'bg-rack-elevated rm-text'
+                : 'rm-text-secondary hover:rm-text'">
+              <span>{{ d.label }}</span>
+              <span v-if="d.dot" class="w-1.5 h-1.5 rounded-full" :class="d.dot"></span>
+              <span v-if="d.badge" class="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded border border-rack-border rm-text-secondary">
+                {{ d.badge }}
               </span>
             </button>
           </nav>
+
+          <!-- 右側：精煉系統工具列 (夜間狀態 / 即時連線 / 主題切換 / 登出) -->
+          <div class="flex items-center gap-2 shrink-0">
+            <button @click="snapshot.night_mode?.active ? handleNightWake() : handleNightSleep()"
+              :disabled="nightLoading"
+              class="px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] font-medium transition whitespace-nowrap flex items-center gap-1.5 rm-btn-ghost">
+              <span class="w-1.5 h-1.5 rounded-full" :class="snapshot.night_mode?.active ? 'bg-indigo-400' : 'bg-emerald-500'"></span>
+              <span>{{ snapshot.night_mode?.active ? '喚醒機櫃' : '夜間模式' }}</span>
+            </button>
+
+            <button @click="toggleTheme"
+              class="px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] font-medium transition rm-btn-ghost whitespace-nowrap"
+              :title="theme === 'dark' ? '切換至瑞士極簡白' : '切換至極簡曜石黑'">
+              {{ theme === 'dark' ? '亮色' : '暗色' }}
+            </button>
+
+            <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] rm-text-secondary tabular-nums">
+              <span class="w-1.5 h-1.5 rounded-full" :class="wsConnected ? 'bg-emerald-500 led-pulse' : 'bg-amber-500'"></span>
+              <span>{{ wsConnected ? '即時' : '輪詢' }}</span>
+            </span>
+
+            <button @click="logout"
+              class="px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] rm-btn-ghost transition whitespace-nowrap">
+              登出
+            </button>
+          </div>
+        </div>
+
+        <!-- 行動與平板端：精簡 5 大領域橫向列 -->
+        <div class="lg:hidden border-t border-rack-border px-4 py-2 flex items-center gap-1 overflow-x-auto no-scrollbar">
+          <button v-for="d in domains" :key="d.id" @click="selectDomain(d.id)"
+            class="px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition flex items-center gap-1.5"
+            :class="activeDomain === d.id ? 'bg-rack-elevated rm-text' : 'rm-text-secondary'">
+            <span>{{ d.label }}</span>
+            <span v-if="d.dot" class="w-1.5 h-1.5 rounded-full" :class="d.dot"></span>
+          </button>
+        </div>
+
+        <!-- 次級髮絲導航 (僅在擁有多個子視圖的領域顯示：工作台 / 安全與設施) -->
+        <div v-if="currentSubTabs.length > 1" class="border-t border-rack-border bg-rack-panel/60">
+          <div class="max-w-7xl mx-auto px-4 sm:px-8 flex items-center gap-6 overflow-x-auto no-scrollbar">
+            <button v-for="sub in currentSubTabs" :key="sub.id" @click="currentTab = sub.id"
+              class="py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition -mb-px flex items-center gap-1.5"
+              :class="currentTab === sub.id
+                ? 'border-current rm-text'
+                : 'border-transparent rm-text-muted hover:rm-text'">
+              <span>{{ sub.label }}</span>
+              <span v-if="sub.badge" class="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded bg-rose-500/15 text-rose-500">
+                {{ sub.badge }}
+              </span>
+            </button>
+          </div>
         </div>
       </header>
 
-      <!-- 主內容容器 -->
-      <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-5">
+      <!-- 主內容容器：加大留白與呼吸感 -->
+      <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-8">
         <RackOverviewView v-if="currentTab === 'rack'"
           :nodes="snapshot.nodes"
           :racks="snapshot.racks"
@@ -75,6 +108,10 @@
           :night-loading="nightLoading"
           :energy-live="snapshot.energy_live"
           :license="license"
+          :workloads="snapshot.workloads"
+          :compute-queue="snapshot.compute_queue"
+          :quant-summary="snapshot.quant_summary"
+          :active-alerts-count="snapshot.active_alerts_count"
           @control="handleControl"
           @open-ssh="sshTarget = $event"
           @night-sleep="handleNightSleep"
@@ -82,6 +119,7 @@
           @night-settings="handleNightSettings"
           @approve-node="approveNode"
           @reject-node="rejectNode"
+          @navigate="navigateToTab"
           @refresh="fetchSnapshot"
           @toast="showToast"
         />
@@ -134,10 +172,12 @@
       <WebSshModal :device="sshTarget" @close="sshTarget = null" />
     </template>
 
-    <!-- 右下角通知 Toast -->
+    <!-- 極簡右下角通知 Toast -->
     <div v-if="toast.msg"
-      class="fixed bottom-4 right-4 z-50 px-4 py-2.5 rounded-xl border shadow-2xl text-xs font-semibold transition"
-      :class="toast.type === 'error' ? 'bg-rose-950/95 border-rose-500 text-rose-200' : 'bg-slate-900/95 border-sky-500/50 text-sky-200'">
+      class="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-xl border shadow-xl text-xs font-medium transition backdrop-blur-md"
+      :class="toast.type === 'error'
+        ? 'bg-rose-950/90 border-rose-500/50 text-rose-200'
+        : 'bg-rack-panel/95 border-rack-border rm-text'">
       {{ toast.msg }}
     </div>
   </div>
@@ -159,7 +199,7 @@ import NewsCenterView from './views/NewsCenterView.vue'
 import IntegrationsView from './views/IntegrationsView.vue'
 import SettingsOtaView from './views/SettingsOtaView.vue'
 
-const bootState = ref('loading') // loading | onboarding | login | ready
+const bootState = ref('loading')
 const setupInfo = ref({})
 const currentUser = ref(null)
 const license = ref({})
@@ -169,6 +209,23 @@ const wsConnected = ref(false)
 const nightLoading = ref(false)
 const sshTarget = ref(null)
 const toast = reactive({ msg: '', type: 'info' })
+
+// 主題切換：預設 Obsidian Minimal Dark，支援一鍵切換 Swiss Minimal Light
+const theme = ref(localStorage.getItem('rm_theme') === 'light' ? 'light' : 'dark')
+function applyTheme(t) {
+  theme.value = t
+  document.documentElement.setAttribute('data-theme', t)
+  if (t === 'dark') {
+    document.documentElement.classList.add('dark')
+  } else {
+    document.documentElement.classList.remove('dark')
+  }
+  try { localStorage.setItem('rm_theme', t) } catch {}
+}
+function toggleTheme() {
+  applyTheme(theme.value === 'dark' ? 'light' : 'dark')
+}
+applyTheme(theme.value)
 
 const snapshot = ref({
   nodes: {},
@@ -180,6 +237,9 @@ const snapshot = ref({
   homeassistant: {},
   tailscale: {},
   pihole: {},
+  workloads: { total_projects: 0, running_projects: 0, active_tasks: [], by_node: {} },
+  compute_queue: { busy: false, queued_count: 0 },
+  quant_summary: {},
   active_alerts_count: 0
 })
 
@@ -187,39 +247,110 @@ let ws = null
 let reconnectTimer = null
 let toastTimer = null
 
-const tabs = computed(() => {
+// 5 大精簡領域對映表
+const DOMAIN_SUBTABS = {
+  overview: [{ id: 'rack', label: '機架與專案總覽' }],
+  workspace: [
+    { id: 'devstudio', label: 'AI 開發工廠' },
+    { id: 'ai', label: '邊緣 AI 市集' },
+    { id: 'news', label: '每日國際新聞' }
+  ],
+  finance: [{ id: 'quant', label: 'OKX 量化模擬' }],
+  infrastructure: [
+    { id: 'netsec', label: '防火牆與網安' },
+    { id: 'energy', label: '省電與告警' },
+    { id: 'nas', label: 'PCIe NAS' },
+    { id: 'ha', label: '智慧家庭 HA' }
+  ],
+  system: [{ id: 'settings', label: '系統設定與 OTA' }]
+}
+
+const TAB_TO_DOMAIN = {
+  rack: 'overview',
+  overview: 'overview',
+  devstudio: 'workspace',
+  ai: 'workspace',
+  news: 'workspace',
+  quant: 'finance',
+  netsec: 'infrastructure',
+  firewall: 'infrastructure',
+  energy: 'infrastructure',
+  nas: 'infrastructure',
+  ha: 'infrastructure',
+  settings: 'system'
+}
+
+const activeDomain = computed(() => TAB_TO_DOMAIN[currentTab.value] || 'overview')
+
+const domains = computed(() => {
   const nodesArr = Object.values(snapshot.value.nodes || {})
   const onlineCnt = nodesArr.filter(n => n.online).length
   const pendingCnt = (snapshot.value.pending_devices || []).length
   const alertCnt = snapshot.value.active_alerts_count || 0
+  const cqBusy = Boolean(snapshot.value.compute_queue?.busy)
+  const ksActive = Boolean(snapshot.value.quant_summary?.kill_switch_active)
+
   return [
     {
-      id: 'rack',
-      label: '機架總覽',
-      badge: pendingCnt > 0 ? `+${pendingCnt} 待配對` : `${onlineCnt}/${nodesArr.length}`,
-      badgeClass: pendingCnt > 0 ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-800 text-sky-300'
+      id: 'overview',
+      label: '總覽',
+      badge: pendingCnt > 0 ? `+${pendingCnt}` : (nodesArr.length ? `${onlineCnt}/${nodesArr.length}` : ''),
+      dot: pendingCnt > 0 ? 'bg-emerald-500 led-pulse' : ''
     },
-    { id: 'ai', label: '🤖 AI 應用市集' },
     {
-      id: 'quant',
-      label: '📈 OKX 量化模擬',
-      badge: snapshot.value.quant_summary?.kill_switch_active ? '急停' : '模擬',
-      badgeClass: snapshot.value.quant_summary?.kill_switch_active ? 'bg-rose-600 text-white font-bold' : 'bg-emerald-500/20 text-emerald-300'
+      id: 'workspace',
+      label: '工作台',
+      dot: cqBusy ? 'bg-blue-500 led-pulse' : ''
     },
-    { id: 'devstudio', label: '🛠️ AI 開發工廠' },
-    { id: 'news', label: '🌍 國際新聞' },
     {
-      id: 'energy',
-      label: '⚡ 省電與告警',
+      id: 'finance',
+      label: '量化金融',
+      dot: ksActive ? 'bg-rose-500 led-pulse' : 'bg-emerald-500'
+    },
+    {
+      id: 'infrastructure',
+      label: '安全與設施',
       badge: alertCnt > 0 ? String(alertCnt) : '',
-      badgeClass: 'bg-rose-600 text-white'
+      dot: alertCnt > 0 ? 'bg-amber-500' : ''
     },
-    { id: 'netsec', label: '🛡️ 防火牆與網安' },
-    { id: 'nas', label: 'PCIe NAS' },
-    { id: 'ha', label: 'Home Assistant' },
-    { id: 'settings', label: '⚙️ 設定與 OTA' }
+    {
+      id: 'system',
+      label: '系統'
+    }
   ]
 })
+
+const currentSubTabs = computed(() => {
+  const list = DOMAIN_SUBTABS[activeDomain.value] || []
+  const alertCnt = snapshot.value.active_alerts_count || 0
+  return list.map(item => ({
+    ...item,
+    badge: item.id === 'energy' && alertCnt > 0 ? String(alertCnt) : ''
+  }))
+})
+
+function selectDomain(domainId) {
+  const subs = DOMAIN_SUBTABS[domainId] || []
+  if (subs.length && !subs.some(s => s.id === currentTab.value)) {
+    currentTab.value = subs[0].id
+  }
+}
+
+function navigateToTab(target) {
+  const mapAlias = {
+    overview: 'rack',
+    firewall: 'netsec',
+    quant: 'quant',
+    devstudio: 'devstudio',
+    ai: 'ai',
+    news: 'news',
+    energy: 'energy',
+    nas: 'nas',
+    ha: 'ha',
+    settings: 'settings'
+  }
+  currentTab.value = mapAlias[target] || 'rack'
+}
 
 function showToast(msg, type = 'info') {
   toast.msg = msg
@@ -314,7 +445,7 @@ async function handleNightSleep() {
   nightLoading.value = true
   try {
     await apiFetch('/api/night-mode/sleep', { method: 'POST', body: {} })
-    showToast('🌙 晚上模式已啟動，受控節點進入省電休眠')
+    showToast('夜間模式已啟動，受控節點進入省電休眠')
     await fetchSnapshot()
   } catch (e) {
     showToast(e.message, 'error')
@@ -327,7 +458,7 @@ async function handleNightWake() {
   nightLoading.value = true
   try {
     await apiFetch('/api/night-mode/wake', { method: 'POST', body: {} })
-    showToast('☀️ 已發送智慧喚醒指令 (WoL / 功耗恢復)')
+    showToast('已發送智慧喚醒指令')
     await fetchSnapshot()
   } catch (e) {
     showToast(e.message, 'error')
@@ -338,14 +469,14 @@ async function handleNightWake() {
 
 async function handleNightSettings(payload) {
   await apiFetch('/api/night-mode/settings', { method: 'POST', body: payload })
-  showToast('已更新晚上模式休眠策略')
+  showToast('已更新夜間模式休眠策略')
   await fetchSnapshot()
 }
 
 async function approveNode(devId) {
   try {
     await apiFetch(`/api/pairing/approve/${devId}`, { method: 'POST', body: {} })
-    showToast(`✓ 已核准節點 ${devId} 並綁定安全金鑰`)
+    showToast(`已核准節點 ${devId} 並綁定安全金鑰`)
     await fetchSnapshot()
   } catch (e) {
     showToast(e.message, 'error')
@@ -353,17 +484,21 @@ async function approveNode(devId) {
 }
 
 async function rejectNode(devId) {
-  await apiFetch(`/api/pairing/reject/${devId}`, { method: 'POST' })
+  await apiFetch(`/api/pairing/reject/${devId}`, { method: 'POST', body: {} })
   await fetchSnapshot()
 }
 
-onUnauthorized(() => {
-  if (bootState.value === 'ready') bootState.value = 'login'
+onMounted(() => {
+  onUnauthorized(() => {
+    if (bootState.value === 'ready') bootState.value = 'login'
+  })
+  checkBootState()
 })
 
-onMounted(checkBootState)
 onBeforeUnmount(() => {
   clearTimeout(reconnectTimer)
-  if (ws) try { ws.close() } catch {}
+  if (ws) {
+    try { ws.close() } catch {}
+  }
 })
 </script>

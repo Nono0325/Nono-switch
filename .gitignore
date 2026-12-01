@@ -17,6 +17,7 @@ ENV/
 
 # Rack Master v2.0 runtime encrypted vault (never commit!)
 master/data/
+data/
 *.db
 *.db-shm
 *.db-wal

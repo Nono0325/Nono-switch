@@ -4,13 +4,210 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ============================================================================
+   Rack Master v3.0 — Minimalism Design Tokens
+   Obsidian Minimal Dark (Default) + Swiss Minimal Light
+   ============================================================================ */
+:root,
+[data-theme='dark'] {
+  --rm-bg: #09090b;
+  --rm-surface: #111114;
+  --rm-surface-2: #18181b;
+  --rm-border: #27272a;
+  --rm-border-subtle: rgba(255, 255, 255, 0.06);
+  --rm-text: #fafafa;
+  --rm-text-secondary: #a1a1aa;
+  --rm-text-muted: #71717a;
+  --rm-accent: #fafafa;
+  --rm-accent-fg: #09090b;
+  --rm-ring: rgba(250, 250, 250, 0.14);
+  color-scheme: dark;
+}
+
+[data-theme='light'] {
+  --rm-bg: #fafafa;
+  --rm-surface: #ffffff;
+  --rm-surface-2: #f4f4f5;
+  --rm-border: #e4e4e7;
+  --rm-border-subtle: rgba(9, 9, 11, 0.06);
+  --rm-text: #09090b;
+  --rm-text-secondary: #52525b;
+  --rm-text-muted: #71717a;
+  --rm-accent: #09090b;
+  --rm-accent-fg: #ffffff;
+  --rm-ring: rgba(9, 9, 11, 0.12);
+  color-scheme: light;
+}
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  scroll-behavior: smooth;
+  background-color: var(--rm-bg);
+  color: var(--rm-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  background-color: var(--rm-bg);
+  color: var(--rm-text);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Minimalist reusable semantic classes */
+.rm-card {
+  background-color: var(--rm-surface);
+  border: 1px solid var(--rm-border);
+  border-radius: 0.875rem;
+}
+
+.rm-inset {
+  background-color: var(--rm-surface-2);
+  border: 1px solid var(--rm-border);
+  border-radius: 0.625rem;
+}
+
+.rm-text {
+  color: var(--rm-text);
+}
+
+.rm-text-secondary {
+  color: var(--rm-text-secondary);
+}
+
+.rm-text-muted {
+  color: var(--rm-text-muted);
+}
+
+.rm-btn-primary {
+  background-color: var(--rm-accent);
+  color: var(--rm-accent-fg);
+  border: 1px solid var(--rm-accent);
+}
+.rm-btn-primary:hover {
+  opacity: 0.9;
+}
+
+.rm-btn-ghost {
+  background-color: transparent;
+  color: var(--rm-text-secondary);
+  border: 1px solid var(--rm-border);
+}
+.rm-btn-ghost:hover {
+  background-color: var(--rm-surface-2);
+  color: var(--rm-text);
+}
+
+/* ============================================================================
+   Swiss Minimal Light — Automatic Legibility Bridge for Sub-Views
+   Ensures all existing domain views (Quant, Dev Studio, Firewall, News, etc.)
+   render cleanly in Swiss Minimal Light mode without contrast issues.
+   ============================================================================ */
+[data-theme='light'] .bg-slate-950,
+[data-theme='light'] .bg-slate-950\/80,
+[data-theme='light'] .bg-slate-950\/70,
+[data-theme='light'] .bg-slate-950\/60,
+[data-theme='light'] .bg-slate-900,
+[data-theme='light'] .bg-slate-900\/95,
+[data-theme='light'] .bg-slate-900\/90,
+[data-theme='light'] .bg-slate-900\/80,
+[data-theme='light'] .bg-slate-900\/75,
+[data-theme='light'] .bg-slate-900\/70,
+[data-theme='light'] .bg-slate-900\/60 {
+  background-color: #f4f4f5 !important;
+}
+
+[data-theme='light'] .bg-slate-800,
+[data-theme='light'] .bg-slate-800\/80 {
+  background-color: #e4e4e7 !important;
+}
+
+[data-theme='light'] .border-slate-800,
+[data-theme='light'] .border-slate-800\/80,
+[data-theme='light'] .border-slate-700 {
+  border-color: #e4e4e7 !important;
+}
+
+[data-theme='light'] .text-white:not(.rm-keep-white):not(.bg-sky-600):not(.bg-emerald-600):not(.bg-rose-600):not(.bg-indigo-600):not(.bg-zinc-900),
+[data-theme='light'] .text-slate-100,
+[data-theme='light'] .text-slate-200 {
+  color: #09090b !important;
+}
+
+[data-theme='light'] .text-slate-300 {
+  color: #3f3f46 !important;
+}
+
+[data-theme='light'] .text-slate-400 {
+  color: #52525b !important;
+}
+
+[data-theme='light'] .text-emerald-300,
+[data-theme='light'] .text-emerald-400 {
+  color: #047857 !important;
+}
+
+[data-theme='light'] .text-sky-300,
+[data-theme='light'] .text-sky-400 {
+  color: #0369a1 !important;
+}
+
+[data-theme='light'] .text-indigo-200,
+[data-theme='light'] .text-indigo-300 {
+  color: #4338ca !important;
+}
+
+[data-theme='light'] .text-amber-200,
+[data-theme='light'] .text-amber-300 {
+  color: #b45309 !important;
+}
+
+[data-theme='light'] .text-rose-200,
+[data-theme='light'] .text-rose-300,
+[data-theme='light'] .text-rose-400 {
+  color: #be123c !important;
+}
+
+[data-theme='light'] .bg-emerald-950\/80,
+[data-theme='light'] .bg-emerald-950\/60,
+[data-theme='light'] .bg-emerald-950\/40 {
+  background-color: #ecfdf5 !important;
+}
+
+[data-theme='light'] .bg-rose-950\/95,
+[data-theme='light'] .bg-rose-950\/60,
+[data-theme='light'] .bg-rose-950\/40 {
+  background-color: #fff1f2 !important;
+}
+
+[data-theme='light'] .bg-indigo-950\/70,
+[data-theme='light'] .bg-indigo-950\/40 {
+  background-color: #eef2ff !important;
+}
+
+[data-theme='light'] .bg-amber-950\/40 {
+  background-color: #fffbeb !important;
+}
+
+[data-theme='light'] input,
+[data-theme='light'] select,
+[data-theme='light'] textarea {
+  background-color: #ffffff;
+  color: #09090b;
+  border-color: #d4d4d8;
+}
+
 .led-pulse {
-  animation: rm-pulse 1.6s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  animation: rm-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 }
 
 @keyframes rm-pulse {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.32; }
+  50% { opacity: 0.35; }
 }
 
 .no-scrollbar::-webkit-scrollbar {
@@ -19,11 +216,6 @@
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
-}
-
-html {
-  -webkit-tap-highlight-color: transparent;
-  scroll-behavior: smooth;
 }
 
 .terminal-container .xterm {

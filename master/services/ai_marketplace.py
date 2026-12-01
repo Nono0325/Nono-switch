@@ -68,9 +68,30 @@ AI_APP_CATALOG: List[Dict[str, Any]] = [
 class AIMarketplaceService:
     """負責探測全機櫃 AI 服務運行狀態，並支援透過加密 SSH 一鍵遠端部署與串接"""
 
-    def __init__(self, db: DatabaseManager):
+    def __init__(self, db: DatabaseManager, cache_ttl_secs: float = 15.0):
         self.db = db
         self._tasks: Dict[str, asyncio.Task] = {}
+        self.cache_ttl_secs = cache_ttl_secs
+        self._status_cache: Optional[Dict[str, Any]] = None
+        self._status_cache_ts: float = 0.0
+
+    def get_cached_status(
+        self,
+        nodes: Optional[Dict[str, Any]] = None,
+        is_pro: bool = True,
+        force_refresh: bool = False,
+    ) -> Dict[str, Any]:
+        now = time.time()
+        if (
+            not force_refresh
+            and self._status_cache is not None
+            and (now - self._status_cache_ts) < self.cache_ttl_secs
+        ):
+            return self._status_cache
+        data = self.get_live_status(nodes=nodes, is_pro=is_pro)
+        self._status_cache = data
+        self._status_cache_ts = time.time()
+        return data
 
     def _find_node_ip(self, nodes: Dict[str, Any], preferred_id: str, fallback_ip: str) -> str:
         if nodes and preferred_id in nodes and nodes[preferred_id].get("ip"):

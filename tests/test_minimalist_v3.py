@@ -1,0 +1,167 @@
+# ==============================================================================
+#  Rack Master v3.0 Minimalist — 算力互斥佇列、節點專案進度追蹤與離線極簡套件測試
+# ==============================================================================
+
+import os
+import gc
+import sys
+import shutil
+import asyncio
+import tempfile
+import unittest
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MASTER_DIR = os.path.join(REPO_ROOT, "master")
+if MASTER_DIR not in sys.path:
+    sys.path.insert(0, MASTER_DIR)
+
+from fastapi.testclient import TestClient
+from core.database import DatabaseManager
+from services.compute_queue import XavierComputeQueue
+from services.workload_tracker import ClusterWorkloadTracker
+from services.quant_engine import QuantTradingEngine
+from services.dev_studio import DevStudioService
+from services.firewall_service import FirewallService
+from services.news_service import NewsService
+from listener import RackListener
+from server import create_app
+
+
+class TestMinimalistV3(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="rm_v3_test_")
+        self.db = DatabaseManager(self.tmpdir)
+
+    def tearDown(self):
+        self.db = None
+        gc.collect()
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def test_01_compute_queue_serializes_concurrent_xavier_jobs(self):
+        """驗證 XavierComputeQueue 確實以 FIFO 互斥序列化併發任務，絕不互搶 CPU/RAM"""
+        async def _run():
+            q = XavierComputeQueue(node_id="jetson_agx")
+            events = []
+
+            async def worker(name: str, delay: float):
+                async with q.acquire(kind="dev_studio", title=f"Job {name}", stage="啟動", target_tab="devstudio") as h:
+                    events.append(f"start:{name}")
+                    st = q.get_status()
+                    self.assertTrue(st["busy"])
+                    self.assertEqual(st["active_job"]["title"], f"Job {name}")
+                    h.update(progress_pct=60, stage=f"處理 {name}")
+                    await asyncio.sleep(delay)
+                    events.append(f"end:{name}")
+
+            t1 = asyncio.create_task(worker("A", 0.08))
+            await asyncio.sleep(0.01)
+            t2 = asyncio.create_task(worker("B", 0.04))
+            await asyncio.sleep(0.01)
+            mid_status = q.get_status()
+            self.assertEqual(mid_status["queued_count"], 1)
+            self.assertEqual(mid_status["queued_jobs"][0]["title"], "Job B")
+
+            await asyncio.gather(t1, t2)
+            self.assertEqual(events, ["start:A", "end:A", "start:B", "end:B"])
+            end_status = q.get_status()
+            self.assertFalse(end_status["busy"])
+            self.assertEqual(end_status["queued_count"], 0)
+            self.assertGreaterEqual(len(end_status["recent_jobs"]), 2)
+
+        asyncio.run(_run())
+
+    def test_02_workload_tracker_maps_projects_and_progress_per_node(self):
+        """驗證 ClusterWorkloadTracker 準確將各專案與進度對應至 Pi 4 / Xavier / Nano / HA / PC"""
+        cq = XavierComputeQueue()
+        quant = QuantTradingEngine(self.db, repo_root=REPO_ROOT, compute_queue=cq)
+        dev = DevStudioService(self.db, compute_queue=cq)
+        fw = FirewallService(self.db)
+        news = NewsService(self.db, compute_queue=cq)
+
+        tracker = ClusterWorkloadTracker(
+            quant=quant,
+            dev_studio=dev,
+            firewall=fw,
+            news=news,
+            compute_queue=cq,
+        )
+        # 模擬 15s TTL 快取已載入外部 AI 服務
+        tracker._ai_cache = {
+            "ollama": {"online": True, "models": [{"name": "qwen2.5:1.5b"}], "running": [{"name": "qwen2.5:1.5b"}]},
+            "openclaw": {"online": True},
+            "open_webui": {"online": True},
+        }
+        tracker._ai_cache_ts = 9e12
+
+        nodes = {
+            "master_pi": {"id": "master_pi", "name": "Raspberry Pi 4 Master", "type": "master", "online": True},
+            "jetson_agx": {"id": "jetson_agx", "name": "Jetson AGX Xavier", "type": "jetson", "online": True},
+            "jetson_nano": {"id": "jetson_nano", "name": "Jetson Nano", "type": "jetson", "online": True},
+            "pi4_ha": {"id": "pi4_ha", "name": "Pi 4 Home Assistant", "type": "rpi_worker", "online": True},
+            "x86_minipc_nono": {"id": "x86_minipc_nono", "name": "Nono Windows PC", "type": "x86_minipc", "online": True, "cpu_percent": 12.0, "mem_percent": 42.0},
+        }
+        summary = tracker.build_summary(nodes)
+
+        self.assertGreaterEqual(summary["total_projects"], 8)
+        self.assertGreaterEqual(summary["running_projects"], 6)
+        self.assertIn("master_pi", summary["by_node"])
+        self.assertIn("jetson_agx", summary["by_node"])
+        self.assertIn("jetson_nano", summary["by_node"])
+        self.assertIn("pi4_ha", summary["by_node"])
+        self.assertIn("x86_minipc_nono", summary["by_node"])
+
+        master_ids = {p["id"] for p in summary["by_node"]["master_pi"]}
+        self.assertIn("quant_engine", master_ids)
+        self.assertIn("firewall_waf", master_ids)
+        self.assertIn("global_news", master_ids)
+
+        xavier_ids = {p["id"] for p in summary["by_node"]["jetson_agx"]}
+        self.assertIn("xavier_ollama", xavier_ids)
+        self.assertIn("quant_trainer_sched", xavier_ids)
+
+        nano_ids = {p["id"] for p in summary["by_node"]["jetson_nano"]}
+        self.assertIn("nano_openclaw", nano_ids)
+        self.assertIn("nano_webui", nano_ids)
+
+    def test_03_workload_api_endpoints_authenticated(self):
+        """驗證 /api/workloads 與 /api/compute-queue 均受 JWT 保護並正確回傳結構"""
+        listener = RackListener(data_dir=self.tmpdir, strict_pairing=True)
+        listener.db.upsert_user("admin", "secret123", role="admin")
+        listener.db.set_meta("setup_completed", "true")
+        app = create_app(listener)
+        client = TestClient(app)
+
+        # 未登入應被 401 攔截
+        self.assertEqual(client.get("/api/workloads").status_code, 401)
+        self.assertEqual(client.get("/api/compute-queue").status_code, 401)
+
+        login_r = client.post("/api/auth/login", json={"username": "admin", "password": "secret123"})
+        self.assertEqual(login_r.status_code, 200)
+        tok = login_r.json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        w_r = client.get("/api/workloads", headers=hdr)
+        self.assertEqual(w_r.status_code, 200)
+        w_data = w_r.json()
+        self.assertIn("by_node", w_data)
+        self.assertIn("active_tasks", w_data)
+        self.assertIn("compute_queue", w_data)
+
+        cq_r = client.get("/api/compute-queue", headers=hdr)
+        self.assertEqual(cq_r.status_code, 200)
+        self.assertIn("busy", cq_r.json())
+        self.assertIn("queued_count", cq_r.json())
+
+    def test_04_repo_hygiene_no_plaintext_token_or_cdn(self):
+        """驗證程式碼庫清理完成：無明文 ha_long_token.txt，且前端靜態檔 100% 離線零 CDN"""
+        self.assertFalse(os.path.exists(os.path.join(REPO_ROOT, "ha_long_token.txt")))
+        index_html = os.path.join(MASTER_DIR, "static", "index.html")
+        self.assertTrue(os.path.exists(index_html))
+        content = open(index_html, "r", encoding="utf-8").read()
+        self.assertNotIn("cdn.tailwindcss.com", content)
+        self.assertNotIn("unpkg.com", content)
+        self.assertNotIn("fonts.googleapis.com", content)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

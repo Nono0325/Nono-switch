@@ -9,11 +9,32 @@ export default {
     extend: {
       colors: {
         rack: {
-          dark: '#0a0f1d',
-          panel: '#131b2e',
-          border: '#1e293b',
-          accent: '#38bdf8'
+          dark: 'var(--rm-bg)',
+          panel: 'var(--rm-surface)',
+          elevated: 'var(--rm-surface-2)',
+          border: 'var(--rm-border)',
+          accent: 'var(--rm-accent)'
         }
+      },
+      fontFamily: {
+        sans: [
+          'Inter',
+          '-apple-system',
+          'BlinkMacSystemFont',
+          '"SF Pro Text"',
+          '"Noto Sans TC"',
+          '"Microsoft JhengHei"',
+          'sans-serif'
+        ],
+        mono: [
+          '"JetBrains Mono"',
+          '"SF Mono"',
+          'ui-monospace',
+          'SFMono-Regular',
+          'Menlo',
+          'Consolas',
+          'monospace'
+        ]
       }
     }
   },
