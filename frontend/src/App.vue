@@ -91,6 +91,10 @@
           @toast="showToast"
         />
 
+        <QuantTradingView v-else-if="currentTab === 'quant'"
+          @toast="showToast"
+        />
+
         <EnergyAlertsView v-else-if="currentTab === 'energy'"
           @toast="showToast"
         />
@@ -132,6 +136,7 @@ import LoginView from './components/LoginView.vue'
 import WebSshModal from './components/WebSshModal.vue'
 import RackOverviewView from './views/RackOverviewView.vue'
 import AIMarketplaceView from './views/AIMarketplaceView.vue'
+import QuantTradingView from './views/QuantTradingView.vue'
 import EnergyAlertsView from './views/EnergyAlertsView.vue'
 import IntegrationsView from './views/IntegrationsView.vue'
 import SettingsOtaView from './views/SettingsOtaView.vue'
@@ -177,6 +182,12 @@ const tabs = computed(() => {
       badgeClass: pendingCnt > 0 ? 'bg-emerald-500 text-slate-950 font-bold' : 'bg-slate-800 text-sky-300'
     },
     { id: 'ai', label: '🤖 AI 應用市集' },
+    {
+      id: 'quant',
+      label: '📈 OKX 量化模擬',
+      badge: snapshot.value.quant_summary?.kill_switch_active ? '急停' : '模擬',
+      badgeClass: snapshot.value.quant_summary?.kill_switch_active ? 'bg-rose-600 text-white font-bold' : 'bg-emerald-500/20 text-emerald-300'
+    },
     {
       id: 'energy',
       label: '⚡ 省電與告警',

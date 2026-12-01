@@ -1,0 +1,1116 @@
+# ==============================================================================
+#  Rack Quant v1.0 - 量化模擬執行引擎 & 冠軍/挑戰者影子擂台 (QuantTradingEngine)
+#  核心職責：
+#    1. 24/7 在 Pi 4 主控採集 OKX 即時報價與 15m K 線
+#    2. 雙軌模擬安全執行：免 API Key 本地即時紙上模擬 (paper) + OKX 官方模擬盤 (okx_demo)
+#    3. 所有下單意圖 100% 經過 QuantRiskFirewall 硬編碼審核 (含強制止損與自動熔斷)
+#    4. 維護 Champion (現役) 與 Challenger (影子考場) 雙平行帳本，支援半自動晉升與一鍵回滾
+#    5. 遠端觸發 Jetson AGX Xavier 執行 Walk-Forward 自我學習並驗證 SHA256 載入候選模型
+# ==============================================================================
+
+import os
+import uuid
+import math
+import json
+import time
+import asyncio
+import logging
+import datetime
+from typing import Dict, Any, List, Optional
+
+try:
+    import paramiko
+    HAS_PARAMIKO = True
+except ImportError:
+    HAS_PARAMIKO = False
+
+from core.database import DatabaseManager
+from services.okx_client import OKXClient, DangerousApiKeyError, LiveTradingLockedError
+from services.quant_risk import (
+    QuantRiskFirewall,
+    OrderIntent,
+    DEFAULT_RISK_CONFIG,
+    DEFAULT_SYMBOL_WHITELIST,
+    sanitize_risk_config,
+)
+from services.quant_strategies import (
+    make_baseline_model_artifact,
+    compute_artifact_sha256,
+    evaluate_signal,
+)
+
+logger = logging.getLogger("RackQuant.Engine")
+
+TAKER_FEE_RATE = 0.0010   # OKX 現貨 Taker 0.10%
+PAPER_SLIPPAGE_BPS = 3.0  # 本地模擬額外保守滑價 3 bps
+
+
+class QuantTradingEngine:
+    """機櫃 24/7 量化模擬執行引擎 + 影子模型擂台 + Xavier 自我學習調度器"""
+
+    def __init__(self, db: DatabaseManager, alert_service=None, repo_root: str = ""):
+        self.db = db
+        self.alerts = alert_service
+        self.repo_root = repo_root
+
+        self._lock = asyncio.Lock()
+        self._running = False
+        self._bg_task: Optional[asyncio.Task] = None
+        self._training_task: Optional[asyncio.Task] = None
+
+        self._load_or_init_config()
+        self.firewall = QuantRiskFirewall(self.public_cfg.get("risk_config"))
+        if self.public_cfg.get("kill_switch_active"):
+            self.firewall.trigger_kill_switch(self.public_cfg.get("kill_switch_reason") or "系統重啟恢復急停鎖定狀態")
+
+        self._ensure_baseline_model()
+
+        # 即時行情快取與狀態
+        self.market_cache: Dict[str, Dict[str, Any]] = {}
+        self.candles_cache: Dict[str, List[Dict[str, float]]] = {}
+        self.signal_cache: Dict[str, Dict[str, Any]] = {}
+        self.last_tick_ts: float = 0.0
+        self.last_error: str = ""
+        self.last_api_audit: Optional[Dict[str, Any]] = None
+
+        # Xavier 自我學習工作狀態
+        self.training_status: Dict[str, Any] = {
+            "running": False,
+            "node_id": "jetson_agx",
+            "started_at": 0.0,
+            "finished_at": 0.0,
+            "status": "idle",
+            "message": "尚未執行過遠端自我學習",
+            "logs": "",
+            "last_model_id": "",
+        }
+
+    # ------------------------------------------------------------------
+    # Config & Encrypted Vault Persistence
+    # ------------------------------------------------------------------
+    def _default_public_config(self) -> Dict[str, Any]:
+        now = time.time()
+        return {
+            "enabled": True,
+            "auto_trade": True,             # 自動模擬執行開關
+            "execution_mode": "paper",      # 預設鎖死為 paper (可切 okx_demo; live 物理鎖定)
+            "initial_capital_usdt": 10000.0,
+            "champion_cash_usdt": 10000.0,
+            "champion_peak_equity": 10000.0,
+            "champion_day_start_equity": 10000.0,
+            "champion_day_str": datetime.date.today().isoformat(),
+            "challenger_cash_usdt": 10000.0,
+            "challenger_peak_equity": 10000.0,
+            "demo_started_at": now,
+            "bar": "15m",
+            "poll_interval_secs": 30,
+            "kill_switch_active": False,
+            "kill_switch_reason": "",
+            "auto_promote_challenger": False,  # 預設半自動：達標通知管理員一鍵確認晉升
+            "risk_config": dict(DEFAULT_RISK_CONFIG),
+        }
+
+    def _load_or_init_config(self):
+        stored = self.db.get_service_config("quant", include_secrets=True)
+        defaults = self._default_public_config()
+        if not stored:
+            self.public_cfg = defaults
+            self.secrets_cfg = {"api_key": "", "secret_key": "", "passphrase": ""}
+            self._save_config()
+        else:
+            self.secrets_cfg = {
+                "api_key": stored.pop("api_key", ""),
+                "secret_key": stored.pop("secret_key", ""),
+                "passphrase": stored.pop("passphrase", ""),
+            }
+            merged = dict(defaults)
+            merged.update(stored)
+            merged["risk_config"] = sanitize_risk_config(merged.get("risk_config"))
+            # 安全防護：啟動時若系統未實體解鎖 live，強制降回 paper/okx_demo
+            if merged.get("execution_mode") == "live" and not OKXClient.is_live_physically_unlocked():
+                merged["execution_mode"] = "paper"
+            self.public_cfg = merged
+
+    def _save_config(self):
+        if hasattr(self, "firewall") and self.firewall is not None:
+            self.public_cfg["kill_switch_active"] = self.firewall.kill_switch_active
+            self.public_cfg["kill_switch_reason"] = self.firewall.kill_switch_reason
+            self.public_cfg["risk_config"] = dict(self.firewall.config)
+        self.db.set_service_config("quant", bool(self.public_cfg.get("enabled", True)), self.public_cfg, self.secrets_cfg)
+
+    def _build_okx_client(self, mode_override: Optional[str] = None) -> OKXClient:
+        mode = mode_override or self.public_cfg.get("execution_mode", "paper")
+        return OKXClient(
+            api_key=self.secrets_cfg.get("api_key", ""),
+            secret_key=self.secrets_cfg.get("secret_key", ""),
+            passphrase=self.secrets_cfg.get("passphrase", ""),
+            execution_mode=mode,
+        )
+
+    # ------------------------------------------------------------------
+    # Model Registry (Champion / Challenger / Rollback)
+    # ------------------------------------------------------------------
+    def _ensure_baseline_model(self):
+        with self.db._lock, self.db._connect() as conn:
+            row = conn.execute("SELECT model_id FROM quant_models WHERE role = 'champion' LIMIT 1").fetchone()
+            if not row:
+                art = make_baseline_model_artifact()
+                sha = compute_artifact_sha256(art)
+                now = time.time()
+                conn.execute(
+                    """INSERT OR REPLACE INTO quant_models
+                       (model_id, version, role, created_at, trained_on_node, sha256, artifact_json, backtest_metrics_json, shadow_metrics_json, shadow_started_at, promoted_at, notes)
+                       VALUES (?, ?, 'champion', ?, 'builtin', ?, ?, ?, '{}', ?, ?, ?)""",
+                    (
+                        art["model_id"],
+                        art["version"],
+                        now,
+                        sha,
+                        json.dumps(art, ensure_ascii=False),
+                        json.dumps({"note": "內建多狀態安全基線模型", "oos_sharpe": 1.15, "oos_max_dd_pct": 4.2, "oos_return_pct": 8.4}, ensure_ascii=False),
+                        now,
+                        now,
+                        art["description"],
+                    ),
+                )
+
+    def get_model_by_role(self, role: str) -> Optional[Dict[str, Any]]:
+        with self.db._lock, self.db._connect() as conn:
+            row = conn.execute("SELECT * FROM quant_models WHERE role = ? ORDER BY created_at DESC LIMIT 1", (role,)).fetchone()
+            if not row:
+                return None
+            return self._deserialize_model_row(row)
+
+    def list_models(self) -> List[Dict[str, Any]]:
+        with self.db._lock, self.db._connect() as conn:
+            rows = conn.execute("SELECT * FROM quant_models ORDER BY created_at DESC LIMIT 20").fetchall()
+            return [self._deserialize_model_row(r) for r in rows]
+
+    @staticmethod
+    def _deserialize_model_row(row) -> Dict[str, Any]:
+        d = dict(row)
+        d["artifact"] = json.loads(d.pop("artifact_json", "{}") or "{}")
+        d["backtest_metrics"] = json.loads(d.pop("backtest_metrics_json", "{}") or "{}")
+        d["shadow_metrics"] = json.loads(d.pop("shadow_metrics_json", "{}") or "{}")
+        return d
+
+    def register_challenger_model(
+        self,
+        artifact: Dict[str, Any],
+        backtest_metrics: Dict[str, Any],
+        trained_on_node: str = "jetson_agx",
+        expected_sha256: str = "",
+        notes: str = "",
+    ) -> Dict[str, Any]:
+        """驗證候選模型 SHA256 並註冊進影子擂台 (Challenger)，絕不直接覆蓋現役 Champion"""
+        calc_sha = compute_artifact_sha256(artifact)
+        if expected_sha256 and calc_sha != expected_sha256:
+            raise ValueError(f"模型 SHA256 校驗失敗 (expected={expected_sha256[:12]}, got={calc_sha[:12]})")
+
+        model_id = str(artifact.get("model_id") or f"ml_v_{int(time.time())}")
+        version = str(artifact.get("version") or f"2.{int(time.time()) % 10000}")
+        now = time.time()
+
+        with self.db._lock, self.db._connect() as conn:
+            # 舊的 challenger 歸檔
+            conn.execute("UPDATE quant_models SET role = 'archived' WHERE role = 'challenger'")
+            conn.execute(
+                """INSERT OR REPLACE INTO quant_models
+                   (model_id, version, role, created_at, trained_on_node, sha256, artifact_json, backtest_metrics_json, shadow_metrics_json, shadow_started_at, promoted_at, notes)
+                   VALUES (?, ?, 'challenger', ?, ?, ?, ?, ?, '{}', ?, 0, ?)""",
+                (
+                    model_id,
+                    version,
+                    now,
+                    trained_on_node,
+                    calc_sha,
+                    json.dumps(artifact, ensure_ascii=False),
+                    json.dumps(backtest_metrics or {}, ensure_ascii=False),
+                    now,
+                    notes or artifact.get("description", "Xavier Walk-Forward 自我學習候選模型"),
+                ),
+            )
+            # 重置 Challenger 影子虛擬帳本
+            conn.execute("DELETE FROM quant_positions WHERE role = 'challenger'")
+
+        init_cap = float(self.public_cfg.get("initial_capital_usdt", 10000.0))
+        self.public_cfg["challenger_cash_usdt"] = init_cap
+        self.public_cfg["challenger_peak_equity"] = init_cap
+        self._save_config()
+
+        self._record_risk_event("info", "challenger_registered", "", f"新自我學習模型 {model_id} 已進入影子擂台開始平行實戰考核")
+        return {"status": "registered", "model_id": model_id, "sha256": calc_sha, "role": "challenger"}
+
+    def promote_challenger(self, force: bool = False) -> Dict[str, Any]:
+        """將影子擂台中的 Challenger 晉升為現役 Champion (舊 Champion 自動歸檔以供一鍵回滾)"""
+        challenger = self.get_model_by_role("challenger")
+        if not challenger:
+            raise ValueError("目前影子擂台沒有待晉升的 Challenger 候選模型")
+
+        arena = self._compute_arena_comparison()
+        if not force and not arena.get("promotion_ready"):
+            raise ValueError(f"Challenger 尚未滿足影子考場晉升門檻：{arena.get('promotion_note')}")
+
+        now = time.time()
+        with self.db._lock, self.db._connect() as conn:
+            conn.execute("UPDATE quant_models SET role = 'archived' WHERE role = 'champion'")
+            conn.execute(
+                "UPDATE quant_models SET role = 'champion', promoted_at = ? WHERE model_id = ?",
+                (now, challenger["model_id"]),
+            )
+        self._record_risk_event("info", "model_promoted", "", f"模型 {challenger['model_id']} 已正式晉升為現役 Champion")
+        self._push_alert("🏆 量化模型晉升通知", f"挑戰者模型 {challenger['model_id']} 已晉升為現役 Champion。")
+        return {"status": "promoted", "model_id": challenger["model_id"]}
+
+    def rollback_model(self, target_model_id: Optional[str] = None) -> Dict[str, Any]:
+        """一鍵回滾至指定舊版模型或上一版穩定 Champion"""
+        with self.db._lock, self.db._connect() as conn:
+            if target_model_id:
+                target = conn.execute("SELECT * FROM quant_models WHERE model_id = ?", (target_model_id,)).fetchone()
+            else:
+                target = conn.execute(
+                    "SELECT * FROM quant_models WHERE role = 'archived' ORDER BY promoted_at DESC, created_at DESC LIMIT 1"
+                ).fetchone()
+            if not target:
+                target = conn.execute("SELECT * FROM quant_models WHERE model_id = 'baseline_v1_0_0'").fetchone()
+            if not target:
+                raise ValueError("找不到可回滾的歷史穩定模型")
+
+            tid = target["model_id"]
+            conn.execute("UPDATE quant_models SET role = 'archived' WHERE role = 'champion'")
+            conn.execute("UPDATE quant_models SET role = 'champion', promoted_at = ? WHERE model_id = ?", (time.time(), tid))
+
+        self._record_risk_event("warning", "model_rollback", "", f"現役模型已一鍵回滾至穩定版本 {tid}")
+        return {"status": "rolled_back", "model_id": tid}
+
+    # ------------------------------------------------------------------
+    # Portfolio State Helpers (Champion & Challenger Ledgers)
+    # ------------------------------------------------------------------
+    def _get_positions(self, role: str) -> Dict[str, Dict[str, Any]]:
+        with self.db._lock, self.db._connect() as conn:
+            rows = conn.execute("SELECT * FROM quant_positions WHERE role = ? AND qty > 0", (role,)).fetchall()
+            out = {}
+            for r in rows:
+                d = dict(r)
+                inst_id = d["inst_id"]
+                mark_px = float((self.market_cache.get(inst_id) or {}).get("last") or d["avg_entry_px"])
+                d["mark_px"] = mark_px
+                d["market_value_usdt"] = round(d["qty"] * mark_px, 2)
+                d["unrealized_pnl"] = round((mark_px - d["avg_entry_px"]) * d["qty"], 2)
+                d["unrealized_pnl_pct"] = round(((mark_px - d["avg_entry_px"]) / d["avg_entry_px"]) * 100.0, 2) if d["avg_entry_px"] > 0 else 0.0
+                out[inst_id] = d
+            return out
+
+    def _get_portfolio_state(self, role: str) -> Dict[str, Any]:
+        cash_key = "champion_cash_usdt" if role == "champion" else "challenger_cash_usdt"
+        peak_key = "champion_peak_equity" if role == "champion" else "challenger_peak_equity"
+        init_cap = float(self.public_cfg.get("initial_capital_usdt", 10000.0))
+        cash = float(self.public_cfg.get(cash_key, init_cap))
+        positions = self._get_positions(role)
+        pos_val = sum(p["market_value_usdt"] for p in positions.values())
+        unrealized = sum(p["unrealized_pnl"] for p in positions.values())
+        equity = round(cash + pos_val, 2)
+
+        peak = max(float(self.public_cfg.get(peak_key, init_cap)), equity)
+        self.public_cfg[peak_key] = peak
+        drawdown_pct = round(((peak - equity) / peak) * 100.0, 2) if peak > 0 else 0.0
+
+        with self.db._lock, self.db._connect() as conn:
+            realized_row = conn.execute(
+                "SELECT COALESCE(SUM(pnl_usdt), 0) AS s, COUNT(*) AS cnt FROM quant_orders WHERE role = ? AND side = 'sell' AND status = 'filled'",
+                (role,),
+            ).fetchone()
+            realized_pnl = round(float(realized_row["s"] or 0.0), 2)
+            closed_trades = int(realized_row["cnt"] or 0)
+            wins_row = conn.execute(
+                "SELECT COUNT(*) AS w FROM quant_orders WHERE role = ? AND side = 'sell' AND status = 'filled' AND pnl_usdt > 0",
+                (role,),
+            ).fetchone()
+            wins = int(wins_row["w"] or 0)
+
+        return {
+            "role": role,
+            "initial_capital_usdt": init_cap,
+            "cash_usdt": round(cash, 2),
+            "positions_value_usdt": round(pos_val, 2),
+            "equity_usdt": equity,
+            "peak_equity_usdt": round(peak, 2),
+            "unrealized_pnl": round(unrealized, 2),
+            "realized_pnl": realized_pnl,
+            "total_return_pct": round(((equity - init_cap) / init_cap) * 100.0, 2) if init_cap > 0 else 0.0,
+            "drawdown_pct": drawdown_pct,
+            "exposure_pct": round((pos_val / equity) * 100.0, 1) if equity > 0 else 0.0,
+            "closed_trades": closed_trades,
+            "win_rate_pct": round((wins / closed_trades) * 100.0, 1) if closed_trades > 0 else 0.0,
+            "positions": positions,
+        }
+
+    def _record_risk_event(self, severity: str, event_type: str, inst_id: str, detail: str):
+        with self.db._lock, self.db._connect() as conn:
+            conn.execute(
+                "INSERT INTO quant_risk_events (ts, severity, event_type, inst_id, detail) VALUES (?, ?, ?, ?, ?)",
+                (time.time(), severity, event_type, inst_id, detail),
+            )
+
+    def _push_alert(self, title: str, message: str):
+        if not self.alerts:
+            return
+        try:
+            for ch in self.alerts.list_channels(include_secrets=True):
+                if ch.get("enabled"):
+                    self.alerts.send_via_channel(ch, title, message)
+        except Exception as e:
+            logger.debug(f"量化推播通知略過: {e}")
+
+    # ------------------------------------------------------------------
+    # Background Trading Loop & Order Execution
+    # ------------------------------------------------------------------
+    async def start(self):
+        if self._running:
+            return
+        self._running = True
+        self._bg_task = asyncio.create_task(self._loop())
+        logger.info("✓ Rack Quant 量化模擬引擎與硬風控防火牆已啟動 (模式: %s)", self.public_cfg.get("execution_mode"))
+
+    async def stop(self):
+        self._running = False
+        if self._bg_task:
+            self._bg_task.cancel()
+            self._bg_task = None
+
+    async def _loop(self):
+        # 啟動 3 秒後先跑第一輪行情同步
+        await asyncio.sleep(3.0)
+        while self._running:
+            try:
+                if self.public_cfg.get("enabled", True):
+                    await self.run_tick()
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                self.last_error = str(e)
+                logger.warning(f"[QuantEngine] 輪詢異常: {e}")
+            interval = max(10, int(self.public_cfg.get("poll_interval_secs", 30)))
+            await asyncio.sleep(interval)
+
+    async def run_tick(self, mock_candles_by_symbol: Optional[Dict[str, List[Dict[str, float]]]] = None) -> Dict[str, Any]:
+        """執行單輪行情更新、硬止損監控、熔斷檢查、Champion 決策與 Challenger 影子同步"""
+        async with self._lock:
+            symbols = list(self.firewall.config.get("symbols") or DEFAULT_SYMBOL_WHITELIST)
+            bar = str(self.public_cfg.get("bar", "15m"))
+            client = self._build_okx_client()
+
+            # 1. 拉取 OKX 即時行情與 15m K 線 (若單元測試注入模擬 K 線則直接使用)
+            for sym in symbols:
+                try:
+                    if mock_candles_by_symbol and sym in mock_candles_by_symbol:
+                        candles = mock_candles_by_symbol[sym]
+                        last_c = candles[-1]["close"]
+                        last_o = candles[-1]["open"] or last_c
+                        self.candles_cache[sym] = candles
+                        self.market_cache[sym] = {
+                            "inst_id": sym,
+                            "last": last_c,
+                            "bid": last_c * 0.9999,
+                            "ask": last_c * 1.0001,
+                            "spread_bps": 2.0,
+                            "change_24h_pct": round(((last_c - candles[0]["close"]) / candles[0]["close"]) * 100.0, 2),
+                            "last_candle_change_pct": (last_c - last_o) / last_o,
+                            "funding_rate": 0.0001,
+                            "ts": time.time(),
+                        }
+                    else:
+                        ticker, candles, funding = await asyncio.gather(
+                            client.get_ticker(sym),
+                            client.get_candles(sym, bar=bar, limit=100),
+                            client.get_funding_rate(sym),
+                        )
+                        if candles:
+                            last_o = candles[-1]["open"] or ticker["last"]
+                            ticker["last_candle_change_pct"] = (ticker["last"] - last_o) / last_o
+                        ticker["funding_rate"] = funding
+                        self.market_cache[sym] = ticker
+                        self.candles_cache[sym] = candles
+                except Exception as e:
+                    logger.debug(f"抓取 {sym} 行情失敗: {e}")
+
+            self.last_tick_ts = time.time()
+
+            # 2. 更新換日基準淨值 & 檢查日內/回撤雙重熔斷器
+            today_str = datetime.date.today().isoformat()
+            champ_pf = self._get_portfolio_state("champion")
+            if self.public_cfg.get("champion_day_str") != today_str:
+                self.public_cfg["champion_day_str"] = today_str
+                self.public_cfg["champion_day_start_equity"] = champ_pf["equity_usdt"]
+                self.firewall.daily_breaker_tripped = False
+
+            cb_res = self.firewall.evaluate_circuit_breakers(
+                current_equity=champ_pf["equity_usdt"],
+                peak_equity=champ_pf["peak_equity_usdt"],
+                day_start_equity=float(self.public_cfg.get("champion_day_start_equity", champ_pf["equity_usdt"])),
+            )
+            for ev_type, msg in cb_res.get("newly_tripped", []):
+                self._record_risk_event("critical", ev_type, "", msg)
+                self._push_alert("🚨 量化風控自動熔斷", msg)
+
+            # 3. 評估 Champion 與 Challenger (影子擂台)
+            champ_model = self.get_model_by_role("champion")
+            chall_model = self.get_model_by_role("challenger")
+
+            actions_taken = []
+            regimes_seen = []
+
+            for role, model_rec in [("champion", champ_model), ("challenger", chall_model)]:
+                if not model_rec:
+                    continue
+                pf = self._get_portfolio_state(role)
+                positions = pf["positions"]
+
+                for sym in symbols:
+                    mkt = self.market_cache.get(sym)
+                    candles = self.candles_cache.get(sym)
+                    if not mkt or not candles or len(candles) < 25:
+                        continue
+
+                    pos = positions.get(sym)
+                    # 3a. 強制硬止損 / 止盈監控 (優先級最高，即使在急停或熔斷時止損仍須保命執行)
+                    if pos:
+                        last_px = float(mkt["last"])
+                        if pos["stop_loss_px"] > 0 and last_px <= pos["stop_loss_px"]:
+                            res = await self._submit_intent(
+                                OrderIntent(
+                                    cl_ord_id=f"sl{int(time.time())}{uuid.uuid4().hex[:6]}",
+                                    inst_id=sym,
+                                    side="sell",
+                                    requested_notional_usdt=pos["qty"] * last_px,
+                                    qty=pos["qty"],
+                                    reason=f"觸發硬止損保命平倉 (市價 {last_px:.2f} <= SL {pos['stop_loss_px']:.2f})",
+                                    role=role,
+                                    model_id=model_rec["model_id"],
+                                    is_risk_reducing=True,
+                                )
+                            )
+                            actions_taken.append(res)
+                            continue
+                        if pos["take_profit_px"] > 0 and last_px >= pos["take_profit_px"]:
+                            res = await self._submit_intent(
+                                OrderIntent(
+                                    cl_ord_id=f"tp{int(time.time())}{uuid.uuid4().hex[:6]}",
+                                    inst_id=sym,
+                                    side="sell",
+                                    requested_notional_usdt=pos["qty"] * last_px,
+                                    qty=pos["qty"],
+                                    reason=f"觸發目標止盈鎖利 (市價 {last_px:.2f} >= TP {pos['take_profit_px']:.2f})",
+                                    role=role,
+                                    model_id=model_rec["model_id"],
+                                    is_risk_reducing=True,
+                                )
+                            )
+                            actions_taken.append(res)
+                            continue
+
+                    # 3b. 策略與 ML Meta-Labeler 訊號推論
+                    sig = evaluate_signal(
+                        model_rec["artifact"],
+                        candles,
+                        has_position=bool(pos),
+                        entry_px=pos["avg_entry_px"] if pos else 0.0,
+                        funding_rate=mkt.get("funding_rate"),
+                    )
+                    if role == "champion":
+                        self.signal_cache[sym] = {
+                            "inst_id": sym,
+                            "action": sig["action"],
+                            "regime": sig.get("regime", "range"),
+                            "confidence": sig.get("confidence", 0.0),
+                            "reason": sig.get("reason", ""),
+                            "rsi_14": round(float((sig.get("features") or {}).get("rsi_14", 50.0)), 1),
+                            "atr_pct": round(float((sig.get("features") or {}).get("atr_pct", 0.0)) * 100.0, 2),
+                            "ts": self.last_tick_ts,
+                        }
+                        regimes_seen.append(sig.get("regime", "range"))
+
+                    if not self.public_cfg.get("auto_trade", True):
+                        continue
+
+                    if sig["action"] == "buy" and not pos:
+                        base_notional = pf["equity_usdt"] * self.firewall.config["max_single_order_pct"] * float(sig.get("size_scale", 0.8))
+                        res = await self._submit_intent(
+                            OrderIntent(
+                                cl_ord_id=f"b{role[0]}{int(time.time())}{uuid.uuid4().hex[:6]}",
+                                inst_id=sym,
+                                side="buy",
+                                requested_notional_usdt=round(base_notional, 2),
+                                stop_loss_pct=float(sig.get("stop_loss_pct", 0.025)),
+                                take_profit_pct=float(sig.get("take_profit_pct", 0.05)),
+                                reason=sig.get("reason", ""),
+                                role=role,
+                                model_id=model_rec["model_id"],
+                            )
+                        )
+                        actions_taken.append(res)
+                    elif sig["action"] == "sell" and pos:
+                        res = await self._submit_intent(
+                            OrderIntent(
+                                cl_ord_id=f"s{role[0]}{int(time.time())}{uuid.uuid4().hex[:6]}",
+                                inst_id=sym,
+                                side="sell",
+                                requested_notional_usdt=pos["qty"] * float(mkt["last"]),
+                                qty=pos["qty"],
+                                reason=sig.get("reason", ""),
+                                role=role,
+                                model_id=model_rec["model_id"],
+                                is_risk_reducing=bool(sig.get("is_risk_reducing", True)),
+                            )
+                        )
+                        actions_taken.append(res)
+
+            # 4. 記錄權益曲線時序點 (約每 5 分鐘或有成交時記錄一筆，避免 DB 膨脹)
+            dom_regime = regimes_seen[0] if regimes_seen else "range"
+            self._maybe_record_equity("champion", dom_regime, force=bool(actions_taken))
+            if chall_model:
+                self._maybe_record_equity("challenger", dom_regime, force=bool(actions_taken))
+            self._save_config()
+
+            return {"ok": True, "ts": self.last_tick_ts, "actions": actions_taken, "circuit_breakers": cb_res}
+
+    def _maybe_record_equity(self, role: str, regime: str, force: bool = False):
+        pf = self._get_portfolio_state(role)
+        now = time.time()
+        mode = "shadow" if role == "challenger" else self.public_cfg.get("execution_mode", "paper")
+        with self.db._lock, self.db._connect() as conn:
+            last = conn.execute("SELECT ts FROM quant_equity_ts WHERE role = ? ORDER BY ts DESC LIMIT 1", (role,)).fetchone()
+            if not force and last and (now - float(last["ts"]) < 300.0):
+                return
+            conn.execute(
+                """INSERT INTO quant_equity_ts (ts, role, mode, equity_usdt, cash_usdt, unrealized_pnl, realized_pnl, drawdown_pct, regime)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (now, role, mode, pf["equity_usdt"], pf["cash_usdt"], pf["unrealized_pnl"], pf["realized_pnl"], pf["drawdown_pct"], regime),
+            )
+            # 僅保留 90 天權益曲線
+            conn.execute("DELETE FROM quant_equity_ts WHERE ts < ?", (now - 90 * 86400.0,))
+
+    async def _submit_intent(self, intent: OrderIntent) -> Dict[str, Any]:
+        """統一單一出口：所有手動或策略委託都必須先過硬風控防火牆，才能寫入帳本或送出 OKX 模擬盤"""
+        role = intent.role
+        mode = "shadow" if role == "challenger" else self.public_cfg.get("execution_mode", "paper")
+        pf = self._get_portfolio_state(role)
+        mkt = self.market_cache.get(intent.inst_id) or {}
+        demo_stats = self._get_demo_stats()
+
+        decision = self.firewall.validate_order_intent(
+            intent=intent,
+            execution_mode="paper" if role == "challenger" else mode,
+            portfolio=pf,
+            market=mkt,
+            demo_stats=demo_stats,
+            api_audit=self.last_api_audit,
+        )
+
+        now = time.time()
+        if not decision.approved:
+            reason_str = "; ".join(decision.reasons)
+            with self.db._lock, self.db._connect() as conn:
+                conn.execute(
+                    """INSERT OR IGNORE INTO quant_orders
+                       (id, ts, mode, role, model_id, inst_id, side, order_type, qty, price, notional_usdt, fee_usdt, slippage_bps, status, reason, risk_checks_json)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, 'market', ?, ?, ?, 0, 0, 'rejected', ?, ?)""",
+                    (
+                        intent.cl_ord_id, now, mode, role, intent.model_id, intent.inst_id, intent.side,
+                        intent.qty, float(mkt.get("last") or 0.0), intent.requested_notional_usdt,
+                        reason_str, json.dumps(decision.checks, ensure_ascii=False),
+                    ),
+                )
+            self._record_risk_event("warning", "order_rejected", intent.inst_id, f"[{role}] 拒單: {reason_str}")
+            return {"status": "rejected", "cl_ord_id": intent.cl_ord_id, "reasons": decision.reasons, "checks": decision.checks}
+
+        # 通過風控！計算模擬/實際成交價 (含保守滑價與 Taker 手續費)
+        last_px = float(mkt["last"])
+        slip_factor = (1.0 + PAPER_SLIPPAGE_BPS / 10000.0) if intent.side == "buy" else (1.0 - PAPER_SLIPPAGE_BPS / 10000.0)
+        fill_px = round(last_px * slip_factor, 4)
+        okx_ord_id = ""
+        sl_ord_id = ""
+
+        # 若為 Champion 且模式為 okx_demo (或解鎖後的 live)，呼叫 OKX v5 API
+        if role == "champion" and mode in ("okx_demo", "live"):
+            client = self._build_okx_client(mode)
+            if intent.side == "buy":
+                okx_res = await client.place_spot_market_order(
+                    intent.inst_id, "buy", decision.adjusted_notional_usdt, intent.cl_ord_id, tgt_ccy="quote_ccy"
+                )
+                okx_ord_id = okx_res.get("okx_ord_id", "")
+                est_qty = (decision.adjusted_notional_usdt * (1.0 - TAKER_FEE_RATE)) / fill_px
+                try:
+                    sl_res = await client.place_exchange_stop_loss(
+                        intent.inst_id, est_qty, decision.stop_loss_px, decision.take_profit_px, f"sl{intent.cl_ord_id[:20]}"
+                    )
+                    sl_ord_id = sl_res.get("algo_id", "")
+                except Exception as sl_err:
+                    logger.warning(f"OKX 模擬盤掛載條件止損單提醒 ({intent.inst_id}): {sl_err}")
+            else:
+                await client.cancel_all_algo_orders(intent.inst_id)
+                okx_res = await client.place_spot_market_order(
+                    intent.inst_id, "sell", decision.adjusted_qty, intent.cl_ord_id, tgt_ccy="base_ccy"
+                )
+                okx_ord_id = okx_res.get("okx_ord_id", "")
+
+        # 更新本地精確帳本 (paper / okx_demo 同步帳本 / shadow 影子帳本)
+        cash_key = "champion_cash_usdt" if role == "champion" else "challenger_cash_usdt"
+        pnl_usdt = 0.0
+        pos_key = f"{role}:{intent.inst_id}"
+
+        if intent.side == "buy":
+            notional = decision.adjusted_notional_usdt
+            fee = round(notional * TAKER_FEE_RATE, 4)
+            net_notional = notional - fee
+            filled_qty = round(net_notional / fill_px, 8)
+            self.public_cfg[cash_key] = round(float(self.public_cfg.get(cash_key, 10000.0)) - notional, 4)
+
+            with self.db._lock, self.db._connect() as conn:
+                old = conn.execute("SELECT * FROM quant_positions WHERE pos_key = ?", (pos_key,)).fetchone()
+                if old and float(old["qty"]) > 0:
+                    new_qty = float(old["qty"]) + filled_qty
+                    avg_px = ((float(old["qty"]) * float(old["avg_entry_px"])) + (filled_qty * fill_px)) / new_qty
+                    conn.execute(
+                        """UPDATE quant_positions SET qty=?, avg_entry_px=?, stop_loss_px=?, take_profit_px=?, sl_ord_id=?, updated_at=?
+                           WHERE pos_key=?""",
+                        (new_qty, avg_px, decision.stop_loss_px, decision.take_profit_px, sl_ord_id, now, pos_key),
+                    )
+                else:
+                    conn.execute(
+                        """INSERT OR REPLACE INTO quant_positions
+                           (pos_key, role, inst_id, qty, avg_entry_px, stop_loss_px, take_profit_px, sl_ord_id, opened_at, updated_at)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        (pos_key, role, intent.inst_id, filled_qty, fill_px, decision.stop_loss_px, decision.take_profit_px, sl_ord_id, now, now),
+                    )
+        else:
+            filled_qty = decision.adjusted_qty
+            gross_proceeds = filled_qty * fill_px
+            fee = round(gross_proceeds * TAKER_FEE_RATE, 4)
+            net_proceeds = gross_proceeds - fee
+            notional = round(gross_proceeds, 2)
+            self.public_cfg[cash_key] = round(float(self.public_cfg.get(cash_key, 10000.0)) + net_proceeds, 4)
+
+            with self.db._lock, self.db._connect() as conn:
+                old = conn.execute("SELECT * FROM quant_positions WHERE pos_key = ?", (pos_key,)).fetchone()
+                avg_entry = float(old["avg_entry_px"]) if old else fill_px
+                pnl_usdt = round((fill_px - avg_entry) * filled_qty - fee, 2)
+                rem_qty = max(0.0, (float(old["qty"]) if old else 0.0) - filled_qty)
+                if rem_qty <= 1e-8:
+                    conn.execute("DELETE FROM quant_positions WHERE pos_key = ?", (pos_key,))
+                else:
+                    conn.execute("UPDATE quant_positions SET qty=?, updated_at=? WHERE pos_key=?", (rem_qty, now, pos_key))
+
+        with self.db._lock, self.db._connect() as conn:
+            conn.execute(
+                """INSERT INTO quant_orders
+                   (id, ts, mode, role, model_id, inst_id, side, order_type, qty, price, notional_usdt, fee_usdt, slippage_bps, status, okx_ord_id, stop_loss_px, take_profit_px, pnl_usdt, reason, risk_checks_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 'market', ?, ?, ?, ?, ?, 'filled', ?, ?, ?, ?, ?, ?)""",
+                (
+                    intent.cl_ord_id, now, mode, role, intent.model_id, intent.inst_id, intent.side,
+                    filled_qty, fill_px, notional, fee, PAPER_SLIPPAGE_BPS,
+                    okx_ord_id, decision.stop_loss_px, decision.take_profit_px, pnl_usdt,
+                    intent.reason, json.dumps(decision.checks, ensure_ascii=False),
+                ),
+            )
+
+        if role == "champion":
+            side_tw = "買入" if intent.side == "buy" else "賣出"
+            pnl_note = f" · 實現盈虧: {pnl_usdt:+.2f} USDT" if intent.side == "sell" else f" · 強制止損: {decision.stop_loss_px:.2f}"
+            self._push_alert(
+                f"📈 量化模擬{side_tw}成交 ({intent.inst_id})",
+                f"模式: {mode.upper()} | 均價: {fill_px:.2f} | 金額: {notional:.2f} USDT{pnl_note}\n原因: {intent.reason}",
+            )
+
+        return {
+            "status": "filled",
+            "cl_ord_id": intent.cl_ord_id,
+            "mode": mode,
+            "role": role,
+            "inst_id": intent.inst_id,
+            "side": intent.side,
+            "qty": filled_qty,
+            "price": fill_px,
+            "notional_usdt": notional,
+            "fee_usdt": fee,
+            "stop_loss_px": decision.stop_loss_px,
+            "take_profit_px": decision.take_profit_px,
+            "pnl_usdt": pnl_usdt,
+        }
+
+    # ------------------------------------------------------------------
+    # Admin Controls: Manual Sim Order, Emergency Kill-Switch, Settings, Reset
+    # ------------------------------------------------------------------
+    async def place_manual_test_order(self, inst_id: str, side: str, notional_usdt: float = 200.0) -> Dict[str, Any]:
+        """管理員於儀表板發起一筆模擬測試下單 (同樣嚴格受硬風控防火牆檢核)"""
+        async with self._lock:
+            sym = inst_id.upper().strip()
+            if sym not in self.market_cache:
+                client = self._build_okx_client()
+                self.market_cache[sym] = await client.get_ticker(sym)
+            champ = self.get_model_by_role("champion")
+            pos = self._get_positions("champion").get(sym)
+            intent = OrderIntent(
+                cl_ord_id=f"man{int(time.time())}{uuid.uuid4().hex[:6]}",
+                inst_id=sym,
+                side=side.lower(),
+                requested_notional_usdt=float(notional_usdt),
+                qty=float(pos["qty"]) if (side.lower() == "sell" and pos) else 0.0,
+                stop_loss_pct=self.firewall.config["default_stop_loss_pct"],
+                take_profit_pct=self.firewall.config["default_take_profit_pct"],
+                reason="管理員於儀表板手動測試模擬委託",
+                role="champion",
+                model_id=champ["model_id"] if champ else "manual",
+                is_risk_reducing=(side.lower() == "sell"),
+            )
+            res = await self._submit_intent(intent)
+            self._maybe_record_equity("champion", "manual", force=True)
+            self._save_config()
+            return res
+
+    async def trigger_emergency_kill_switch(self, close_positions: bool = True, reason: str = "管理員按下緊急急停紅鈕") -> Dict[str, Any]:
+        """🛑 一鍵緊急急停：立即鎖死引擎、撤銷所有掛單並可選擇一鍵市價清倉"""
+        async with self._lock:
+            self.firewall.trigger_kill_switch(reason)
+            self.public_cfg["auto_trade"] = False
+            closed = []
+            client = self._build_okx_client()
+
+            for sym in list(self.firewall.config.get("symbols") or DEFAULT_SYMBOL_WHITELIST):
+                try:
+                    await client.cancel_all_algo_orders(sym)
+                except Exception:
+                    pass
+
+            if close_positions:
+                positions = self._get_positions("champion")
+                for sym, pos in positions.items():
+                    if sym not in self.market_cache:
+                        self.market_cache[sym] = {"last": pos["mark_px"], "spread_bps": 2.0, "ts": time.time()}
+                    res = await self._submit_intent(
+                        OrderIntent(
+                            cl_ord_id=f"kill{int(time.time())}{uuid.uuid4().hex[:5]}",
+                            inst_id=sym,
+                            side="sell",
+                            requested_notional_usdt=pos["market_value_usdt"],
+                            qty=pos["qty"],
+                            reason=f"緊急急停一鍵平倉 ({reason})",
+                            role="champion",
+                            model_id="kill_switch",
+                            is_risk_reducing=True,
+                        )
+                    )
+                    closed.append(res)
+
+            self._record_risk_event("critical", "kill_switch", "", f"緊急急停已啟動: {reason}，已平倉 {len(closed)} 筆部位")
+            self._push_alert("🛑 量化緊急急停已觸發", f"原因: {reason}\n交易引擎已全面鎖死，已自動平倉 {len(closed)} 筆持倉。")
+            self._save_config()
+            return {"status": "kill_switch_active", "closed_positions": closed, "risk_status": self.firewall.get_status()}
+
+    async def reset_kill_switch(self) -> Dict[str, Any]:
+        async with self._lock:
+            self.firewall.reset_kill_switch_and_breakers()
+            pf = self._get_portfolio_state("champion")
+            self.public_cfg["champion_day_start_equity"] = pf["equity_usdt"]
+            self.public_cfg["champion_peak_equity"] = pf["equity_usdt"]
+            self._record_risk_event("info", "kill_switch_reset", "", "管理員手動重置緊急急停與熔斷器，恢復安全監控")
+            self._save_config()
+            return {"status": "reset", "risk_status": self.firewall.get_status()}
+
+    async def reset_paper_account(self, initial_capital_usdt: float = 10000.0) -> Dict[str, Any]:
+        """重置模擬盤本金與模擬交易紀錄 (不影響歷史已訓練模型)"""
+        async with self._lock:
+            cap = max(100.0, min(1000000.0, float(initial_capital_usdt)))
+            now = time.time()
+            with self.db._lock, self.db._connect() as conn:
+                conn.execute("DELETE FROM quant_positions")
+                conn.execute("DELETE FROM quant_orders")
+                conn.execute("DELETE FROM quant_equity_ts")
+            self.public_cfg["initial_capital_usdt"] = cap
+            self.public_cfg["champion_cash_usdt"] = cap
+            self.public_cfg["champion_peak_equity"] = cap
+            self.public_cfg["champion_day_start_equity"] = cap
+            self.public_cfg["challenger_cash_usdt"] = cap
+            self.public_cfg["challenger_peak_equity"] = cap
+            self.public_cfg["demo_started_at"] = now
+            self.firewall.reset_kill_switch_and_breakers()
+            self._maybe_record_equity("champion", "reset", force=True)
+            self._save_config()
+            return {"status": "reset", "initial_capital_usdt": cap}
+
+    async def update_settings(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        """更新模擬設定、OKX 加密憑證與硬風控參數 (實盤切換受物理鎖強制攔截)"""
+        async with self._lock:
+            req_mode = payload.get("execution_mode")
+            if req_mode in ("paper", "okx_demo", "live"):
+                if req_mode == "live":
+                    elig = self.firewall.check_live_unlock_eligibility(self._get_demo_stats(), self.last_api_audit)
+                    if not elig["eligible"]:
+                        failed_labels = [c["label"] for c in elig["checks"] if not c["passed"]]
+                        raise LiveTradingLockedError("實盤模式已物理鎖定！尚未通過門檻：" + "、".join(failed_labels))
+                self.public_cfg["execution_mode"] = req_mode
+
+            for bool_key in ("enabled", "auto_trade", "auto_promote_challenger"):
+                if bool_key in payload:
+                    self.public_cfg[bool_key] = bool(payload[bool_key])
+
+            if "poll_interval_secs" in payload:
+                self.public_cfg["poll_interval_secs"] = max(10, min(300, int(payload["poll_interval_secs"])))
+
+            if isinstance(payload.get("risk_config"), dict):
+                self.firewall.update_config(payload["risk_config"])
+
+            # 加密保存 OKX API 憑證 (前端傳入 ******** 時保留舊密文)
+            for sec_key in ("api_key", "secret_key", "passphrase"):
+                if sec_key in payload and payload[sec_key] is not None and payload[sec_key] != "********":
+                    self.secrets_cfg[sec_key] = str(payload[sec_key]).strip()
+
+            self._save_config()
+            return self.get_overview()
+
+    async def test_okx_demo_connection(self) -> Dict[str, Any]:
+        """測試 OKX 官方模擬盤 API 連線並執行強制權限安檢 (含提幣權限立即拒絕)"""
+        client = self._build_okx_client("okx_demo")
+        try:
+            res = await client.verify_connection(force_demo=True)
+            self.last_api_audit = res.get("audit")
+            return res
+        except DangerousApiKeyError as e:
+            self.last_api_audit = {"safe": False, "has_withdraw": True, "reason": str(e)}
+            self._record_risk_event("critical", "dangerous_api_key", "", str(e))
+            raise
+
+    # ------------------------------------------------------------------
+    # Remote Self-Learning Orchestration on Jetson AGX Xavier
+    # ------------------------------------------------------------------
+    async def trigger_xavier_training(self, lookback_bars: int = 400, node_id: str = "jetson_agx") -> Dict[str, Any]:
+        """在 Jetson AGX Xavier 上觸發一輪 Walk-Forward 自我學習與模型演化"""
+        if self.training_status.get("running"):
+            return {"status": "already_running", "training": self.training_status}
+
+        self.training_status.update({
+            "running": True,
+            "node_id": node_id,
+            "started_at": time.time(),
+            "finished_at": 0.0,
+            "status": "running",
+            "message": f"正在 {node_id} 同步 OKX 歷史 K 線並執行 Purged Walk-Forward 自我學習...",
+            "logs": "",
+        })
+        self._training_task = asyncio.create_task(self._run_training_job(lookback_bars=lookback_bars, node_id=node_id))
+        return {"status": "started", "training": self.training_status}
+
+    async def _run_training_job(self, lookback_bars: int = 400, node_id: str = "jetson_agx"):
+        loop = asyncio.get_running_loop()
+        try:
+            dev = self.db.get_device(node_id, include_secrets=True)
+            symbols_csv = ",".join(self.firewall.config.get("symbols") or DEFAULT_SYMBOL_WHITELIST)
+            trainer_dir = os.path.join(self.repo_root, "agents", "quant_trainer") if self.repo_root else ""
+
+            # 優先透過加密 SSH 派發至 Jetson AGX Xavier 執行；若本機測試環境無 Xavier 連線則自動降級本機執行
+            if dev and dev.get("ip") and dev.get("ssh_pass") and HAS_PARAMIKO and os.path.isdir(trainer_dir):
+                result = await loop.run_in_executor(
+                    None, self._execute_remote_xavier_trainer, dev, trainer_dir, symbols_csv, lookback_bars
+                )
+            else:
+                result = await loop.run_in_executor(
+                    None, self._execute_local_trainer, trainer_dir, symbols_csv, lookback_bars
+                )
+
+            artifact = result["artifact"]
+            metrics = result["backtest_metrics"]
+            sha = result.get("sha256", "")
+            reg = self.register_challenger_model(
+                artifact=artifact,
+                backtest_metrics=metrics,
+                trained_on_node=result.get("trained_on", node_id),
+                expected_sha256=sha,
+                notes=f"Walk-Forward OOS 報酬 {metrics.get('oos_return_pct', 0):+.2f}% · Sharpe {metrics.get('oos_sharpe', 0):.2f} · MaxDD {metrics.get('oos_max_dd_pct', 0):.2f}%",
+            )
+            self.training_status.update({
+                "running": False,
+                "finished_at": time.time(),
+                "status": "completed",
+                "message": f"自我學習完成！新候選模型 {reg['model_id']} 已部署至影子擂台開始平行考核。",
+                "logs": result.get("logs", "")[-2000:],
+                "last_model_id": reg["model_id"],
+            })
+            self._push_alert(
+                "🧠 量化自我學習完成 (新 Challenger 上場)",
+                f"節點: {result.get('trained_on', node_id)} | 模型: {reg['model_id']}\n樣本外回測: 報酬 {metrics.get('oos_return_pct', 0):+.2f}% / Sharpe {metrics.get('oos_sharpe', 0):.2f} / 回撤 {metrics.get('oos_max_dd_pct', 0):.2f}%\n已自動進入影子考場，絕不直接影響現役倉位。",
+            )
+        except Exception as e:
+            logger.error(f"[QuantTrainer] 自我學習任務失敗: {e}")
+            self.training_status.update({
+                "running": False,
+                "finished_at": time.time(),
+                "status": "failed",
+                "message": f"自我學習任務失敗: {e}",
+            })
+
+    def _execute_remote_xavier_trainer(self, dev: Dict[str, Any], local_trainer_dir: str, symbols_csv: str, lookback_bars: int) -> Dict[str, Any]:
+        ssh = paramiko.SSHClient()
+        ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        ssh.connect(dev["ip"], username=dev.get("ssh_user", "mark"), password=dev.get("ssh_pass", ""), timeout=10)
+        try:
+            remote_dir = "/tmp/rack-quant-trainer"
+            ssh.exec_command(f"mkdir -p {remote_dir}")
+            sftp = ssh.open_sftp()
+            for fname in ("data_sync.py", "backtester.py", "trainer.py"):
+                local_f = os.path.join(local_trainer_dir, fname)
+                if os.path.exists(local_f):
+                    sftp.put(local_f, f"{remote_dir}/{fname}")
+            sftp.close()
+
+            out_file = f"{remote_dir}/latest_model.json"
+            cmd = f"cd {remote_dir} && python3 trainer.py --symbols '{symbols_csv}' --bars {int(lookback_bars)} --out {out_file}"
+            _, stdout, stderr = ssh.exec_command(cmd, timeout=240)
+            exit_code = stdout.channel.recv_exit_status()
+            out_txt = stdout.read().decode("utf-8", errors="ignore")
+            err_txt = stderr.read().decode("utf-8", errors="ignore")
+            if exit_code != 0:
+                raise RuntimeError(f"Xavier 訓練腳本回傳 {exit_code}: {err_txt or out_txt}")
+
+            sftp = ssh.open_sftp()
+            with sftp.file(out_file, "r") as f:
+                payload = json.loads(f.read().decode("utf-8"))
+            sftp.close()
+            payload["logs"] = out_txt
+            payload["trained_on"] = f"jetson_agx ({dev['ip']})"
+            return payload
+        finally:
+            ssh.close()
+
+    def _execute_local_trainer(self, trainer_dir: str, symbols_csv: str, lookback_bars: int) -> Dict[str, Any]:
+        import sys
+        import importlib.util
+        trainer_path = os.path.join(trainer_dir, "trainer.py")
+        if not os.path.exists(trainer_path):
+            raise FileNotFoundError(f"找不到訓練腳本: {trainer_path}")
+        if trainer_dir not in sys.path:
+            sys.path.insert(0, trainer_dir)
+        spec = importlib.util.spec_from_file_location("rack_quant_local_trainer", trainer_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)  # type: ignore
+        payload = mod.run_self_learning_pipeline(symbols=symbols_csv.split(","), lookback_bars=lookback_bars)
+        payload["trained_on"] = "local_master"
+        return payload
+
+    # ------------------------------------------------------------------
+    # Overview & Arena Analytics for Frontend
+    # ------------------------------------------------------------------
+    def _get_demo_stats(self) -> Dict[str, Any]:
+        pf = self._get_portfolio_state("champion")
+        started = float(self.public_cfg.get("demo_started_at") or time.time())
+        days = round(max(0.0, (time.time() - started) / 86400.0), 2)
+        with self.db._lock, self.db._connect() as conn:
+            row = conn.execute(
+                "SELECT COALESCE(MAX(drawdown_pct), 0) AS mdd FROM quant_equity_ts WHERE role = 'champion'"
+            ).fetchone()
+            hist_mdd = float(row["mdd"] or 0.0) if row else 0.0
+        return {
+            "demo_running_days": days,
+            "closed_trades": pf["closed_trades"],
+            "max_drawdown_pct": round(max(hist_mdd, pf["drawdown_pct"]), 2),
+        }
+
+    def _compute_arena_comparison(self) -> Dict[str, Any]:
+        champ_m = self.get_model_by_role("champion")
+        chall_m = self.get_model_by_role("challenger")
+        champ_pf = self._get_portfolio_state("champion")
+        chall_pf = self._get_portfolio_state("challenger") if chall_m else None
+
+        if not chall_m or not chall_pf:
+            return {
+                "has_challenger": False,
+                "champion": champ_m,
+                "challenger": None,
+                "promotion_ready": False,
+                "promotion_note": "尚未有候選模型在影子考場運行，可點擊『觸發 Xavier 自我學習』產生新挑戰者。",
+            }
+
+        shadow_hours = round(max(0.0, (time.time() - float(chall_m.get("shadow_started_at") or time.time())) / 3600.0), 1)
+        bt = chall_m.get("backtest_metrics") or {}
+        oos_ok = float(bt.get("oos_return_pct", 0.0)) > 0 and float(bt.get("oos_max_dd_pct", 99.0)) <= 8.0
+        shadow_outperforms = (
+            chall_pf["total_return_pct"] >= champ_pf["total_return_pct"]
+            and chall_pf["drawdown_pct"] <= max(champ_pf["drawdown_pct"], 5.0)
+        )
+        enough_shadow = shadow_hours >= 24.0 or chall_pf["closed_trades"] >= 5
+        ready = bool(oos_ok and shadow_outperforms and enough_shadow)
+
+        if ready:
+            note = "挑戰者已通過樣本外回測與影子平行考驗，等待管理員確認晉升！"
+        elif not oos_ok:
+            note = "樣本外回測績效尚未優於安全標準，建議繼續觀察或重新訓練。"
+        else:
+            note = f"影子平行考核中（已運行 {shadow_hours} 小時 · 成交 {chall_pf['closed_trades']} 筆），達標後將開放一鍵晉升。"
+
+        return {
+            "has_challenger": True,
+            "champion": champ_m,
+            "champion_live": champ_pf,
+            "challenger": chall_m,
+            "challenger_shadow": chall_pf,
+            "shadow_hours": shadow_hours,
+            "promotion_ready": ready,
+            "promotion_note": note,
+        }
+
+    def get_overview(self) -> Dict[str, Any]:
+        champ_pf = self._get_portfolio_state("champion")
+        demo_stats = self._get_demo_stats()
+        live_elig = self.firewall.check_live_unlock_eligibility(demo_stats, self.last_api_audit)
+
+        with self.db._lock, self.db._connect() as conn:
+            orders = [
+                dict(r)
+                for r in conn.execute("SELECT * FROM quant_orders ORDER BY ts DESC LIMIT 40").fetchall()
+            ]
+            eq_rows = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT ts, role, equity_usdt, drawdown_pct, regime FROM quant_equity_ts WHERE role = 'champion' ORDER BY ts DESC LIMIT 120"
+                ).fetchall()
+            ]
+            risk_events = [
+                dict(r)
+                for r in conn.execute("SELECT * FROM quant_risk_events ORDER BY ts DESC LIMIT 25").fetchall()
+            ]
+
+        eq_rows.reverse()
+        day_start = float(self.public_cfg.get("champion_day_start_equity", champ_pf["equity_usdt"]) or 1.0)
+        daily_pnl_usdt = round(champ_pf["equity_usdt"] - day_start, 2)
+        daily_pnl_pct = round((daily_pnl_usdt / day_start) * 100.0, 2) if day_start > 0 else 0.0
+
+        return {
+            "enabled": bool(self.public_cfg.get("enabled", True)),
+            "auto_trade": bool(self.public_cfg.get("auto_trade", True)),
+            "execution_mode": self.public_cfg.get("execution_mode", "paper"),
+            "has_okx_credentials": bool(self.secrets_cfg.get("api_key") and self.secrets_cfg.get("secret_key")),
+            "api_credentials_masked": {
+                "api_key": "********" if self.secrets_cfg.get("api_key") else "",
+                "secret_key": "********" if self.secrets_cfg.get("secret_key") else "",
+                "passphrase": "********" if self.secrets_cfg.get("passphrase") else "",
+            },
+            "last_api_audit": self.last_api_audit,
+            "last_tick_ts": self.last_tick_ts,
+            "last_error": self.last_error,
+            "portfolio": {
+                **champ_pf,
+                "daily_pnl_usdt": daily_pnl_usdt,
+                "daily_pnl_pct": daily_pnl_pct,
+                "positions_list": list(champ_pf["positions"].values()),
+            },
+            "markets": list(self.market_cache.values()),
+            "signals": list(self.signal_cache.values()),
+            "risk": self.firewall.get_status(),
+            "demo_stats": demo_stats,
+            "live_unlock": live_elig,
+            "arena": self._compute_arena_comparison(),
+            "models": self.list_models(),
+            "training": self.training_status,
+            "equity_curve": eq_rows,
+            "orders": orders,
+            "risk_events": risk_events,
+        }

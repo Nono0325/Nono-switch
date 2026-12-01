@@ -22,6 +22,7 @@ from services.ai_marketplace import AIMarketplaceService
 from services.energy_analytics import EnergyAnalyticsService
 from services.alert_service import AlertService
 from services.ota_manager import OTAManager
+from services.quant_engine import QuantTradingEngine
 
 logger = logging.getLogger("RackMaster.Listener")
 
@@ -63,6 +64,7 @@ class RackListener:
         self.energy = EnergyAnalyticsService(self.db)
         self.alerts = AlertService(self.db, ha_service=self.ha)
         self.ota = OTAManager(self.db, repo_root=REPO_ROOT)
+        self.quant = QuantTradingEngine(self.db, alert_service=self.alerts, repo_root=REPO_ROOT)
 
         self._running = False
         self._tasks = []
@@ -151,7 +153,9 @@ class RackListener:
         poll_task = asyncio.create_task(self._poll_loop())
         self._tasks.append(poll_task)
 
-        logger.info("✓ UDP 安全配對發現器、指標採集、省電時序與告警引擎已啟動！")
+        await self.quant.start()
+
+        logger.info("✓ UDP 安全配對發現器、指標採集、省電時序、告警與量化模擬引擎已啟動！")
 
     async def _poll_loop(self):
         interval = self.config.get("server", {}).get("refresh_interval", 2.0)
@@ -178,6 +182,18 @@ class RackListener:
         )
         unack = [e for e in self.alerts.list_events(15) if not e.get("acknowledged")]
         snapshot["active_alerts_count"] = len(unack)
+        try:
+            q_pf = self.quant._get_portfolio_state("champion")
+            snapshot["quant_summary"] = {
+                "execution_mode": self.quant.public_cfg.get("execution_mode", "paper"),
+                "equity_usdt": q_pf["equity_usdt"],
+                "total_return_pct": q_pf["total_return_pct"],
+                "kill_switch_active": self.quant.firewall.kill_switch_active,
+                "breaker_tripped": self.quant.firewall.daily_breaker_tripped or self.quant.firewall.drawdown_breaker_tripped,
+                "positions_count": len(q_pf["positions"]),
+            }
+        except Exception:
+            snapshot["quant_summary"] = {}
         return snapshot
 
     async def get_latest_snapshot(self) -> Dict[str, Any]:
@@ -233,6 +249,7 @@ class RackListener:
 
     async def stop(self):
         self._running = False
+        await self.quant.stop()
         for t in self._tasks:
             t.cancel()
         self._tasks.clear()

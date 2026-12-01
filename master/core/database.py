@@ -167,6 +167,82 @@ class DatabaseManager:
                     rollback_performed INTEGER DEFAULT 0,
                     detail TEXT DEFAULT ''
                 );
+
+                CREATE TABLE IF NOT EXISTS quant_orders (
+                    id TEXT PRIMARY KEY,
+                    ts REAL NOT NULL,
+                    mode TEXT NOT NULL DEFAULT 'paper',
+                    role TEXT NOT NULL DEFAULT 'champion',
+                    model_id TEXT DEFAULT '',
+                    inst_id TEXT NOT NULL,
+                    side TEXT NOT NULL,
+                    order_type TEXT NOT NULL DEFAULT 'market',
+                    qty REAL NOT NULL DEFAULT 0,
+                    price REAL NOT NULL DEFAULT 0,
+                    notional_usdt REAL NOT NULL DEFAULT 0,
+                    fee_usdt REAL NOT NULL DEFAULT 0,
+                    slippage_bps REAL NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'filled',
+                    okx_ord_id TEXT DEFAULT '',
+                    stop_loss_px REAL DEFAULT 0,
+                    take_profit_px REAL DEFAULT 0,
+                    pnl_usdt REAL DEFAULT 0,
+                    reason TEXT DEFAULT '',
+                    risk_checks_json TEXT DEFAULT '[]'
+                );
+                CREATE INDEX IF NOT EXISTS idx_quant_orders_ts ON quant_orders(ts DESC);
+
+                CREATE TABLE IF NOT EXISTS quant_positions (
+                    pos_key TEXT PRIMARY KEY,
+                    role TEXT NOT NULL DEFAULT 'champion',
+                    inst_id TEXT NOT NULL,
+                    qty REAL NOT NULL DEFAULT 0,
+                    avg_entry_px REAL NOT NULL DEFAULT 0,
+                    stop_loss_px REAL NOT NULL DEFAULT 0,
+                    take_profit_px REAL NOT NULL DEFAULT 0,
+                    sl_ord_id TEXT DEFAULT '',
+                    opened_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS quant_equity_ts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'champion',
+                    mode TEXT NOT NULL DEFAULT 'paper',
+                    equity_usdt REAL NOT NULL,
+                    cash_usdt REAL NOT NULL,
+                    unrealized_pnl REAL NOT NULL DEFAULT 0,
+                    realized_pnl REAL NOT NULL DEFAULT 0,
+                    drawdown_pct REAL NOT NULL DEFAULT 0,
+                    regime TEXT DEFAULT 'range'
+                );
+                CREATE INDEX IF NOT EXISTS idx_quant_eq_ts ON quant_equity_ts(role, ts DESC);
+
+                CREATE TABLE IF NOT EXISTS quant_models (
+                    model_id TEXT PRIMARY KEY,
+                    version TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'challenger',
+                    created_at REAL NOT NULL,
+                    trained_on_node TEXT DEFAULT 'jetson_agx',
+                    sha256 TEXT DEFAULT '',
+                    artifact_json TEXT NOT NULL,
+                    backtest_metrics_json TEXT DEFAULT '{}',
+                    shadow_metrics_json TEXT DEFAULT '{}',
+                    shadow_started_at REAL DEFAULT 0,
+                    promoted_at REAL DEFAULT 0,
+                    notes TEXT DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS quant_risk_events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    severity TEXT NOT NULL DEFAULT 'warning',
+                    event_type TEXT NOT NULL,
+                    inst_id TEXT DEFAULT '',
+                    detail TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_quant_risk_ts ON quant_risk_events(ts DESC);
                 """
             )
             # Ensure default rack exists

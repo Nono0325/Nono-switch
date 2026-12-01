@@ -1,0 +1,3 @@
+# Rack Quant Trainer - 零重度編譯依賴設計，Python 3.8+ 標準庫即可在 Jetson AGX Xavier 開箱運行
+# 若環境已有 numpy (JetPack 內建)，亦可平滑相容
+numpy>=1.17.0
