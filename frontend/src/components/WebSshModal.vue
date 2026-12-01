@@ -4,10 +4,10 @@
       <div class="px-4 py-3 bg-slate-900 border-b border-slate-800 flex items-center justify-between">
         <div class="flex items-center gap-2.5 min-w-0">
           <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 led-pulse"></span>
-          <span class="text-sm font-bold text-white truncate">Web SSH 加密終端 — {{ device.name }}</span>
+          <span class="text-sm font-bold text-white truncate">{{ $t('Web SSH 加密終端 — {name}', { name: device.name }) }}</span>
           <span class="text-xs font-mono text-sky-400 hidden sm:inline">({{ device.ip }})</span>
         </div>
-        <button @click="closeModal" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-rose-600 text-xs text-slate-200 transition">關閉 ✕</button>
+        <button @click="closeModal" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-rose-600 text-xs text-slate-200 transition">{{ $t('關閉 ✕') }}</button>
       </div>
       <div ref="termEl" class="terminal-container flex-1 bg-black overflow-hidden"></div>
     </div>
@@ -19,6 +19,9 @@ import { ref, watch, onBeforeUnmount, nextTick } from 'vue'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { getAuthToken } from '../api'
+import { useI18n } from '../i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   device: { type: Object, default: null }
@@ -76,7 +79,7 @@ watch(() => props.device, async (dev) => {
   const url = `${proto}://${location.host}/ws/ssh/${encodeURIComponent(dev.id)}?cols=${term.cols}&rows=${term.rows}&token=${tok}`
   ws = new WebSocket(url)
   ws.onmessage = (ev) => term && term.write(ev.data)
-  ws.onclose = () => term && term.writeln('\r\n\x1b[33m[連線已結束]\x1b[0m')
+  ws.onclose = () => term && term.writeln(`\r\n\x1b[33m${t('[連線已結束]')}\x1b[0m`)
   term.onData((data) => {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(data)
   })

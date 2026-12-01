@@ -3,7 +3,7 @@
     <!-- 載入中畫面 -->
     <div v-if="bootState === 'loading'" class="min-h-screen flex flex-col items-center justify-center gap-3">
       <div class="w-5 h-5 rounded-full border-2 border-zinc-500 border-t-transparent animate-spin"></div>
-      <div class="text-xs tracking-wide rm-text-muted">正在載入 Rack Master v3.0...</div>
+      <div class="text-xs tracking-wide rm-text-muted">{{ $t('正在載入 Rack Master v3.3...') }}</div>
     </div>
 
     <!-- 首次開機設定精靈 -->
@@ -25,7 +25,7 @@
             <span class="hidden md:inline-block text-xs rm-text-muted">/</span>
             <span class="hidden md:inline-block text-xs rm-text-secondary truncate max-w-[180px]">{{ rackName }}</span>
             <span class="hidden sm:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-rack-border rm-text-muted">
-              v3.2
+              v3.3
             </span>
           </div>
 
@@ -44,12 +44,12 @@
             </button>
           </nav>
 
-          <!-- 右側：精煉系統工具列 (⌘K 快捷指令 / 夜間狀態 / 即時連線 / 主題切換 / 登出) -->
+          <!-- 右側：精煉系統工具列 (⌘K 快捷指令 / 夜間狀態 / 語言 / 主題 / 即時連線 / 登出) -->
           <div class="flex items-center gap-2 shrink-0">
             <button @click="cmdPaletteOpen = true"
               class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] font-mono rm-btn-ghost transition whitespace-nowrap"
-              title="開啟全域快捷指令列 (Ctrl+K)">
-              <span>搜尋</span>
+              :title="$t('開啟全域快捷指令列 (Ctrl+K)')">
+              <span>{{ $t('搜尋') }}</span>
               <span class="text-[10px] opacity-70">⌘K</span>
             </button>
 
@@ -57,23 +57,25 @@
               :disabled="nightLoading"
               class="px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] font-medium transition whitespace-nowrap flex items-center gap-1.5 rm-btn-ghost">
               <span class="w-1.5 h-1.5 rounded-full" :class="snapshot.night_mode?.active ? 'bg-indigo-400' : 'bg-emerald-500'"></span>
-              <span>{{ snapshot.night_mode?.active ? '喚醒機櫃' : '夜間模式' }}</span>
+              <span>{{ snapshot.night_mode?.active ? $t('喚醒機櫃') : $t('夜間模式') }}</span>
             </button>
+
+            <LanguageSwitcher />
 
             <button @click="toggleTheme"
               class="px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] font-medium transition rm-btn-ghost whitespace-nowrap"
-              :title="theme === 'dark' ? '切換至瑞士極簡白' : '切換至極簡曜石黑'">
-              {{ theme === 'dark' ? '亮色' : '暗色' }}
+              :title="theme === 'dark' ? $t('切換至瑞士極簡白') : $t('切換至極簡曜石黑')">
+              {{ theme === 'dark' ? $t('亮色') : $t('暗色') }}
             </button>
 
             <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] rm-text-secondary tabular-nums">
               <span class="w-1.5 h-1.5 rounded-full" :class="wsConnected ? 'bg-emerald-500 led-pulse' : 'bg-amber-500'"></span>
-              <span>{{ wsConnected ? '即時' : '輪詢' }}</span>
+              <span>{{ wsConnected ? $t('即時') : $t('輪詢') }}</span>
             </span>
 
             <button @click="logout"
               class="px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] rm-btn-ghost transition whitespace-nowrap">
-              登出
+              {{ $t('登出') }}
             </button>
           </div>
         </div>
@@ -111,13 +113,13 @@
         <div v-if="legalStatus && legalStatus.accepted === false"
           class="mb-6 rm-card px-5 py-3.5 border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="text-xs rm-text-secondary leading-relaxed">
-            <strong class="rm-text">使用者聲明與風險告知：</strong>
-            本平台僅供自建機櫃管理、研究與模擬盤演練（不構成投資建議）；首次使用請檢閱並同意《免責聲明與 MIT 授權條款》。
+            <strong class="rm-text">{{ $t('使用者聲明與風險告知：') }}</strong>
+            {{ $t('本平台僅供自建機櫃管理、研究與模擬盤演練（不構成投資建議）；首次使用請檢閱並同意《免責聲明與 MIT 授權條款》。') }}
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <button @click="legalModalOpen = true" class="px-3 py-1.5 rounded-lg text-xs rm-btn-ghost transition">檢閱完整條款</button>
+            <button @click="legalModalOpen = true" class="px-3 py-1.5 rounded-lg text-xs rm-btn-ghost transition">{{ $t('檢閱完整條款') }}</button>
             <button @click="acceptLegalNotice" :disabled="legalAccepting" class="px-3.5 py-1.5 rounded-lg text-xs font-medium rm-btn-primary transition">
-              {{ legalAccepting ? '記錄中...' : '我已閱讀並同意' }}
+              {{ legalAccepting ? $t('記錄中...') : $t('我已閱讀並同意') }}
             </button>
           </div>
         </div>
@@ -198,11 +200,11 @@
       <!-- 極簡法律與免責頁尾 -->
       <footer class="border-t border-rack-border bg-rack-dark/80 mt-6">
         <div class="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] rm-text-muted">
-          <span>Rack Master v3.1 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議</span>
+          <span>{{ $t('Rack Master v3.3 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
           <div class="flex items-center gap-3">
-            <span v-if="legalStatus?.accepted" class="font-mono">已同意條款 v{{ legalStatus.version }}</span>
+            <span v-if="legalStatus?.accepted" class="font-mono">{{ $t('已同意條款 v{version}', { version: legalStatus.version }) }}</span>
             <button @click="legalModalOpen = true" class="underline underline-offset-4 hover:rm-text transition">
-              免責聲明與使用者同意書
+              {{ $t('免責聲明與使用者同意書') }}
             </button>
           </div>
         </div>
@@ -249,6 +251,8 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch, setAuthToken, getAuthToken, onUnauthorized } from './api'
+import { useI18n } from './i18n'
+import LanguageSwitcher from './components/LanguageSwitcher.vue'
 import OnboardingWizard from './components/OnboardingWizard.vue'
 import LoginView from './components/LoginView.vue'
 import WebSshModal from './components/WebSshModal.vue'
@@ -265,6 +269,7 @@ import NewsCenterView from './views/NewsCenterView.vue'
 import IntegrationsView from './views/IntegrationsView.vue'
 import SettingsOtaView from './views/SettingsOtaView.vue'
 
+const { t, td } = useI18n()
 const bootState = ref('loading')
 const setupInfo = ref({})
 const currentUser = ref(null)
@@ -365,29 +370,29 @@ const domains = computed(() => {
   return [
     {
       id: 'overview',
-      label: '總覽',
+      label: t('總覽'),
       badge: pendingCnt > 0 ? `+${pendingCnt}` : (nodesArr.length ? `${onlineCnt}/${nodesArr.length}` : ''),
       dot: pendingCnt > 0 ? 'bg-emerald-500 led-pulse' : ''
     },
     {
       id: 'workspace',
-      label: '工作台',
+      label: t('工作台'),
       dot: cqBusy ? 'bg-blue-500 led-pulse' : ''
     },
     {
       id: 'finance',
-      label: '量化金融',
+      label: t('量化金融'),
       dot: ksActive ? 'bg-rose-500 led-pulse' : 'bg-emerald-500'
     },
     {
       id: 'infrastructure',
-      label: '安全與設施',
+      label: t('安全與設施'),
       badge: alertCnt > 0 ? String(alertCnt) : '',
       dot: alertCnt > 0 ? 'bg-amber-500' : ''
     },
     {
       id: 'system',
-      label: '系統'
+      label: t('系統')
     }
   ]
 })
@@ -397,6 +402,7 @@ const currentSubTabs = computed(() => {
   const alertCnt = snapshot.value.active_alerts_count || 0
   return list.map(item => ({
     ...item,
+    label: t(item.label),
     badge: item.id === 'energy' && alertCnt > 0 ? String(alertCnt) : ''
   }))
 })
@@ -426,7 +432,7 @@ function navigateToTab(target) {
 }
 
 function showToast(msg, type = 'info') {
-  toast.msg = msg
+  toast.msg = td(msg)
   toast.type = type
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => { toast.msg = '' }, 3500)
@@ -512,7 +518,7 @@ async function logout() {
 async function handleControl(devId, action, payload = {}) {
   try {
     await apiFetch(`/api/control/${devId}/${action}`, { method: 'POST', body: payload })
-    showToast(`已對 ${devId} 執行 ${action}`)
+    showToast(t('已對 {devId} 執行 {action}', { devId, action }))
     setTimeout(fetchSnapshot, 1000)
   } catch (e) {
     showToast(e.message, 'error')
@@ -523,7 +529,7 @@ async function handleNightSleep() {
   nightLoading.value = true
   try {
     await apiFetch('/api/night-mode/sleep', { method: 'POST', body: {} })
-    showToast('夜間模式已啟動，受控節點進入省電休眠')
+    showToast(t('夜間模式已啟動，受控節點進入省電休眠'))
     await fetchSnapshot()
   } catch (e) {
     showToast(e.message, 'error')
@@ -536,7 +542,7 @@ async function handleNightWake() {
   nightLoading.value = true
   try {
     await apiFetch('/api/night-mode/wake', { method: 'POST', body: {} })
-    showToast('已發送智慧喚醒指令')
+    showToast(t('已發送智慧喚醒指令'))
     await fetchSnapshot()
   } catch (e) {
     showToast(e.message, 'error')
@@ -547,14 +553,14 @@ async function handleNightWake() {
 
 async function handleNightSettings(payload) {
   await apiFetch('/api/night-mode/settings', { method: 'POST', body: payload })
-  showToast('已更新夜間模式休眠策略')
+  showToast(t('已更新夜間模式休眠策略'))
   await fetchSnapshot()
 }
 
 async function approveNode(devId) {
   try {
     await apiFetch(`/api/pairing/approve/${devId}`, { method: 'POST', body: {} })
-    showToast(`已核准節點 ${devId} 並綁定安全金鑰`)
+    showToast(t('已核准節點 {devId} 並綁定安全金鑰', { devId }))
     await fetchSnapshot()
   } catch (e) {
     showToast(e.message, 'error')
@@ -576,7 +582,7 @@ async function acceptLegalNotice() {
       accepted_at: res.accepted_at || ''
     }
     legalModalOpen.value = false
-    showToast('已記錄您同意《法律聲明與免責條款》')
+    showToast(t('已記錄您同意《法律聲明與免責條款》'))
   } catch (e) {
     showToast(e.message, 'error')
   } finally {
@@ -587,7 +593,7 @@ async function acceptLegalNotice() {
 async function handleHaToggleFromPalette(entityId, state) {
   try {
     await apiFetch('/api/ha/toggle', { method: 'POST', body: { entity_id: entityId, state } })
-    showToast(`已觸發 ${entityId}`)
+    showToast(t('已觸發 {entityId}', { entityId }))
     setTimeout(fetchSnapshot, 600)
   } catch (e) {
     showToast(e.message, 'error')

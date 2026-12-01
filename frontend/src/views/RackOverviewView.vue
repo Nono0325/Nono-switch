@@ -1,10 +1,9 @@
 <template>
   <div class="space-y-8">
-    <!-- 1. 頂部標題與多機櫃篩選列 -->
     <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
       <div class="space-y-1">
         <p class="text-[11px] font-mono uppercase tracking-[0.16em] rm-text-muted">Cluster Overview</p>
-        <h1 class="text-2xl font-semibold tracking-tight rm-text">機架與專案總覽</h1>
+        <h1 class="text-2xl font-semibold tracking-tight rm-text">{{ $t('機架與專案總覽') }}</h1>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -12,7 +11,7 @@
           <button @click="selectedRack = 'all'"
             class="px-3 py-1 rounded-md text-xs font-medium transition"
             :class="selectedRack === 'all' ? 'bg-rack-elevated rm-text' : 'rm-text-muted hover:rm-text'">
-            全部 ({{ Object.keys(nodes || {}).length }})
+            {{ $t('全部 ({count})', { count: Object.keys(nodes || {}).length }) }}
           </button>
           <button v-for="r in racks" :key="r.id" @click="selectedRack = r.id"
             class="px-3 py-1 rounded-md text-xs font-medium transition"
@@ -23,73 +22,71 @@
 
         <button @click="showAddRack = !showAddRack"
           class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost transition">
-          + 新增機櫃
+          {{ $t('+ 新增機櫃') }}
         </button>
       </div>
     </div>
 
-    <!-- 新增機櫃表單 -->
     <div v-if="showAddRack" class="rm-card p-5 flex flex-wrap items-end gap-4">
       <div>
-        <label class="block text-[11px] rm-text-muted mb-1.5">機櫃代碼</label>
+        <label class="block text-[11px] rm-text-muted mb-1.5">{{ $t('機櫃代碼') }}</label>
         <input v-model="newRack.id" class="rm-inset px-3 py-1.5 text-xs font-mono outline-none rm-text" placeholder="rack_lab2" />
       </div>
       <div>
-        <label class="block text-[11px] rm-text-muted mb-1.5">機櫃名稱</label>
-        <input v-model="newRack.name" class="rm-inset px-3 py-1.5 text-xs outline-none rm-text" placeholder="二號 AI 推論櫃" />
+        <label class="block text-[11px] rm-text-muted mb-1.5">{{ $t('機櫃名稱') }}</label>
+        <input v-model="newRack.name" class="rm-inset px-3 py-1.5 text-xs outline-none rm-text" :placeholder="$t('二號 AI 推論櫃')" />
       </div>
       <div>
-        <label class="block text-[11px] rm-text-muted mb-1.5">位置</label>
-        <input v-model="newRack.location" class="rm-inset px-3 py-1.5 text-xs outline-none rm-text" placeholder="實驗室 B" />
+        <label class="block text-[11px] rm-text-muted mb-1.5">{{ $t('位置') }}</label>
+        <input v-model="newRack.location" class="rm-inset px-3 py-1.5 text-xs outline-none rm-text" :placeholder="$t('實驗室 B')" />
       </div>
-      <button @click="createRack" class="px-4 py-1.5 rounded-lg text-xs font-medium rm-btn-primary transition">建立機櫃</button>
+      <button @click="createRack" class="px-4 py-1.5 rounded-lg text-xs font-medium rm-btn-primary transition">{{ $t('建立機櫃') }}</button>
     </div>
 
-    <!-- 2. 執行摘要指標列 (Executive Metrics Strip) -->
     <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="rm-card p-5 space-y-2">
         <div class="flex items-center justify-between">
-          <span class="text-xs rm-text-muted">在線節點</span>
+          <span class="text-xs rm-text-muted">{{ $t('在線節點') }}</span>
           <span class="w-2 h-2 rounded-full" :class="onlineCount === totalNodeCount && totalNodeCount > 0 ? 'bg-emerald-500' : 'bg-amber-500'"></span>
         </div>
         <div class="text-2xl font-semibold tracking-tight font-mono tabular-nums rm-text">
           {{ onlineCount }} <span class="text-sm font-normal rm-text-muted">/ {{ totalNodeCount }}</span>
         </div>
-        <div class="text-[11px] rm-text-muted">實體運算與網路骨幹節點</div>
+        <div class="text-[11px] rm-text-muted">{{ $t('實體運算與網路骨幹節點') }}</div>
       </div>
 
       <div class="rm-card p-5 space-y-2">
         <div class="flex items-center justify-between">
-          <span class="text-xs rm-text-muted">運行中專案與服務</span>
+          <span class="text-xs rm-text-muted">{{ $t('運行中專案與服務') }}</span>
           <span class="w-2 h-2 rounded-full" :class="computeQueue?.busy ? 'bg-blue-500 led-pulse' : 'bg-emerald-500'"></span>
         </div>
         <div class="text-2xl font-semibold tracking-tight font-mono tabular-nums rm-text">
-          {{ workloads?.running_projects ?? 0 }} <span class="text-sm font-normal rm-text-muted">/ {{ workloads?.total_projects ?? 0 }} 項</span>
+          {{ workloads?.running_projects ?? 0 }} <span class="text-sm font-normal rm-text-muted">{{ $t('/ {total} 項', { total: workloads?.total_projects ?? 0 }) }}</span>
         </div>
         <div class="text-[11px] rm-text-muted truncate">
-          {{ computeQueue?.busy ? `Xavier 執行中：${computeQueue.active_job?.title || 'AI 任務'}` : 'Xavier 算力佇列待命中' }}
+          {{ computeQueue?.busy ? $t('Xavier 執行中：{title}', { title: computeQueue.active_job?.title || $t('AI 任務') }) : $t('Xavier 算力佇列待命中') }}
         </div>
       </div>
 
       <div class="rm-card p-5 space-y-2">
         <div class="flex items-center justify-between">
-          <span class="text-xs rm-text-muted">整櫃即時功耗</span>
+          <span class="text-xs rm-text-muted">{{ $t('整櫃即時功耗') }}</span>
           <span class="text-[10px] font-mono px-1.5 py-0.5 rounded border border-rack-border rm-text-secondary">
-            {{ nightMode?.active ? '夜間省電' : '日間全速' }}
+            {{ nightMode?.active ? $t('夜間省電') : $t('日間全速') }}
           </span>
         </div>
         <div class="text-2xl font-semibold tracking-tight font-mono tabular-nums rm-text">
           {{ energyLive?.total_watts ?? '--' }} <span class="text-sm font-normal rm-text-muted">W</span>
         </div>
         <div class="text-[11px] rm-text-muted">
-          策略：{{ strategyLabel }}
+          {{ $t('策略：{label}', { label: strategyLabel }) }}
         </div>
       </div>
 
       <div @click="$emit('navigate', quantSummary?.kill_switch_active ? 'quant' : (activeAlertsCount > 0 ? 'energy' : 'firewall'))"
         class="rm-card p-5 space-y-2 cursor-pointer transition hover:border-zinc-500">
         <div class="flex items-center justify-between">
-          <span class="text-xs rm-text-muted">安全與風控狀態</span>
+          <span class="text-xs rm-text-muted">{{ $t('安全與風控狀態') }}</span>
           <span class="w-2 h-2 rounded-full" :class="securityStatusDot"></span>
         </div>
         <div class="text-2xl font-semibold tracking-tight rm-text">
@@ -97,44 +94,42 @@
         </div>
         <div class="text-[11px] rm-text-muted font-mono tabular-nums truncate">
           <template v-if="quantSummary?.equity_usdt">
-            模擬淨值 {{ Number(quantSummary.equity_usdt).toLocaleString(undefined, { maximumFractionDigits: 1 }) }} U ({{ quantSummary.total_return_pct >= 0 ? '+' : '' }}{{ quantSummary.total_return_pct ?? 0 }}%)
+            {{ $t('模擬淨值 {eq} U ({sign}{pct}%)', { eq: Number(quantSummary.equity_usdt).toLocaleString(undefined, { maximumFractionDigits: 1 }), sign: quantSummary.total_return_pct >= 0 ? '+' : '', pct: quantSummary.total_return_pct ?? 0 }) }}
           </template>
           <template v-else>
-            雙層防火牆與風控正常守護中
+            {{ $t('雙層防火牆與風控正常守護中') }}
           </template>
         </div>
       </div>
     </section>
 
-    <!-- 3. 待核准新設備安全配對橫幅 (僅發現新節點時出現) -->
     <div v-if="pendingDevices?.length" class="rm-card p-5 border-emerald-500/40 space-y-3">
       <div class="flex items-center gap-2 text-xs font-medium text-emerald-500">
         <span class="w-2 h-2 rounded-full bg-emerald-500 led-pulse"></span>
-        <span>安全配對中心：偵測到 {{ pendingDevices.length }} 台待核准新節點</span>
+        <span>{{ $t('安全配對中心：偵測到 {count} 台待核准新節點', { count: pendingDevices.length }) }}</span>
       </div>
       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
         <div v-for="p in pendingDevices" :key="p.id" class="rm-inset p-3.5 flex items-center justify-between gap-3">
           <div class="min-w-0">
             <div class="text-xs font-semibold rm-text truncate">{{ p.name }} <span class="font-mono rm-text-muted">({{ p.ip }}:{{ p.port }})</span></div>
-            <div class="text-[11px] rm-text-muted">類型 {{ p.type }} · Agent v{{ p.agent_version || '2.0' }}</div>
+            <div class="text-[11px] rm-text-muted">{{ $t('類型 {type} · Agent v{ver}', { type: p.type, ver: p.agent_version || '2.0' }) }}</div>
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <button @click="$emit('approve-node', p.id)" class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-primary">核准</button>
-            <button @click="$emit('reject-node', p.id)" class="px-2.5 py-1.5 rounded-lg text-xs rm-btn-ghost">忽略</button>
+            <button @click="$emit('approve-node', p.id)" class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-primary">{{ $t('核准') }}</button>
+            <button @click="$emit('reject-node', p.id)" class="px-2.5 py-1.5 rounded-lg text-xs rm-btn-ghost">{{ $t('忽略') }}</button>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- 4. 全機櫃「進行中專案與跨機任務」即時總覽列 -->
     <section v-if="activeTasks.length" class="rm-card p-6 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 class="text-sm font-semibold rm-text">全機櫃活躍專案與排程進度</h2>
-          <p class="text-xs rm-text-muted mt-0.5">即時追蹤各主機正在執行的核心專案與 Xavier 算力佇列，點擊任一項目直達工作台</p>
+          <h2 class="text-sm font-semibold rm-text">{{ $t('全機櫃活躍專案與排程進度') }}</h2>
+          <p class="text-xs rm-text-muted mt-0.5">{{ $t('即時追蹤各主機正在執行的核心專案與 Xavier 算力佇列，點擊任一項目直達工作台') }}</p>
         </div>
         <span v-if="computeQueue?.queued_count > 0" class="text-[11px] font-mono tabular-nums px-2.5 py-1 rounded-md border border-rack-border rm-text-secondary">
-          佇列等待中：{{ computeQueue.queued_count }} 項
+          {{ $t('佇列等待中：{count} 項', { count: computeQueue.queued_count }) }}
         </span>
       </div>
 
@@ -145,7 +140,7 @@
           <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2 min-w-0">
               <span class="w-2 h-2 rounded-full shrink-0" :class="projectDotClass(task.status)"></span>
-              <span class="text-xs font-semibold rm-text truncate">{{ task.name }}</span>
+              <span class="text-xs font-semibold rm-text truncate">{{ $td(task.name) }}</span>
             </div>
             <span class="text-[11px] font-mono tabular-nums rm-text-secondary shrink-0">
               {{ task.progress_pct }}%
@@ -160,28 +155,26 @@
           </div>
 
           <div class="flex items-center justify-between gap-2 text-[11px]">
-            <span class="rm-text-muted truncate">{{ task.detail }}</span>
+            <span class="rm-text-muted truncate">{{ $td(task.detail) }}</span>
             <span class="font-mono rm-text-muted shrink-0 group-hover:rm-text transition">{{ shortNodeName(task.node_name) }} →</span>
           </div>
         </button>
       </div>
     </section>
 
-    <!-- 5. 運算與主控節點卡片 (每台內嵌「執行專案與進度」清單) -->
     <section class="space-y-4">
       <div class="flex items-center justify-between">
         <div>
-          <h2 class="text-sm font-semibold rm-text">運算與主控節點</h2>
-          <p class="text-xs rm-text-muted mt-0.5">每台機器即時負載、當前執行的專案進度與獨立睡眠策略</p>
+          <h2 class="text-sm font-semibold rm-text">{{ $t('運算與主控節點') }}</h2>
+          <p class="text-xs rm-text-muted mt-0.5">{{ $t('每台機器即時負載、當前執行的專案進度與獨立睡眠策略') }}</p>
         </div>
-        <span class="text-xs font-mono tabular-nums rm-text-muted">{{ computeNodes.length }} 台主機</span>
+        <span class="text-xs font-mono tabular-nums rm-text-muted">{{ $t('{count} 台主機', { count: computeNodes.length }) }}</span>
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div v-for="node in computeNodes" :key="node.id"
           class="rm-card p-6 flex flex-col justify-between gap-6 transition hover:border-zinc-500/80">
           <div class="space-y-5">
-            <!-- 節點標題列 -->
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0 space-y-1">
                 <div class="flex items-center gap-2.5">
@@ -191,17 +184,16 @@
                 <div class="flex items-center gap-2 text-xs font-mono rm-text-muted pl-4.5">
                   <span>{{ node.ip }}</span>
                   <span>·</span>
-                  <span>{{ node.category || '節點' }}</span>
+                  <span>{{ $td(node.category || $t('節點')) }}</span>
                 </div>
               </div>
 
               <span class="px-2.5 py-1 rounded-md border border-rack-border text-[11px] font-medium shrink-0"
                 :class="node.online ? 'rm-text' : 'rm-text-muted'">
-                {{ node.online ? '在線' : '離線' }}
+                {{ node.online ? $t('在線') : $t('離線') }}
               </span>
             </div>
 
-            <!-- 核心硬體遙測列 (極簡等寬數字) -->
             <div class="grid gap-2.5" :class="node.gpu_util !== undefined ? 'grid-cols-4' : 'grid-cols-3'">
               <div v-if="node.gpu_util !== undefined" class="rm-inset px-3 py-2.5">
                 <div class="flex items-center justify-between gap-1">
@@ -218,22 +210,21 @@
                 <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ node.cpu_percent ?? 0 }}%</div>
               </div>
               <div class="rm-inset px-3 py-2.5">
-                <div class="text-[10px] rm-text-muted">記憶體</div>
+                <div class="text-[10px] rm-text-muted">{{ $t('記憶體') }}</div>
                 <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ node.memory?.percent ?? 0 }}%</div>
               </div>
               <div class="rm-inset px-3 py-2.5">
-                <div class="text-[10px] rm-text-muted">溫度 / 功耗</div>
+                <div class="text-[10px] rm-text-muted">{{ $t('溫度 / 功耗') }}</div>
                 <div class="text-xs font-semibold font-mono tabular-nums rm-text mt-1 truncate">
                   {{ node.temp_c ? node.temp_c + '°C' : '--' }} · {{ node.power_w ? node.power_w + 'W' : '--' }}
                 </div>
               </div>
             </div>
 
-            <!-- 核心新增：該機器「執行中專案與即時進度」清單 -->
             <div class="space-y-2.5 pt-1">
               <div class="flex items-center justify-between">
-                <span class="text-[11px] font-medium uppercase tracking-wider rm-text-muted">執行專案與進度</span>
-                <span class="text-[11px] font-mono tabular-nums rm-text-muted">{{ nodeWorkloads(node.id).length }} 項</span>
+                <span class="text-[11px] font-medium uppercase tracking-wider rm-text-muted">{{ $t('執行專案與進度') }}</span>
+                <span class="text-[11px] font-mono tabular-nums rm-text-muted">{{ $t('{count} 項', { count: nodeWorkloads(node.id).length }) }}</span>
               </div>
 
               <div class="space-y-2">
@@ -243,7 +234,7 @@
                   <div class="flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2 min-w-0">
                       <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="projectDotClass(proj.status)"></span>
-                      <span class="text-xs font-medium rm-text truncate">{{ proj.name }}</span>
+                      <span class="text-xs font-medium rm-text truncate">{{ $td(proj.name) }}</span>
                     </div>
                     <span class="text-[11px] font-mono tabular-nums rm-text-secondary shrink-0">
                       {{ projectStatusBadge(proj) }}
@@ -258,14 +249,13 @@
                   </div>
 
                   <div class="flex items-center justify-between gap-2 text-[11px]">
-                    <span class="rm-text-muted truncate">{{ proj.detail }}</span>
-                    <span class="rm-text-muted opacity-0 group-hover:opacity-100 transition shrink-0">前往 →</span>
+                    <span class="rm-text-muted truncate">{{ $td(proj.detail) }}</span>
+                    <span class="rm-text-muted opacity-0 group-hover:opacity-100 transition shrink-0">{{ $t('前往 →') }}</span>
                   </div>
                 </button>
               </div>
             </div>
 
-            <!-- 網路即時吞吐 (極簡細線 Sparkline) -->
             <div class="flex items-center justify-between gap-4 pt-1 border-t border-rack-border">
               <div class="text-[11px] font-mono tabular-nums rm-text-muted whitespace-nowrap">
                 ↓ {{ node.network?.rx_speed || '0 B/s' }} &nbsp; ↑ {{ node.network?.tx_speed || '0 B/s' }}
@@ -277,10 +267,9 @@
               </svg>
             </div>
 
-            <!-- Jetson 功耗模式 (極簡膠囊) -->
             <div v-if="node.available_power_modes?.length" class="space-y-2 pt-2 border-t border-rack-border">
               <div class="flex items-center justify-between text-[11px]">
-                <span class="rm-text-muted">功耗模式</span>
+                <span class="rm-text-muted">{{ $t('功耗模式') }}</span>
                 <span class="font-mono rm-text-secondary">{{ node.nvpmodel || 'MAXN' }}</span>
               </div>
               <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
@@ -293,34 +282,32 @@
               </div>
             </div>
 
-            <!-- PCIe / SATA 儲存摘要 -->
             <div v-if="node.storage?.disks?.length" class="flex items-center justify-between text-xs pt-2 border-t border-rack-border">
-              <span class="rm-text-muted">儲存池 ({{ node.storage.disks.length }} 顆硬碟)</span>
+              <span class="rm-text-muted">{{ $t('儲存池 ({count} 顆硬碟)', { count: node.storage.disks.length }) }}</span>
               <span class="font-mono tabular-nums rm-text-secondary">
                 {{ node.storage.summary?.total_capacity_tb }} TB ·
                 <span :class="allDisksHealthy(node.storage.disks) ? 'text-emerald-500' : 'text-rose-500'">
-                  {{ allDisksHealthy(node.storage.disks) ? 'SMART 正常' : '異常警告' }}
+                  {{ allDisksHealthy(node.storage.disks) ? $t('SMART 正常') : $t('異常警告') }}
                 </span>
               </span>
             </div>
 
-            <!-- 單機夜間睡眠模式 -->
             <div v-if="node.type !== 'master'" class="flex items-center justify-between gap-2 pt-2 border-t border-rack-border text-xs">
-              <span class="rm-text-muted">夜間策略</span>
+              <span class="rm-text-muted">{{ $t('夜間策略') }}</span>
               <select :value="getNodeStrategy(node.id)" @change="changeNodeStrategy(node.id, $event.target.value)"
                 class="rm-inset px-2.5 py-1 text-[11px] rm-text outline-none cursor-pointer">
-                <option value="default">跟隨全域 ({{ strategyLabel }})</option>
-                <option value="suspend">S3 記憶體休眠 (~1W)</option>
-                <option value="eco">ECO 降頻靜音 (不斷線)</option>
-                <option value="poweroff">S5 完全關機 (0W)</option>
-                <option value="keep_awake">保持開機 (不休眠)</option>
+                <option value="default">{{ $t('跟隨全域 ({label})', { label: strategyLabel }) }}</option>
+                <option value="suspend">{{ $t('S3 記憶體休眠 (~1W)') }}</option>
+                <option value="eco">{{ $t('ECO 降頻靜音 (不斷線)') }}</option>
+                <option value="poweroff">{{ $t('S5 完全關機 (0W)') }}</option>
+                <option value="keep_awake">{{ $t('保持開機 (不休眠)') }}</option>
               </select>
             </div>
-            <!-- 展開式 24h / 7d 歷史監控曲線 (對標 Beszel) -->
+
             <div v-if="expandedHistory[node.id]" class="rm-inset p-3.5 space-y-3">
               <div class="flex items-center justify-between gap-2">
                 <span class="text-[11px] font-medium rm-text-secondary">
-                  歷史遙測曲線 ({{ historyHours[node.id] || 24 }}h · {{ historyData[node.id]?.count || 0 }} 點)
+                  {{ $t('歷史遙測曲線 ({hours}h · {count} 點)', { hours: historyHours[node.id] || 24, count: historyData[node.id]?.count || 0 }) }}
                 </span>
                 <div class="inline-flex items-center gap-1">
                   <button v-for="h in [6, 24, 168]" :key="h" @click="loadNodeHistory(node.id, h)"
@@ -332,7 +319,7 @@
               </div>
 
               <div v-if="(historyData[node.id]?.points || []).length < 2" class="text-[11px] rm-text-muted py-3 text-center">
-                累積時序取樣中（每 60 秒寫入一筆，2 分鐘後即可繪製連續趨勢曲線）
+                {{ $t('累積時序取樣中（每 60 秒寫入一筆，2 分鐘後即可繪製連續趨勢曲線）') }}
               </div>
               <div v-else class="grid grid-cols-2 gap-3">
                 <div class="bg-rack-panel border border-rack-border rounded-lg p-2.5 space-y-1">
@@ -347,7 +334,7 @@
                 </div>
                 <div class="bg-rack-panel border border-rack-border rounded-lg p-2.5 space-y-1">
                   <div class="flex justify-between text-[10px] font-mono tabular-nums">
-                    <span class="rm-text-muted">溫度 / 功耗</span>
+                    <span class="rm-text-muted">{{ $t('溫度 / 功耗') }}</span>
                     <span class="rm-text-secondary">MAX {{ historyData[node.id].summary.temp_c.max }}°C · {{ historyData[node.id].summary.power_w.max }}W</span>
                   </div>
                   <svg viewBox="0 0 180 42" class="w-full h-10 overflow-visible">
@@ -359,7 +346,6 @@
             </div>
           </div>
 
-          <!-- 卡片底部操作列 -->
           <div class="pt-4 border-t border-rack-border flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <button @click="$emit('open-ssh', node)" class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost transition">
@@ -370,57 +356,56 @@
               </a>
               <button @click="toggleNodeHistory(node.id)" class="px-3 py-1.5 rounded-lg text-xs font-medium transition"
                 :class="expandedHistory[node.id] ? 'rm-btn-primary' : 'rm-btn-ghost'">
-                歷史曲線
+                {{ $t('歷史曲線') }}
               </button>
             </div>
             <div v-if="node.type !== 'master'" class="flex items-center gap-2">
               <button v-if="node.has_gpio_relay" @click="$emit('control', node.id, 'power_short_press')"
-                class="px-2.5 py-1.5 rounded-lg text-xs rm-btn-ghost transition">開機</button>
+                class="px-2.5 py-1.5 rounded-lg text-xs rm-btn-ghost transition">{{ $t('開機') }}</button>
               <button v-if="node.has_gpio_relay" @click="$emit('control', node.id, 'power_long_press')"
-                class="px-2.5 py-1.5 rounded-lg text-xs border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 transition">斷電</button>
+                class="px-2.5 py-1.5 rounded-lg text-xs border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 transition">{{ $t('斷電') }}</button>
               <button @click="$emit('control', node.id, 'reboot')"
-                class="px-2.5 py-1.5 rounded-lg text-xs rm-btn-ghost transition">重啟</button>
+                class="px-2.5 py-1.5 rounded-lg text-xs rm-btn-ghost transition">{{ $t('重啟') }}</button>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- 6. 夜間省電控制中心 (極簡細框面板) -->
     <section class="rm-card p-6 space-y-4">
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div class="space-y-1">
           <div class="flex items-center gap-2.5 flex-wrap">
-            <h2 class="text-sm font-semibold rm-text">夜間省電與智慧喚醒</h2>
+            <h2 class="text-sm font-semibold rm-text">{{ $t('夜間省電與智慧喚醒') }}</h2>
             <span class="text-[11px] font-mono px-2 py-0.5 rounded border border-rack-border rm-text-secondary">
-              {{ nightMode?.active ? '休眠生效中' : '日間全速' }}
+              {{ nightMode?.active ? $t('休眠生效中') : $t('日間全速') }}
             </span>
             <button @click="showCustomNodeModes = !showCustomNodeModes"
               class="text-xs rm-text-secondary hover:rm-text underline underline-offset-4 transition ml-1">
-              {{ showCustomNodeModes ? '收合各機自訂' : '自訂各機模式' }}
+              {{ showCustomNodeModes ? $t('收合各機自訂') : $t('自訂各機模式') }}
             </button>
           </div>
           <p class="text-xs rm-text-muted">
-            全域策略：{{ strategyLabel }}
-            <span v-if="customSummary"> · 各機自訂：{{ customSummary }}</span>
-            · 自動保護主控、路由器與交換機不斷線
+            {{ $t('全域策略：{label}', { label: strategyLabel }) }}
+            <span v-if="customSummary">{{ $t(' · 各機自訂：{summary}', { summary: customSummary }) }}</span>
+            {{ $t(' · 自動保護主控、路由器與交換機不斷線') }}
           </p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
           <select :value="nightMode?.sleep_strategy || 'suspend'" @change="changeStrategy($event.target.value)"
             class="rm-inset px-3 py-2 text-xs rm-text outline-none">
-            <option value="suspend">S3 記憶體休眠 (~1W)</option>
-            <option value="eco">ECO 降頻靜音 (不斷線)</option>
-            <option value="poweroff">完全關機 (0W)</option>
+            <option value="suspend">{{ $t('S3 記憶體休眠 (~1W)') }}</option>
+            <option value="eco">{{ $t('ECO 降頻靜音 (不斷線)') }}</option>
+            <option value="poweroff">{{ $t('完全關機 (0W)') }}</option>
           </select>
           <button @click="$emit('night-sleep')" :disabled="nightLoading"
             class="px-4 py-2 rounded-lg text-xs font-medium rm-btn-ghost disabled:opacity-50 transition">
-            一鍵休眠
+            {{ $t('一鍵休眠') }}
           </button>
           <button @click="$emit('night-wake')" :disabled="nightLoading"
             class="px-4 py-2 rounded-lg text-xs font-medium rm-btn-primary disabled:opacity-50 transition">
-            一鍵喚醒
+            {{ $t('一鍵喚醒') }}
           </button>
         </div>
       </div>
@@ -437,24 +422,22 @@
           </div>
           <select :value="getNodeStrategy(node.id)" @change="changeNodeStrategy(node.id, $event.target.value)"
             class="bg-rack-panel border border-rack-border text-xs rm-text rounded-lg px-2 py-1 outline-none shrink-0">
-            <option value="default">跟隨全域</option>
-            <option value="suspend">S3 休眠</option>
-            <option value="eco">ECO 降頻</option>
-            <option value="poweroff">S5 關機</option>
-            <option value="keep_awake">保持開機</option>
+            <option value="default">{{ $t('跟隨全域') }}</option>
+            <option value="suspend">{{ $t('S3 休眠') }}</option>
+            <option value="eco">{{ $t('ECO 降頻') }}</option>
+            <option value="poweroff">{{ $t('S5 關機') }}</option>
+            <option value="keep_awake">{{ $t('保持開機') }}</option>
           </select>
         </div>
       </div>
     </section>
 
-    <!-- 7. 底層網路骨幹：交換機與核心路由器 -->
     <section v-if="switchNodes.length || routerNodes.length" class="space-y-4">
       <div>
-        <h2 class="text-sm font-semibold rm-text">網路骨幹設施</h2>
-        <p class="text-xs rm-text-muted mt-0.5">2.5G / 10G 實體交換機端口連線與核心閘道吞吐</p>
+        <h2 class="text-sm font-semibold rm-text">{{ $t('網路骨幹設施') }}</h2>
+        <p class="text-xs rm-text-muted mt-0.5">{{ $t('2.5G / 10G 實體交換機端口連線與核心閘道吞吐') }}</p>
       </div>
 
-      <!-- 交換機卡片 -->
       <div v-for="sw in switchNodes" :key="sw.id" class="rm-card p-6 space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3 flex-wrap">
@@ -462,14 +445,14 @@
             <h3 class="text-sm font-semibold rm-text">{{ sw.name }}</h3>
             <span class="text-xs font-mono rm-text-muted">{{ sw.ip }}</span>
             <span class="text-xs font-mono tabular-nums px-2 py-0.5 rounded border border-rack-border rm-text-secondary">
-              {{ activeSwitchPorts(sw) }}/{{ (sw.ports || []).length || 9 }} 埠連線
+              {{ $t('{active}/{total} 埠連線', { active: activeSwitchPorts(sw), total: (sw.ports || []).length || 9 }) }}
             </span>
             <span v-if="sw.firmware" class="text-[11px] font-mono rm-text-muted">v{{ sw.firmware }}</span>
             <span v-if="sw.latency_ms" class="text-[11px] font-mono tabular-nums rm-text-muted">{{ sw.latency_ms }} ms</span>
             <span v-if="sw.uptime" class="text-[11px] font-mono rm-text-muted">{{ sw.uptime }}</span>
           </div>
           <a :href="'http://' + sw.ip" target="_blank" class="px-3 py-1.5 rounded-lg text-xs rm-btn-ghost transition">
-            交換機後台 ↗
+            {{ $t('交換機後台 ↗') }}
           </a>
         </div>
 
@@ -489,7 +472,6 @@
         </div>
       </div>
 
-      <!-- 路由器卡片 -->
       <div v-for="rt in routerNodes" :key="rt.id" class="rm-card p-6 space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-3 flex-wrap">
@@ -500,9 +482,9 @@
           </div>
           <div class="flex items-center gap-2">
             <button v-if="rt.clients?.length" @click="showRouterClients = !showRouterClients" class="px-3 py-1.5 rounded-lg text-xs rm-btn-ghost transition">
-              連線終端 ({{ rt.client_count || rt.clients.length }})
+              {{ $t('連線終端 ({count})', { count: rt.client_count || rt.clients.length }) }}
             </button>
-            <a :href="'http://' + rt.ip" target="_blank" class="px-3 py-1.5 rounded-lg text-xs rm-btn-ghost transition">路由器後台 ↗</a>
+            <a :href="'http://' + rt.ip" target="_blank" class="px-3 py-1.5 rounded-lg text-xs rm-btn-ghost transition">{{ $t('路由器後台 ↗') }}</a>
           </div>
         </div>
 
@@ -512,16 +494,16 @@
             <div class="text-base font-semibold font-mono tabular-nums rm-text mt-0.5">{{ rt.cpu_percent ?? 0 }}%</div>
           </div>
           <div class="rm-inset p-3.5">
-            <div class="text-[11px] rm-text-muted">記憶體</div>
+            <div class="text-[11px] rm-text-muted">{{ $t('記憶體') }}</div>
             <div class="text-base font-semibold font-mono tabular-nums rm-text mt-0.5">{{ rt.memory?.percent ?? 0 }}%</div>
           </div>
           <div class="rm-inset p-3.5">
-            <div class="text-[11px] rm-text-muted">WAN 吞吐</div>
+            <div class="text-[11px] rm-text-muted">{{ $t('WAN 吞吐') }}</div>
             <div class="text-xs font-mono tabular-nums rm-text mt-1.5">↓ {{ rt.network?.rx_speed || '0 B/s' }} · ↑ {{ rt.network?.tx_speed || '0 B/s' }}</div>
           </div>
           <div class="rm-inset p-3.5">
-            <div class="text-[11px] rm-text-muted">區網終端</div>
-            <div class="text-xs font-mono tabular-nums rm-text mt-1.5 truncate">{{ rt.client_count || rt.clients?.length || 0 }} 台在線</div>
+            <div class="text-[11px] rm-text-muted">{{ $t('區網終端') }}</div>
+            <div class="text-xs font-mono tabular-nums rm-text mt-1.5 truncate">{{ $t('{count} 台在線', { count: rt.client_count || rt.clients?.length || 0 }) }}</div>
           </div>
         </div>
 
@@ -539,6 +521,9 @@
 <script setup>
 import { ref, computed, reactive } from 'vue'
 import { apiFetch } from '../api'
+import { useI18n } from '../i18n'
+
+const { t } = useI18n()
 
 const props = defineProps({
   nodes: { type: Object, default: () => ({}) },
@@ -610,10 +595,10 @@ const computeNodes = computed(() => filteredList.value.filter(n => n.type !== 's
 const activeTasks = computed(() => props.workloads?.active_tasks || [])
 
 const securityStatusLabel = computed(() => {
-  if (props.quantSummary?.kill_switch_active) return '急停鎖定'
-  if (props.quantSummary?.breaker_tripped) return '風控熔斷'
-  if (props.activeAlertsCount > 0) return `${props.activeAlertsCount} 則告警`
-  return '安全運作'
+  if (props.quantSummary?.kill_switch_active) return t('急停鎖定')
+  if (props.quantSummary?.breaker_tripped) return t('風控熔斷')
+  if (props.activeAlertsCount > 0) return t('{count} 則告警', { count: props.activeAlertsCount })
+  return t('安全運作')
 })
 
 const securityStatusDot = computed(() => {
@@ -624,9 +609,9 @@ const securityStatusDot = computed(() => {
 
 const strategyLabel = computed(() => {
   const s = props.nightMode?.sleep_strategy || 'suspend'
-  if (s === 'eco') return 'ECO 降頻靜音'
-  if (s === 'poweroff') return '0W 完全關機'
-  return 'S3 記憶體休眠'
+  if (s === 'eco') return t('ECO 降頻靜音')
+  if (s === 'poweroff') return t('0W 完全關機')
+  return t('S3 記憶體休眠')
 })
 
 const customNodeList = computed(() => {
@@ -657,12 +642,12 @@ function projectBarClass(status) {
 }
 
 function projectStatusBadge(proj) {
-  if (proj.status === 'busy') return `執行中 ${proj.progress_pct}%`
-  if (proj.status === 'alert') return '警示'
-  if (proj.status === 'sleep') return '休眠'
-  if (proj.status === 'offline') return '離線'
+  if (proj.status === 'busy') return t('執行中 {pct}%', { pct: proj.progress_pct })
+  if (proj.status === 'alert') return t('警示')
+  if (proj.status === 'sleep') return t('休眠')
+  if (proj.status === 'offline') return t('離線')
   if (proj.progress_pct > 0 && proj.progress_pct < 100) return `${proj.progress_pct}%`
-  return proj.status === 'running' ? '運行中' : '待命'
+  return proj.status === 'running' ? t('運行中') : t('待命')
 }
 
 function shortNodeName(name) {
@@ -685,7 +670,7 @@ function getNodeStrategyLabel(strat) {
   if (strat === 'suspend') return 'S3'
   if (strat === 'eco') return 'ECO'
   if (strat === 'poweroff') return '0W'
-  if (strat === 'keep_awake') return '常開'
+  if (strat === 'keep_awake') return t('常開')
   return strategyLabel.value
 }
 
@@ -735,12 +720,12 @@ function sparklinePoints(arr, width = 200, height = 32) {
 
 async function createRack() {
   if (!newRack.id || !newRack.name) {
-    emit('toast', '請填寫機櫃代碼與名稱', 'error')
+    emit('toast', t('請填寫機櫃代碼與名稱'), 'error')
     return
   }
   try {
     await apiFetch('/api/racks', { method: 'POST', body: newRack })
-    emit('toast', `已建立機櫃 ${newRack.name}`)
+    emit('toast', t('已建立機櫃 {name}', { name: newRack.name }))
     showAddRack.value = false
     newRack.id = ''
     newRack.name = ''
