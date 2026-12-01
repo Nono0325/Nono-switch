@@ -1,43 +1,41 @@
 <template>
   <div class="space-y-6">
-    <!-- 1. 省電與電費精算 KPI 卡片 -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="bg-rack-panel border border-rack-border rounded-2xl p-4">
-        <div class="text-xs text-slate-400">⚡ 整櫃即時總功耗</div>
+        <div class="text-xs text-slate-400">{{ $t('⚡ 整櫃即時總功耗') }}</div>
         <div class="text-2xl font-bold text-amber-300 font-mono mt-1">{{ energy.live?.total_watts ?? '--' }} W</div>
-        <div class="text-[11px] text-slate-500 mt-1">日間基準功耗: {{ energy.live?.baseline_watts ?? '--' }} W</div>
+        <div class="text-[11px] text-slate-500 mt-1">{{ $t('日間基準功耗: {w} W', { w: energy.live?.baseline_watts ?? '--' }) }}</div>
       </div>
 
       <div class="bg-rack-panel border border-rack-border rounded-2xl p-4">
-        <div class="text-xs text-slate-400">📊 預估每月總耗電 / 電費</div>
+        <div class="text-xs text-slate-400">{{ $t('📊 預估每月總耗電 / 電費') }}</div>
         <div class="text-2xl font-bold text-sky-300 font-mono mt-1">NT$ {{ energy.projected_monthly_cost ?? '--' }}</div>
-        <div class="text-[11px] text-slate-500 mt-1">約 {{ energy.projected_monthly_kwh ?? '--' }} 度電 (kWh) · 費率 ${{ energy.rate_per_kwh }}/度</div>
+        <div class="text-[11px] text-slate-500 mt-1">{{ $t('約 {kwh} 度電 (kWh) · 費率 ${rate}/度', { kwh: energy.projected_monthly_kwh ?? '--', rate: energy.rate_per_kwh }) }}</div>
       </div>
 
       <div class="bg-gradient-to-br from-emerald-950/70 to-rack-panel border border-emerald-500/40 rounded-2xl p-4">
-        <div class="text-xs text-emerald-300 font-semibold">🌙 夜間休眠每月為您省下</div>
-        <div class="text-2xl font-bold text-emerald-400 font-mono mt-1">NT$ {{ energy.projected_monthly_saved_cost ?? '--' }} / 月</div>
-        <div class="text-[11px] text-emerald-200/80 mt-1">省下 {{ energy.projected_monthly_saved_kwh ?? '--' }} 度電 · 減碳 {{ energy.projected_co2_saved_kg ?? '--' }} kg CO₂</div>
+        <div class="text-xs text-emerald-300 font-semibold">{{ $t('🌙 夜間休眠每月為您省下') }}</div>
+        <div class="text-2xl font-bold text-emerald-400 font-mono mt-1">{{ $t('NT$ {cost} / 月', { cost: energy.projected_monthly_saved_cost ?? '--' }) }}</div>
+        <div class="text-[11px] text-emerald-200/80 mt-1">{{ $t('省下 {kwh} 度電 · 減碳 {co2} kg CO₂', { kwh: energy.projected_monthly_saved_kwh ?? '--', co2: energy.projected_co2_saved_kg ?? '--' }) }}</div>
       </div>
 
       <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 space-y-2">
-        <div class="text-xs text-slate-400">⚙️ 自訂台電每度費率 (NT$/kWh)</div>
+        <div class="text-xs text-slate-400">{{ $t('⚙️ 自訂台電每度費率 (NT$/kWh)') }}</div>
         <div class="flex items-center gap-2">
           <input v-model.number="rateInput" type="number" step="0.1" class="w-24 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-sm font-mono" />
-          <button @click="saveRate" class="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold rounded-lg">儲存重算</button>
+          <button @click="saveRate" class="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold rounded-lg">{{ $t('儲存重算') }}</button>
         </div>
-        <div class="text-[11px] text-slate-500">已累計紀錄 {{ energy.recorded_kwh ?? 0 }} kWh</div>
+        <div class="text-[11px] text-slate-500">{{ $t('已累計紀錄 {kwh} kWh', { kwh: energy.recorded_kwh ?? 0 }) }}</div>
       </div>
     </div>
 
-    <!-- 2. 24h/30d 功耗與夜間省電趨勢圖 -->
     <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-3">
       <div class="flex items-center justify-between">
         <div>
-          <h3 class="text-base font-bold text-white">📈 整櫃功耗歷史曲線與夜間休眠節能區間</h3>
-          <p class="text-xs text-slate-400">SQLite 自動每分鐘取樣，滾動保留 90 天歷史紀錄</p>
+          <h3 class="text-base font-bold text-white">{{ $t('📈 整櫃功耗歷史曲線與夜間休眠節能區間') }}</h3>
+          <p class="text-xs text-slate-400">{{ $t('SQLite 自動每分鐘取樣，滾動保留 90 天歷史紀錄') }}</p>
         </div>
-        <span v-if="!energy.pro_unlocked" class="text-xs px-2.5 py-1 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">Pro 進階報表</span>
+        <span v-if="!energy.pro_unlocked" class="text-xs px-2.5 py-1 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">{{ $t('Pro 進階報表') }}</span>
       </div>
       <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-4">
         <svg viewBox="0 0 600 120" class="w-full h-32 overflow-visible">
@@ -45,26 +43,27 @@
           <polyline fill="none" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round" :points="chartLine('watts')" />
         </svg>
         <div class="flex items-center justify-between text-[11px] text-slate-400 mt-2">
-          <span>{{ energy.series?.[0]?.label || '24 小時前' }}</span>
+          <span>{{ energy.series?.[0]?.label || $t('24 小時前') }}</span>
           <span class="flex items-center gap-4">
-            <span class="text-sky-400">● 實際整櫃瓦數 (W)</span>
-            <span class="text-slate-400">--- 未休眠基準線</span>
+            <span class="text-sky-400">{{ $t('● 實際整櫃瓦數 (W)') }}</span>
+            <span class="text-slate-400">{{ $t('--- 未休眠基準線') }}</span>
           </span>
-          <span>{{ energy.series?.[energy.series.length - 1]?.label || '現在' }}</span>
+          <span>{{ energy.series?.[energy.series.length - 1]?.label || $t('現在') }}</span>
         </div>
       </div>
     </div>
 
-    <!-- 3. SMART 健康、過熱與離線主動推播告警中心 -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-      <!-- 告警規則與排風扇聯動 -->
       <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-4">
-        <h3 class="text-base font-bold text-white">🛡️ 自動化告警閾值 & Home Assistant 排風扇聯動</h3>
+        <h3 class="text-base font-bold text-white">{{ $t('🛡️ 自動化告警閾值 & Home Assistant 排風扇聯動') }}</h3>
         <div class="space-y-2.5">
           <div v-for="r in alerts.rules || []" :key="r.id" class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-2">
             <div>
-              <div class="text-xs font-semibold text-white">{{ r.name }}</div>
-              <div class="text-[11px] text-slate-400">指標: {{ r.metric }} {{ r.operator }} {{ r.threshold }} <span v-if="r.trigger_ha_fan" class="text-emerald-400">· 自動開啟機櫃排風扇</span></div>
+              <div class="text-xs font-semibold text-white">{{ $td(r.name) }}</div>
+              <div class="text-[11px] text-slate-400">
+                {{ $t('指標: {metric} {op} {val}', { metric: r.metric, op: r.operator, val: r.threshold }) }}
+                <span v-if="r.trigger_ha_fan" class="text-emerald-400">{{ $t(' · 自動開啟機櫃排風扇') }}</span>
+              </div>
             </div>
             <div class="flex items-center gap-2">
               <input type="number" v-model.number="r.threshold" @change="updateRule(r)" class="w-16 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono" />
@@ -74,10 +73,9 @@
         </div>
       </div>
 
-      <!-- 外部推播通道 (Telegram / Discord / LINE / Webhook) -->
       <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-4">
         <div class="flex items-center justify-between">
-          <h3 class="text-base font-bold text-white">📲 主動推播通知通道 (Telegram / LINE / Discord)</h3>
+          <h3 class="text-base font-bold text-white">{{ $t('📲 主動推播通知通道 (Telegram / LINE / Discord)') }}</h3>
           <span class="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">PRO</span>
         </div>
 
@@ -86,10 +84,10 @@
             <option value="discord">Discord Webhook</option>
             <option value="telegram">Telegram Bot</option>
             <option value="line">LINE Notify / Bot</option>
-            <option value="webhook">通用 JSON Webhook</option>
+            <option value="webhook">{{ $t('通用 JSON Webhook') }}</option>
           </select>
-          <input v-model="newCh.name" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs" placeholder="通道名稱 (如 機房群組)" />
-          <button @click="addChannel" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg">+ 新增加密通道</button>
+          <input v-model="newCh.name" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-xs" :placeholder="$t('通道名稱 (如 機房群組)')" />
+          <button @click="addChannel" class="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg">{{ $t('+ 新增加密通道') }}</button>
         </div>
 
         <div v-if="newCh.kind === 'telegram'" class="grid grid-cols-2 gap-2">
@@ -110,28 +108,27 @@
               <span class="ml-2 text-[11px] uppercase px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">{{ c.kind }}</span>
             </div>
             <div class="flex items-center gap-1.5">
-              <button @click="testChannel(c.id)" class="px-2.5 py-1 rounded bg-sky-600/30 hover:bg-sky-600 text-sky-200">發送測試</button>
-              <button @click="removeChannel(c.id)" class="px-2 py-1 rounded bg-rose-600/30 hover:bg-rose-600 text-rose-200">刪除</button>
+              <button @click="testChannel(c.id)" class="px-2.5 py-1 rounded bg-sky-600/30 hover:bg-sky-600 text-sky-200">{{ $t('發送測試') }}</button>
+              <button @click="removeChannel(c.id)" class="px-2.5 py-1 rounded bg-rose-600/30 hover:bg-rose-600 text-rose-200">{{ $t('刪除') }}</button>
             </div>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- 4. 歷史告警事件紀錄 -->
     <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-3">
       <div class="flex items-center justify-between">
-        <h3 class="text-base font-bold text-white">🔔 最近系統告警事件紀錄</h3>
-        <button @click="ackAll" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">全部標為已讀</button>
+        <h3 class="text-base font-bold text-white">{{ $t('🔔 最近系統告警事件紀錄') }}</h3>
+        <button @click="ackAll" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">{{ $t('全部標為已讀') }}</button>
       </div>
-      <div v-if="!alerts.events?.length" class="text-xs text-slate-400 py-4 text-center">目前全機櫃硬碟 SMART 與溫度均正常，無異常告警事件。</div>
+      <div v-if="!alerts.events?.length" class="text-xs text-slate-400 py-4 text-center">{{ $t('目前全機櫃硬碟 SMART 與溫度均正常，無異常告警事件。') }}</div>
       <div v-else class="space-y-2 max-h-56 overflow-y-auto">
         <div v-for="ev in alerts.events" :key="ev.id" class="p-3 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between text-xs">
           <div>
-            <span class="font-bold" :class="ev.severity === 'critical' ? 'text-rose-400' : 'text-amber-300'">[{{ ev.severity.toUpperCase() }}] {{ ev.title }}</span>
-            <p class="text-slate-400 mt-0.5">{{ ev.message }}</p>
+            <span class="font-bold" :class="ev.severity === 'critical' ? 'text-rose-400' : 'text-amber-300'">[{{ ev.severity.toUpperCase() }}] {{ $td(ev.title) }}</span>
+            <p class="text-slate-400 mt-0.5">{{ $td(ev.message) }}</p>
           </div>
-          <span class="text-[11px] text-slate-500 font-mono shrink-0">{{ new Date(ev.ts * 1000).toLocaleString() }}</span>
+          <span class="text-[11px] text-slate-500 font-mono shrink-0">{{ new Date(ev.ts * 1000).toLocaleString(locale || 'zh-TW') }}</span>
         </div>
       </div>
     </div>
@@ -141,7 +138,9 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { apiFetch } from '../api'
+import { useI18n } from '../i18n'
 
+const { t, locale } = useI18n()
 const emit = defineEmits(['toast'])
 const energy = ref({ series: [] })
 const alerts = ref({ rules: [], channels: [], events: [] })
@@ -172,7 +171,7 @@ function chartLine(field) {
 
 async function saveRate() {
   await apiFetch('/api/energy/settings', { method: 'POST', body: { electricity_rate_twd: rateInput.value } })
-  emit('toast', '電價費率已更新並重新精算')
+  emit('toast', t('電價費率已更新並重新精算'))
   loadAll()
 }
 
@@ -181,7 +180,7 @@ async function updateRule(r) {
     method: 'POST',
     body: { threshold: r.threshold, enabled: !!r.enabled }
   })
-  emit('toast', `已更新規則：${r.name}`)
+  emit('toast', t('已更新規則：{name}', { name: r.name }))
 }
 
 async function addChannel() {
@@ -199,7 +198,7 @@ async function addChannel() {
         }
       }
     })
-    emit('toast', '推播通道已加密儲存')
+    emit('toast', t('推播通道已加密儲存'))
     loadAll()
   } catch (e) {
     emit('toast', e.message, 'error')
@@ -209,7 +208,7 @@ async function addChannel() {
 async function testChannel(cid) {
   try {
     await apiFetch(`/api/alerts/channels/${cid}/test`, { method: 'POST' })
-    emit('toast', '測試推播已成功發送！')
+    emit('toast', t('測試推播已成功發送！'))
   } catch (e) {
     emit('toast', e.message, 'error')
   }

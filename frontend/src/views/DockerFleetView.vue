@@ -1,30 +1,28 @@
 <template>
   <div class="space-y-6">
-    <!-- 頂部標題與統計 -->
     <section class="rm-card p-6 flex flex-wrap items-center justify-between gap-4">
       <div class="space-y-1">
         <p class="text-[11px] font-mono uppercase tracking-[0.16em] rm-text-muted">Container Fleet · Portainer-Lite</p>
-        <h2 class="text-lg font-semibold rm-text">跨機 Docker 容器控制中心</h2>
-        <p class="text-xs rm-text-muted">免開 SSH 即可統一管理 Jetson Nano 與 Pi 4 HA 等節點上的所有 Docker 容器、即時日誌與一鍵重啟</p>
+        <h2 class="text-lg font-semibold rm-text">{{ $t('跨機 Docker 容器控制中心') }}</h2>
+        <p class="text-xs rm-text-muted">{{ $t('免開 SSH 即可統一管理 Jetson Nano 與 Pi 4 HA 等節點上的所有 Docker 容器、即時日誌與一鍵重啟') }}</p>
       </div>
       <div class="flex items-center gap-2.5">
         <span class="text-xs font-mono tabular-nums px-3 py-1.5 rounded-lg border border-rack-border rm-text-secondary">
-          運行中 {{ fleet.running_containers ?? 0 }} / {{ fleet.total_containers ?? 0 }}
+          {{ $t('運行中 {run} / {total}', { run: fleet.running_containers ?? 0, total: fleet.total_containers ?? 0 }) }}
         </span>
         <button @click="loadFleet(true)" :disabled="loading"
           class="px-3.5 py-1.5 rounded-lg text-xs font-medium rm-btn-primary disabled:opacity-50 transition">
-          {{ loading ? '掃描中...' : '重新整理' }}
+          {{ loading ? $t('掃描中...') : $t('重新整理') }}
         </button>
       </div>
     </section>
 
-    <!-- 容器卡片列表 -->
     <div v-if="loading && !(fleet.containers || []).length" class="rm-card p-12 text-center text-xs rm-text-muted">
-      正在透過加密 SSH 掃描各節點 Docker 容器...
+      {{ $t('正在透過加密 SSH 掃描各節點 Docker 容器...') }}
     </div>
 
     <div v-else-if="!(fleet.containers || []).length" class="rm-card p-12 text-center text-xs rm-text-muted">
-      尚未偵測到運行中的跨機 Docker 容器。
+      {{ $t('尚未偵測到運行中的跨機 Docker 容器。') }}
     </div>
 
     <div v-else class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -47,11 +45,11 @@
 
           <div class="grid grid-cols-2 gap-2 text-[11px]">
             <div class="rm-inset px-3 py-2">
-              <div class="rm-text-muted">宿主節點</div>
+              <div class="rm-text-muted">{{ $t('宿主節點') }}</div>
               <div class="font-mono rm-text mt-0.5 truncate">{{ c.device_name }} ({{ c.ip }})</div>
             </div>
             <div class="rm-inset px-3 py-2">
-              <div class="rm-text-muted">運行狀態</div>
+              <div class="rm-text-muted">{{ $t('運行狀態') }}</div>
               <div class="font-mono rm-text mt-0.5 truncate">{{ c.status || '--' }}</div>
             </div>
           </div>
@@ -59,38 +57,37 @@
 
         <div class="pt-3 border-t border-rack-border flex flex-wrap items-center justify-between gap-2">
           <button @click="openLogs(c)" class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost transition">
-            檢視日誌 (tail 80)
+            {{ $t('檢視日誌 (tail 80)') }}
           </button>
           <div class="flex items-center gap-1.5">
             <button v-if="c.state !== 'running'" @click="doAction(c, 'start')" :disabled="busyKey === c.device_id + c.name"
               class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-primary disabled:opacity-50 transition">
-              啟動
+              {{ $t('啟動') }}
             </button>
             <button @click="doAction(c, 'restart')" :disabled="busyKey === c.device_id + c.name"
               class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost disabled:opacity-50 transition">
-              重啟
+              {{ $t('重啟') }}
             </button>
             <button v-if="c.state === 'running'" @click="doAction(c, 'stop')" :disabled="busyKey === c.device_id + c.name"
               class="px-3 py-1.5 rounded-lg text-xs font-medium border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 disabled:opacity-50 transition">
-              停止
+              {{ $t('停止') }}
             </button>
           </div>
         </div>
       </div>
     </div>
 
-    <!-- 容器即時日誌視窗 -->
     <section v-if="logTarget" class="rm-card p-5 space-y-3">
       <div class="flex items-center justify-between gap-3">
         <div class="text-xs font-mono rm-text">
-          日誌輸出：<strong>{{ logTarget.name }}</strong> @ {{ logTarget.device_name }} ({{ logTarget.ip }})
+          {{ $t('日誌輸出：') }} <strong>{{ logTarget.name }}</strong> @ {{ logTarget.device_name }} ({{ logTarget.ip }})
         </div>
         <div class="flex items-center gap-2">
-          <button @click="openLogs(logTarget)" :disabled="logsLoading" class="px-2.5 py-1 rounded-md text-xs rm-btn-ghost">重新讀取</button>
-          <button @click="logTarget = null" class="px-2.5 py-1 rounded-md text-xs rm-btn-ghost">關閉</button>
+          <button @click="openLogs(logTarget)" :disabled="logsLoading" class="px-2.5 py-1 rounded-md text-xs rm-btn-ghost">{{ $t('重新讀取') }}</button>
+          <button @click="logTarget = null" class="px-2.5 py-1 rounded-md text-xs rm-btn-ghost">{{ $t('關閉') }}</button>
         </div>
       </div>
-      <pre class="rm-inset p-4 text-[11px] font-mono rm-text-secondary overflow-auto max-h-80 whitespace-pre-wrap leading-relaxed">{{ logsLoading ? '正在讀取容器日誌...' : (logsText || '(尚無輸出日誌)') }}</pre>
+      <pre class="rm-inset p-4 text-[11px] font-mono rm-text-secondary overflow-auto max-h-80 whitespace-pre-wrap leading-relaxed">{{ logsLoading ? $t('正在讀取容器日誌...') : (logsText || $t('(尚無輸出日誌)')) }}</pre>
     </section>
   </div>
 </template>
@@ -98,7 +95,9 @@
 <script setup>
 import { ref, onMounted } from 'vue'
 import { apiFetch } from '../api'
+import { useI18n } from '../i18n'
 
+const { t } = useI18n()
 const emit = defineEmits(['toast'])
 
 const fleet = ref({ total_containers: 0, running_containers: 0, nodes: [], containers: [] })
@@ -123,7 +122,7 @@ async function doAction(c, action) {
   busyKey.value = c.device_id + c.name
   try {
     const res = await apiFetch(`/api/docker/${encodeURIComponent(c.device_id)}/${encodeURIComponent(c.name)}/${action}`, { method: 'POST' })
-    emit('toast', res.message || `已執行 ${action}`)
+    emit('toast', res.message || t('已執行 {action}', { action }))
     await loadFleet(true)
   } catch (e) {
     emit('toast', e.message, 'error')
@@ -139,7 +138,7 @@ async function openLogs(c) {
     const res = await apiFetch(`/api/docker/${encodeURIComponent(c.device_id)}/${encodeURIComponent(c.name)}/logs?tail=80`)
     logsText.value = res.logs || ''
   } catch (e) {
-    logsText.value = `讀取失敗：${e.message}`
+    logsText.value = t('讀取失敗：{msg}', { msg: e.message })
   } finally {
     logsLoading.value = false
   }

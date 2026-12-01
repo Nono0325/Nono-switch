@@ -1,51 +1,68 @@
 <template>
   <div class="space-y-6">
-    <!-- 0. 加密災難備份與 Xavier NVMe 異地同步中心 (對標 HA Backup) -->
+    <!-- 介面語言偏好設定 -->
+    <section class="rm-card p-6 flex flex-wrap items-center justify-between gap-4">
+      <div class="space-y-1">
+        <p class="text-[11px] font-mono uppercase tracking-[0.16em] rm-text-muted">Interface · Internationalization</p>
+        <h3 class="text-base font-semibold rm-text">{{ $t('語言偏好設定') }}</h3>
+        <p class="text-xs rm-text-muted">{{ $t('即時切換全站介面語言（繁體中文 / English / 日本語），自動記憶於瀏覽器本機') }}</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <button
+          v-for="item in locales"
+          :key="item.code"
+          type="button"
+          @click="setLocale(item.code)"
+          class="px-3.5 py-2 rounded-lg text-xs font-medium transition border"
+          :class="locale === item.code ? 'rm-btn-primary border-transparent' : 'rm-btn-ghost border-rack-border'"
+        >
+          {{ item.label }}
+        </button>
+      </div>
+    </section>
+
     <BackupVaultCard @toast="$emit('toast', $event)" />
 
-    <!-- 0.5 兩步驟驗證 (TOTP 2FA) 與安全稽核軌跡 (對標 Tailscale / OPNsense) -->
     <SecurityAudit2FACard @toast="$emit('toast', $event)" />
 
-    <!-- 1. Open-Core / Pro 商業授權管理中心 -->
     <div class="bg-gradient-to-r from-amber-950/50 via-rack-panel to-slate-900 border border-amber-500/30 rounded-2xl p-5 space-y-4">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <div class="flex items-center gap-2">
-            <h2 class="text-lg font-bold text-amber-300">👑 Open-Core 版本與商業授權中心</h2>
+            <h2 class="text-lg font-bold text-amber-300">{{ $t('👑 Open-Core 版本與商業授權中心') }}</h2>
             <span class="text-xs px-2.5 py-0.5 rounded-full font-bold border"
               :class="license?.is_pro ? 'bg-amber-500/20 text-amber-300 border-amber-400/50' : 'bg-sky-500/15 text-sky-300 border-sky-500/30'">
-              {{ license?.edition_label }}
+              {{ $td(license?.edition_label) }}
             </span>
           </div>
           <p class="text-xs text-slate-400 mt-1">
-            授權對象：{{ license?.holder }} · 節點上限：{{ license?.is_pro ? '無限制 (支援多機櫃)' : '8 節點 (單機櫃)' }} · 100% 離線簽章驗證
+            {{ $t('授權對象：{holder} · 節點上限：{limit} · 100% 離線簽章驗證', { holder: license?.holder || '--', limit: license?.is_pro ? $t('無限制 (支援多機櫃)') : $t('8 節點 (單機櫃)') }) }}
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
           <button v-if="license?.is_pro" @click="switchTier('community')" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300">
-            預覽 Community 開源版介面
+            {{ $t('預覽 Community 開源版介面') }}
           </button>
           <button v-else @click="switchTier('pro_demo')" class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs">
-            ✨ 一鍵啟用 Pro 旗艦授權
+            {{ $t('✨ 一鍵啟用 Pro 旗艦授權') }}
           </button>
         </div>
       </div>
 
       <div class="flex gap-2">
-        <input v-model="licenseInput" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs font-mono" placeholder="貼上離線商業授權金鑰 RMPRO-..." />
-        <button @click="activateKey" class="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl">套用金鑰</button>
+        <input v-model="licenseInput" class="flex-1 bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs font-mono" :placeholder="$t('貼上離線商業授權金鑰 RMPRO-...')" />
+        <button @click="activateKey" class="px-4 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs rounded-xl">{{ $t('套用金鑰') }}</button>
       </div>
     </div>
 
-    <!-- 2. 全機櫃一鍵批量 OTA 升級與失敗自動回滾中心 -->
     <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 class="text-base font-bold text-white">🚀 全機櫃節點 Agent 批量 OTA 升級中心 (主控版本 v{{ ota.master_version || '2.0.0' }})</h3>
-          <p class="text-xs text-slate-400">內建 SHA256 校驗、自動派發安全配對 Token 與 15 秒健康檢查失敗自動回滾保護</p>
+          <h3 class="text-base font-bold text-white">{{ $t('🚀 全機櫃節點 Agent 批量 OTA 升級中心 (主控版本 v{ver})', { ver: ota.master_version || '3.3.0' }) }}</h3>
+          <p class="text-xs text-slate-400">{{ $t('內建 SHA256 校驗、自動派發安全配對 Token 與 15 秒健康檢查失敗自動回滾保護') }}</p>
         </div>
         <button @click="runBatchOta()" :disabled="otaRunning" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow">
-          {{ otaRunning ? '正在升級並驗證健康度...' : '⚡ 全機櫃一鍵平滑升級' }}
+          {{ otaRunning ? $t('正在升級並驗證健康度...') : $t('⚡ 全機櫃一鍵平滑升級') }}
         </button>
       </div>
 
@@ -53,11 +70,11 @@
         <table class="w-full text-left text-xs">
           <thead class="text-slate-400 border-b border-slate-800">
             <tr>
-              <th class="py-2">節點名稱</th>
-              <th class="py-2">IP 位址</th>
-              <th class="py-2">當前 Agent 版本</th>
-              <th class="py-2">目標版本 / SHA256</th>
-              <th class="py-2 text-right">單機升級</th>
+              <th class="py-2">{{ $t('節點名稱') }}</th>
+              <th class="py-2">{{ $t('IP 位址') }}</th>
+              <th class="py-2">{{ $t('當前 Agent 版本') }}</th>
+              <th class="py-2">{{ $t('目標版本 / SHA256') }}</th>
+              <th class="py-2 text-right">{{ $t('單機升級') }}</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-800/70">
@@ -67,7 +84,7 @@
               <td class="py-2.5 font-mono" :class="f.needs_upgrade ? 'text-amber-300' : 'text-emerald-400'">{{ f.current_version }}</td>
               <td class="py-2.5 font-mono text-slate-400">v{{ f.target_version }} ({{ f.bundle_sha256 }})</td>
               <td class="py-2.5 text-right">
-                <button @click="runBatchOta([f.id])" :disabled="otaRunning" class="px-3 py-1 rounded-lg bg-sky-600/30 hover:bg-sky-600 text-sky-200">派送更新</button>
+                <button @click="runBatchOta([f.id])" :disabled="otaRunning" class="px-3 py-1 rounded-lg bg-sky-600/30 hover:bg-sky-600 text-sky-200">{{ $t('派送更新') }}</button>
               </td>
             </tr>
           </tbody>
@@ -75,29 +92,27 @@
       </div>
     </div>
 
-    <!-- 3. 加密設備與通用網通驅動插件管理 (SQLite AES Vault) -->
     <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 class="text-base font-bold text-white">🔐 叢集節點與通用網通插件庫 ({{ settings.devices?.length || 0 }} 台，全憑證加密儲存)</h3>
-          <p class="text-xs text-slate-400">支援 x86 Mini PC、Proxmox、Jetson、樹莓派，以及 SNMP v2c / OpenWrt / UniFi / MikroTik / CM754 / ASUS 插件</p>
+          <h3 class="text-base font-bold text-white">{{ $t('🔐 叢集節點與通用網通插件庫 ({count} 台，全憑證加密儲存)', { count: settings.devices?.length || 0 }) }}</h3>
+          <p class="text-xs text-slate-400">{{ $t('支援 x86 Mini PC、Proxmox、Jetson、樹莓派，以及 SNMP v2c / OpenWrt / UniFi / MikroTik / CM754 / ASUS 插件') }}</p>
         </div>
-        <button @click="openNewDevice" class="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-xl">+ 新增設備 / 網通插件</button>
+        <button @click="openNewDevice" class="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-xl">{{ $t('+ 新增設備 / 網通插件') }}</button>
       </div>
 
-      <!-- 新增/編輯表單 -->
       <div v-if="editingDev" class="p-4 rounded-xl bg-slate-900 border border-sky-500/40 space-y-3">
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
           <div>
-            <label class="block text-slate-400 mb-1">設備 ID</label>
+            <label class="block text-slate-400 mb-1">{{ $t('設備 ID') }}</label>
             <input v-model="editingDev.id" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono" placeholder="minipc_n100" />
           </div>
           <div>
-            <label class="block text-slate-400 mb-1">顯示名稱</label>
-            <input v-model="editingDev.name" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5" placeholder="Intel N100 軟路由/伺服器" />
+            <label class="block text-slate-400 mb-1">{{ $t('顯示名稱') }}</label>
+            <input v-model="editingDev.name" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5" :placeholder="$t('Intel N100 軟路由/伺服器')" />
           </div>
           <div>
-            <label class="block text-slate-400 mb-1">驅動插件類型</label>
+            <label class="block text-slate-400 mb-1">{{ $t('驅動插件類型') }}</label>
             <select v-model="editingDev.driver" @change="syncTypeFromDriver" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5">
               <option value="agent">Rack Agent (Jetson / RPi / x86 Mini PC / Proxmox)</option>
               <option v-for="p in settings.plugins || []" :key="p.driver_id" :value="p.driver_id">
@@ -106,46 +121,45 @@
             </select>
           </div>
           <div>
-            <label class="block text-slate-400 mb-1">IP 位址</label>
+            <label class="block text-slate-400 mb-1">{{ $t('IP 位址') }}</label>
             <input v-model="editingDev.ip" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono" placeholder="192.168.50.x" />
           </div>
           <div>
-            <label class="block text-slate-400 mb-1">所屬機櫃</label>
+            <label class="block text-slate-400 mb-1">{{ $t('所屬機櫃') }}</label>
             <select v-model="editingDev.rack_id" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5">
               <option v-for="r in settings.racks || []" :key="r.id" :value="r.id">{{ r.name }}</option>
             </select>
           </div>
           <div>
-            <label class="block text-slate-400 mb-1">GPIO 繼電器腳位 (BCM，選填)</label>
-            <input v-model.number="editingDev.gpio_pin" type="number" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono" placeholder="如 17" />
+            <label class="block text-slate-400 mb-1">{{ $t('GPIO 繼電器腳位 (BCM，選填)') }}</label>
+            <input v-model.number="editingDev.gpio_pin" type="number" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono" :placeholder="$t('如 17')" />
           </div>
           <div>
-            <label class="block text-slate-400 mb-1">SSH / 管理帳號</label>
+            <label class="block text-slate-400 mb-1">{{ $t('SSH / 管理帳號') }}</label>
             <input v-model="editingDev.ssh_user" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5" />
           </div>
           <div>
-            <label class="block text-slate-400 mb-1">SSH / 插件密碼或 SNMP Community (AES 加密)</label>
-            <input v-model="editingDev.ssh_pass" type="password" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5" placeholder="不修改請留空或保持 ********" />
+            <label class="block text-slate-400 mb-1">{{ $t('SSH / 插件密碼或 SNMP Community (AES 加密)') }}</label>
+            <input v-model="editingDev.ssh_pass" type="password" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5" :placeholder="$t('不修改請留空或保持 ********')" />
           </div>
         </div>
         <div class="flex justify-end gap-2">
-          <button v-if="editingDev.driver !== 'agent'" @click="testDriver" class="px-3 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs">⚡ 測試驅動連線</button>
-          <button @click="editingDev = null" class="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300">取消</button>
-          <button @click="saveDevice" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">加密儲存</button>
+          <button v-if="editingDev.driver !== 'agent'" @click="testDriver" class="px-3 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs">{{ $t('⚡ 測試驅動連線') }}</button>
+          <button @click="editingDev = null" class="px-3 py-1.5 rounded-lg bg-slate-800 text-xs text-slate-300">{{ $t('取消') }}</button>
+          <button @click="saveDevice" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">{{ $t('加密儲存') }}</button>
         </div>
       </div>
 
-      <!-- 設備列表與上下排序 -->
       <div class="overflow-x-auto">
         <table class="w-full text-left text-xs">
           <thead class="text-slate-400 border-b border-slate-800">
             <tr>
-              <th class="py-2">排序</th>
-              <th class="py-2">名稱</th>
-              <th class="py-2">驅動 / 分類</th>
+              <th class="py-2">{{ $t('排序') }}</th>
+              <th class="py-2">{{ $t('名稱') }}</th>
+              <th class="py-2">{{ $t('驅動 / 分類') }}</th>
               <th class="py-2">IP:Port</th>
-              <th class="py-2">加密憑證</th>
-              <th class="py-2 text-right">操作</th>
+              <th class="py-2">{{ $t('加密憑證') }}</th>
+              <th class="py-2 text-right">{{ $t('操作') }}</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-800/70">
@@ -155,14 +169,14 @@
                 <button @click="moveDev(idx, 1)" class="px-1 text-slate-400 hover:text-white">▼</button>
               </td>
               <td class="py-2.5 font-semibold text-white">{{ d.name }}</td>
-              <td class="py-2.5 text-slate-300">{{ d.driver }} · {{ d.category }}</td>
+              <td class="py-2.5 text-slate-300">{{ d.driver }} · {{ $td(d.category) }}</td>
               <td class="py-2.5 font-mono text-sky-400">{{ d.ip }}:{{ d.port }}</td>
               <td class="py-2.5">
-                <span class="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 text-[11px]">AES-Vault 已保護</span>
+                <span class="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 text-[11px]">{{ $t('AES-Vault 已保護') }}</span>
               </td>
               <td class="py-2.5 text-right space-x-1.5">
-                <button @click="editDevice(d)" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">編輯</button>
-                <button v-if="d.id !== 'master_pi'" @click="deleteDevice(d.id)" class="px-2.5 py-1 rounded bg-rose-600/30 hover:bg-rose-600 text-rose-200">移除</button>
+                <button @click="editDevice(d)" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200">{{ $t('編輯') }}</button>
+                <button v-if="d.id !== 'master_pi'" @click="deleteDevice(d.id)" class="px-2.5 py-1 rounded bg-rose-600/30 hover:bg-rose-600 text-rose-200">{{ $t('移除') }}</button>
               </td>
             </tr>
           </tbody>
@@ -170,13 +184,12 @@
       </div>
     </div>
 
-    <!-- 4. 修改管理員登入密碼 -->
     <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-3">
-      <h3 class="text-base font-bold text-white">🔑 修改管理員密碼</h3>
+      <h3 class="text-base font-bold text-white">{{ $t('🔑 修改管理員密碼') }}</h3>
       <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <input v-model="pw.old_password" type="password" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" placeholder="目前密碼" />
-        <input v-model="pw.new_password" type="password" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" placeholder="新密碼 (至少 6 碼)" />
-        <button @click="changePw" class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-xl">更新登入密碼</button>
+        <input v-model="pw.old_password" type="password" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" :placeholder="$t('目前密碼')" />
+        <input v-model="pw.new_password" type="password" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" :placeholder="$t('新密碼 (至少 6 碼)')" />
+        <button @click="changePw" class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-xl">{{ $t('更新登入密碼') }}</button>
       </div>
     </div>
   </div>
@@ -185,8 +198,11 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { apiFetch } from '../api'
+import { useI18n } from '../i18n'
 import BackupVaultCard from '../components/BackupVaultCard.vue'
 import SecurityAudit2FACard from '../components/SecurityAudit2FACard.vue'
+
+const { t, locale, locales, setLocale } = useI18n()
 
 defineProps({
   license: { type: Object, default: () => ({}) }
@@ -215,7 +231,7 @@ async function loadData() {
 
 async function switchTier(mode) {
   await apiFetch('/api/license/activate', { method: 'POST', body: { mode } })
-  emit('toast', mode === 'community' ? '已切換至 Community 社群開源版預覽' : '已啟用 Pro 專業旗艦版授權')
+  emit('toast', mode === 'community' ? t('已切換至 Community 社群開源版預覽') : t('已啟用 Pro 專業旗艦版授權'))
   emit('refresh')
   loadData()
 }
@@ -224,7 +240,7 @@ async function activateKey() {
   try {
     await apiFetch('/api/license/activate', { method: 'POST', body: { license_key: licenseInput.value } })
     licenseInput.value = ''
-    emit('toast', '商業授權金鑰驗證成功！')
+    emit('toast', t('商業授權金鑰驗證成功！'))
     emit('refresh')
   } catch (e) {
     emit('toast', e.message, 'error')
@@ -236,7 +252,7 @@ async function runBatchOta(targetIds = null) {
   try {
     const res = await apiFetch('/api/ota/upgrade', { method: 'POST', body: { target_ids: targetIds } })
     const okCnt = (res.results || []).filter(r => r.status === 'success').length
-    emit('toast', `OTA 升級完成：${okCnt}/${(res.results || []).length} 台節點通過健康檢查`)
+    emit('toast', t('OTA 升級完成：{ok}/{total} 台節點通過健康檢查', { ok: okCnt, total: (res.results || []).length }))
     loadData()
     emit('refresh')
   } catch (e) {
@@ -286,7 +302,7 @@ async function testDriver() {
         community: d.ssh_pass === '********' ? 'public' : (d.ssh_pass || 'public')
       }
     })
-    emit('toast', res.online ? `連線成功！型號: ${res.model}` : `連線測試未回應 (${d.ip})`)
+    emit('toast', res.online ? t('連線成功！型號: {model}', { model: res.model }) : t('連線測試未回應 ({ip})', { ip: d.ip }))
   } catch (e) {
     emit('toast', e.message, 'error')
   }
@@ -304,7 +320,7 @@ async function saveDevice() {
     }
     await apiFetch('/api/settings/device', { method: 'POST', body: d })
     editingDev.value = null
-    emit('toast', '設備已加密寫入 SQLite Vault')
+    emit('toast', t('設備已加密寫入 SQLite Vault'))
     loadData()
     emit('refresh')
   } catch (e) {
@@ -314,7 +330,7 @@ async function saveDevice() {
 
 async function deleteDevice(id) {
   await apiFetch(`/api/settings/device/${id}`, { method: 'DELETE' })
-  emit('toast', '設備已移除')
+  emit('toast', t('設備已移除'))
   loadData()
   emit('refresh')
 }
