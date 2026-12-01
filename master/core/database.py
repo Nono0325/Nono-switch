@@ -256,6 +256,28 @@ class DatabaseManager:
                     pushed INTEGER DEFAULT 0
                 );
                 CREATE INDEX IF NOT EXISTS idx_quant_digest_ts ON quant_daily_digests(ts DESC);
+
+                CREATE TABLE IF NOT EXISTS dev_studio_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    project_slug TEXT NOT NULL,
+                    prompt TEXT NOT NULL,
+                    template TEXT NOT NULL DEFAULT 'python_cli',
+                    llm_provider TEXT NOT NULL DEFAULT 'xavier_ollama',
+                    llm_model TEXT DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'queued',
+                    iteration INTEGER DEFAULT 0,
+                    max_iterations INTEGER DEFAULT 3,
+                    files_json TEXT DEFAULT '{}',
+                    security_report_json TEXT DEFAULT '{}',
+                    test_report_json TEXT DEFAULT '{}',
+                    logs_text TEXT DEFAULT '',
+                    github_repo_url TEXT DEFAULT '',
+                    github_branch TEXT DEFAULT '',
+                    github_pr_url TEXT DEFAULT '',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_dev_jobs_ts ON dev_studio_jobs(created_at DESC);
                 """
             )
             # Ensure default rack exists

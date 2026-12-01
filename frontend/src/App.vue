@@ -95,6 +95,10 @@
           @toast="showToast"
         />
 
+        <DevStudioView v-else-if="currentTab === 'devstudio'"
+          @toast="showToast"
+        />
+
         <EnergyAlertsView v-else-if="currentTab === 'energy'"
           @toast="showToast"
         />
@@ -137,6 +141,7 @@ import WebSshModal from './components/WebSshModal.vue'
 import RackOverviewView from './views/RackOverviewView.vue'
 import AIMarketplaceView from './views/AIMarketplaceView.vue'
 import QuantTradingView from './views/QuantTradingView.vue'
+import DevStudioView from './views/DevStudioView.vue'
 import EnergyAlertsView from './views/EnergyAlertsView.vue'
 import IntegrationsView from './views/IntegrationsView.vue'
 import SettingsOtaView from './views/SettingsOtaView.vue'
@@ -188,6 +193,7 @@ const tabs = computed(() => {
       badge: snapshot.value.quant_summary?.kill_switch_active ? '急停' : '模擬',
       badgeClass: snapshot.value.quant_summary?.kill_switch_active ? 'bg-rose-600 text-white font-bold' : 'bg-emerald-500/20 text-emerald-300'
     },
+    { id: 'devstudio', label: '🛠️ AI 開發工廠' },
     {
       id: 'energy',
       label: '⚡ 省電與告警',

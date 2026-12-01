@@ -23,6 +23,7 @@ from services.energy_analytics import EnergyAnalyticsService
 from services.alert_service import AlertService
 from services.ota_manager import OTAManager
 from services.quant_engine import QuantTradingEngine
+from services.dev_studio import DevStudioService
 
 logger = logging.getLogger("RackMaster.Listener")
 
@@ -70,6 +71,7 @@ class RackListener:
             night_mode_service=self.night_mode,
             repo_root=REPO_ROOT,
         )
+        self.dev_studio = DevStudioService(self.db, alert_service=self.alerts)
 
         self._running = False
         self._tasks = []
