@@ -26,9 +26,11 @@ from services.github_publisher import GitHubSecurityBlockError
 logger = logging.getLogger("RackMaster.Server")
 
 SESSION_COOKIE = "rm_session"
+LEGAL_NOTICE_VERSION = "1.0"
 PUBLIC_API_PATHS = {
     "/api/health",
     "/api/setup/status",
+    "/api/legal/status",
     "/api/auth/login",
     "/api/auth/logout",
 }
@@ -148,6 +150,37 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             "version": listener.ota.get_local_version(),
             "edition": lic["edition"],
             "edition_label": lic["edition_label"],
+            "legal_version": LEGAL_NOTICE_VERSION,
+            "legal_accepted": listener.db.get_meta("legal_accepted_version", "") == LEGAL_NOTICE_VERSION,
+            "legal_accepted_at": listener.db.get_meta("legal_accepted_at", ""),
+        }
+
+    @app.get("/api/legal/status")
+    def get_legal_status():
+        return {
+            "version": LEGAL_NOTICE_VERSION,
+            "license": "MIT License",
+            "accepted": listener.db.get_meta("legal_accepted_version", "") == LEGAL_NOTICE_VERSION,
+            "accepted_version": listener.db.get_meta("legal_accepted_version", ""),
+            "accepted_at": listener.db.get_meta("legal_accepted_at", ""),
+            "accepted_by": listener.db.get_meta("legal_accepted_by", ""),
+        }
+
+    @app.post("/api/legal/accept")
+    def accept_legal_notice(request: Request):
+        import datetime
+        claims = getattr(request.state, "user", None) or {}
+        who = claims.get("sub", "admin")
+        now_iso = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        listener.db.set_meta("legal_accepted_version", LEGAL_NOTICE_VERSION)
+        listener.db.set_meta("legal_accepted_at", now_iso)
+        listener.db.set_meta("legal_accepted_by", who)
+        return {
+            "status": "accepted",
+            "version": LEGAL_NOTICE_VERSION,
+            "accepted": True,
+            "accepted_at": now_iso,
+            "accepted_by": who,
         }
 
     @app.post("/api/setup/scan-lan")
@@ -204,6 +237,11 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
                 logger.warning(f"開機精靈核准節點 {dev_id} 略過: {e}")
 
         listener.db.set_meta("setup_completed", "true")
+        if payload.get("legal_accepted", True):
+            import datetime
+            listener.db.set_meta("legal_accepted_version", LEGAL_NOTICE_VERSION)
+            listener.db.set_meta("legal_accepted_at", datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+            listener.db.set_meta("legal_accepted_by", username)
         listener.reload_config()
 
         token = listener.db.security.issue_jwt(username, role="admin")

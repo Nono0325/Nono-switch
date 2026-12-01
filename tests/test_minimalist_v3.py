@@ -226,6 +226,18 @@ class TestMinimalistV3(unittest.TestCase):
         self.assertEqual(csv_r.status_code, 200)
         self.assertIn("order_id,timestamp", csv_r.text)
 
+        # 4. 驗證法律免責聲明檔存在與同意追蹤 API
+        self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, "LICENSE")))
+        self.assertTrue(os.path.exists(os.path.join(REPO_ROOT, "DISCLAIMER.md")))
+        ls1 = client.get("/api/legal/status")
+        self.assertEqual(ls1.status_code, 200)
+        self.assertFalse(ls1.json()["accepted"])
+        acc = client.post("/api/legal/accept", headers=hdr)
+        self.assertEqual(acc.status_code, 200)
+        self.assertTrue(acc.json()["accepted"])
+        ls2 = client.get("/api/legal/status")
+        self.assertTrue(ls2.json()["accepted"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

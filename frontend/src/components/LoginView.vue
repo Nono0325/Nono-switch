@@ -36,6 +36,13 @@
           class="w-full py-2.5 rm-btn-primary disabled:opacity-50 font-medium rounded-lg transition text-sm">
           {{ loading ? '驗證中...' : '登入控制中心' }}
         </button>
+
+        <p class="text-[11px] rm-text-muted text-center leading-relaxed">
+          登入即表示您已閱讀並同意
+          <button type="button" @click="$emit('open-legal')" class="underline underline-offset-4 rm-text-secondary hover:rm-text">
+            《法律聲明與免責條款》
+          </button>
+        </p>
       </form>
 
       <div class="pt-4 border-t border-rack-border flex items-center justify-between text-[11px] rm-text-muted">
@@ -53,7 +60,7 @@ import { apiFetch, setAuthToken } from '../api'
 defineProps({
   setupInfo: { type: Object, default: () => ({}) }
 })
-const emit = defineEmits(['logged-in'])
+const emit = defineEmits(['logged-in', 'open-legal'])
 
 const username = ref('')
 const password = ref('')

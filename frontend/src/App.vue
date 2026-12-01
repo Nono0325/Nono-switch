@@ -7,10 +7,10 @@
     </div>
 
     <!-- 首次開機設定精靈 -->
-    <OnboardingWizard v-else-if="bootState === 'onboarding'" @completed="handleAuthReady" />
+    <OnboardingWizard v-else-if="bootState === 'onboarding'" @completed="handleAuthReady" @open-legal="legalModalOpen = true" />
 
     <!-- 管理員安全登入頁 -->
-    <LoginView v-else-if="bootState === 'login'" :setup-info="setupInfo" @logged-in="handleAuthReady" />
+    <LoginView v-else-if="bootState === 'login'" :setup-info="setupInfo" @logged-in="handleAuthReady" @open-legal="legalModalOpen = true" />
 
     <!-- 極簡主義主控介面 (5 大清晰領域 + 髮絲次導航 + 黑白主題切換) -->
     <template v-else>
@@ -107,6 +107,21 @@
 
       <!-- 主內容容器：加大留白與呼吸感 -->
       <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-8">
+        <!-- 首次法律與免責聲明確認橫幅（已同意後自動隱藏） -->
+        <div v-if="legalStatus && legalStatus.accepted === false"
+          class="mb-6 rm-card px-5 py-3.5 border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="text-xs rm-text-secondary leading-relaxed">
+            <strong class="rm-text">使用者聲明與風險告知：</strong>
+            本平台僅供自建機櫃管理、研究與模擬盤演練（不構成投資建議）；首次使用請檢閱並同意《免責聲明與 MIT 授權條款》。
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button @click="legalModalOpen = true" class="px-3 py-1.5 rounded-lg text-xs rm-btn-ghost transition">檢閱完整條款</button>
+            <button @click="acceptLegalNotice" :disabled="legalAccepting" class="px-3.5 py-1.5 rounded-lg text-xs font-medium rm-btn-primary transition">
+              {{ legalAccepting ? '記錄中...' : '我已閱讀並同意' }}
+            </button>
+          </div>
+        </div>
+
         <RackOverviewView v-if="currentTab === 'rack'"
           :nodes="snapshot.nodes"
           :racks="snapshot.racks"
@@ -176,6 +191,19 @@
         />
       </main>
 
+      <!-- 極簡法律與免責頁尾 -->
+      <footer class="border-t border-rack-border bg-rack-dark/80 mt-6">
+        <div class="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] rm-text-muted">
+          <span>Rack Master v3.1 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議</span>
+          <div class="flex items-center gap-3">
+            <span v-if="legalStatus?.accepted" class="font-mono">已同意條款 v{{ legalStatus.version }}</span>
+            <button @click="legalModalOpen = true" class="underline underline-offset-4 hover:rm-text transition">
+              免責聲明與使用者同意書
+            </button>
+          </div>
+        </div>
+      </footer>
+
       <WebSshModal :device="sshTarget" @close="sshTarget = null" />
       <CommandPalette
         :open="cmdPaletteOpen"
@@ -192,6 +220,16 @@
         @ha-toggle="handleHaToggleFromPalette"
       />
     </template>
+
+    <!-- 全站法律免責與同意書視窗 (登入前後皆可查閱) -->
+    <LegalNoticeModal
+      :open="legalModalOpen"
+      :legal-status="legalStatus"
+      :can-accept="bootState === 'ready'"
+      :accepting="legalAccepting"
+      @close="legalModalOpen = false"
+      @accept="acceptLegalNotice"
+    />
 
     <!-- 極簡右下角通知 Toast -->
     <div v-if="toast.msg"
@@ -211,6 +249,7 @@ import OnboardingWizard from './components/OnboardingWizard.vue'
 import LoginView from './components/LoginView.vue'
 import WebSshModal from './components/WebSshModal.vue'
 import CommandPalette from './components/CommandPalette.vue'
+import LegalNoticeModal from './components/LegalNoticeModal.vue'
 import RackOverviewView from './views/RackOverviewView.vue'
 import AIMarketplaceView from './views/AIMarketplaceView.vue'
 import QuantTradingView from './views/QuantTradingView.vue'
@@ -231,6 +270,9 @@ const wsConnected = ref(false)
 const nightLoading = ref(false)
 const sshTarget = ref(null)
 const cmdPaletteOpen = ref(false)
+const legalModalOpen = ref(false)
+const legalAccepting = ref(false)
+const legalStatus = ref({ version: '1.0', accepted: true, accepted_at: '' })
 const toast = reactive({ msg: '', type: 'info' })
 
 // 主題切換：預設 Obsidian Minimal Dark，支援一鍵切換 Swiss Minimal Light
@@ -387,6 +429,11 @@ async function checkBootState() {
     const st = await apiFetch('/api/setup/status')
     setupInfo.value = st
     rackName.value = st.rack_name || rackName.value
+    legalStatus.value = {
+      version: st.legal_version || '1.0',
+      accepted: Boolean(st.legal_accepted),
+      accepted_at: st.legal_accepted_at || ''
+    }
     if (!st.setup_completed) {
       bootState.value = 'onboarding'
       return
@@ -509,6 +556,24 @@ async function approveNode(devId) {
 async function rejectNode(devId) {
   await apiFetch(`/api/pairing/reject/${devId}`, { method: 'POST', body: {} })
   await fetchSnapshot()
+}
+
+async function acceptLegalNotice() {
+  legalAccepting.value = true
+  try {
+    const res = await apiFetch('/api/legal/accept', { method: 'POST', body: {} })
+    legalStatus.value = {
+      version: res.version || '1.0',
+      accepted: true,
+      accepted_at: res.accepted_at || ''
+    }
+    legalModalOpen.value = false
+    showToast('已記錄您同意《法律聲明與免責條款》')
+  } catch (e) {
+    showToast(e.message, 'error')
+  } finally {
+    legalAccepting.value = false
+  }
 }
 
 async function handleHaToggleFromPalette(entityId, state) {

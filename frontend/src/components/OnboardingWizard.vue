@@ -108,11 +108,23 @@
           <div class="text-xs text-slate-300">留空即以 <strong class="text-sky-400">Community 社群開源版</strong>（免費支援 8 節點與完整資安）啟動；若有商業授權碼或輸入 <code class="text-amber-300">DEMO-PRO</code> 即可解鎖多機櫃、電費精算與主動推播告警。</div>
           <input v-model="form.license_key" type="text" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono focus:border-amber-400 outline-none" placeholder="選填：輸入 RMPRO-... 授權金鑰 (留空使用免費社群版)" />
         </div>
+
+        <label class="flex items-start gap-2.5 p-3.5 rounded-xl bg-slate-900/70 border border-slate-800 cursor-pointer text-xs text-slate-300 leading-relaxed">
+          <input v-model="form.legal_accepted" type="checkbox" class="mt-0.5 accent-emerald-500 w-4 h-4 shrink-0" />
+          <span>
+            我已詳閱並同意
+            <button type="button" @click.stop="$emit('open-legal')" class="underline underline-offset-4 text-sky-400 hover:text-sky-300">
+              《法律聲明、免責條款與 MIT 開源授權》
+            </button>
+            ，理解本系統僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議，且由本人自行承擔操作風險。
+          </span>
+        </label>
+
         <p v-if="errMsg" class="text-xs text-rose-400">{{ errMsg }}</p>
         <div class="flex justify-between pt-2">
           <button @click="step = 3" class="px-4 py-2 text-slate-400 hover:text-white text-sm">← 上一步</button>
-          <button @click="finishSetup" :disabled="submitting" class="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-bold rounded-xl shadow-lg transition">
-            {{ submitting ? '正在加密初始化...' : '🚀 完成設定並進入控制中心' }}
+          <button @click="finishSetup" :disabled="submitting || !form.legal_accepted" class="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-sm font-bold rounded-xl shadow-lg transition">
+            {{ submitting ? '正在加密初始化...' : '🚀 同意條款並進入控制中心' }}
           </button>
         </div>
       </div>
@@ -124,7 +136,7 @@
 import { ref, reactive } from 'vue'
 import { apiFetch, setAuthToken } from '../api'
 
-const emit = defineEmits(['completed'])
+const emit = defineEmits(['completed', 'open-legal'])
 const step = ref(1)
 const scanning = ref(false)
 const submitting = ref(false)
@@ -140,7 +152,8 @@ const form = reactive({
   password: '',
   password2: '',
   approve_device_ids: [],
-  license_key: ''
+  license_key: '',
+  legal_accepted: false
 })
 
 function validateStep2() {

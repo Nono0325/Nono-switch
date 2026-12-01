@@ -162,6 +162,12 @@
     <div v-if="!(overview.articles || []).length" class="py-12 text-center text-xs text-slate-500 bg-rack-panel border border-rack-border rounded-2xl">
       目前尚無符合條件的新聞，請點擊上方「🔄 立即同步國際新聞」抓取全球最新頭條！
     </div>
+
+    <!-- 第三方媒體 RSS 版權歸屬聲明 -->
+    <div class="rm-inset px-4 py-3 text-[11px] rm-text-muted leading-relaxed">
+      <strong class="rm-text-secondary">第三方新聞版權聲明：</strong>
+      本頁面僅擷取各媒體公開提供之 RSS / Atom 標題、簡短公開摘要與原始報導連結，所有報導著作權均歸原出版機構所有。AI 晨報僅供個人內網閱讀參考，嚴禁未經授權轉載或商業再分發。
+    </div>
   </div>
 </template>
 

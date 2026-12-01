@@ -580,6 +580,12 @@
         </table>
       </div>
     </div>
+
+    <!-- 金融風險揭露與非投資建議警語 -->
+    <div class="rm-inset px-4 py-3 text-[11px] rm-text-muted leading-relaxed">
+      <strong class="rm-text-secondary">金融與模擬交易風險聲明：</strong>
+      本量化模組僅供個人技術研究、演算法學習與模擬盤（Paper / OKX Demo）演練用途，不構成任何投資建議、財務顧問或收益保證。歷史回測與模擬績效不代表未來真實市場表現，任何交易損益與法規責任均由使用者自行承擔。
+    </div>
   </div>
 </template>
 
