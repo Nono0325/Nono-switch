@@ -119,9 +119,9 @@
         <label class="space-y-1">
           <span class="text-slate-400">AI 生成模型引擎</span>
           <select v-model="jobForm.model_choice" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 outline-none font-mono">
-            <option value="xavier:qwen2.5:1.5b">🖥️ Xavier 本地 Qwen2.5 1.5B (極速)</option>
-            <option value="xavier:qwen2.5:7b">🖥️ Xavier 本地 Qwen2.5 7B (高品質)</option>
-            <option value="xavier:qwen2.5-coder:7b">🖥️ Xavier 本地 Qwen2.5-Coder 7B</option>
+            <option value="xavier:qwen2.5-coder:7b">⚡ Xavier GPU · Qwen2.5-Coder 7B (程式專精推薦)</option>
+            <option value="xavier:qwen2.5:7b">⚡ Xavier GPU · Qwen2.5 7B (通用高品質)</option>
+            <option value="xavier:qwen2.5:1.5b">⚡ Xavier GPU · Qwen2.5 1.5B (45 tok/s 極速)</option>
             <option value="cloud:default">☁️ 選配雲端 OpenAI 相容模型</option>
           </select>
         </label>
@@ -210,12 +210,26 @@
                 {{ fname }}
               </button>
             </div>
-            <button v-if="fileNames.length" @click="reverifyEditedFiles" :disabled="busy"
-              class="shrink-0 px-2.5 py-1 rounded-lg bg-indigo-600/80 hover:bg-indigo-500 text-white text-[11px] font-semibold transition">
-              🔄 修改後重新安檢與測試
-            </button>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button v-if="hasPrevDiff" @click="showDiff = !showDiff"
+                class="px-2.5 py-1 rounded-lg text-[11px] font-mono border transition"
+                :class="showDiff ? 'rm-btn-primary' : 'rm-btn-ghost'">
+                {{ showDiff ? '返回編輯器' : '檢視修復 Diff' }}
+              </button>
+              <button v-if="fileNames.length" @click="reverifyEditedFiles" :disabled="busy"
+                class="px-2.5 py-1 rounded-lg bg-indigo-600/80 hover:bg-indigo-500 text-white text-[11px] font-semibold transition">
+                🔄 修改後重新安檢與測試
+              </button>
+            </div>
           </div>
-          <textarea v-if="selectedFile" v-model="editableFiles[selectedFile]" rows="16" spellcheck="false"
+          <div v-if="selectedFile && showDiff && hasPrevDiff"
+            class="flex-1 bg-slate-950 font-mono text-xs p-3.5 overflow-auto max-h-[360px] space-y-0.5 leading-relaxed">
+            <div v-for="(line, idx) in diffLines" :key="idx" class="px-2 rounded-sm whitespace-pre-wrap"
+              :class="line.type === 'add' ? 'bg-emerald-500/15 text-emerald-400' : (line.type === 'del' ? 'bg-rose-500/15 text-rose-400' : 'rm-text-muted')">
+              {{ line.type === 'add' ? '+ ' : (line.type === 'del' ? '- ' : '  ') }}{{ line.text }}
+            </div>
+          </div>
+          <textarea v-else-if="selectedFile" v-model="editableFiles[selectedFile]" rows="16" spellcheck="false"
             class="w-full flex-1 bg-slate-950 text-slate-200 font-mono text-xs p-3.5 outline-none resize-y leading-relaxed"></textarea>
           <div v-else class="py-16 text-center text-xs text-slate-500">
             {{ isJobRunning(activeJob) ? '⏳ AI 正在 Jetson Xavier 撰寫程式碼與單元測試中，請稍候...' : '尚無產出檔案' }}
@@ -308,13 +322,14 @@ const activeJob = ref(null)
 const editableFiles = reactive({})
 const selectedFile = ref('')
 const showSettings = ref(false)
+const showDiff = ref(false)
 const busy = ref(false)
 let pollTimer = null
 
 const jobForm = reactive({
   project_name: '',
   template: 'python_cli',
-  model_choice: 'xavier:qwen2.5:1.5b',
+  model_choice: 'xavier:qwen2.5-coder:7b',
   prompt: ''
 })
 
@@ -331,6 +346,27 @@ const cfgForm = reactive({
 })
 
 const fileNames = computed(() => Object.keys(editableFiles))
+
+const hasPrevDiff = computed(() => {
+  const prev = activeJob.value?.prev_files || {}
+  return Boolean(selectedFile.value && prev[selectedFile.value] !== undefined)
+})
+
+const diffLines = computed(() => {
+  const f = selectedFile.value
+  const oldLines = String(activeJob.value?.prev_files?.[f] || '').split('\n')
+  const newLines = String(editableFiles[f] || '').split('\n')
+  const oldSet = new Set(oldLines)
+  const newSet = new Set(newLines)
+  const out = []
+  for (const l of oldLines) {
+    if (!newSet.has(l)) out.push({ type: 'del', text: l })
+  }
+  for (const l of newLines) {
+    out.push({ type: oldSet.has(l) ? 'same' : 'add', text: l })
+  }
+  return out
+})
 
 const canPublishActive = computed(() => {
   const j = activeJob.value

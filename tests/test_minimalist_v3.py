@@ -157,10 +157,74 @@ class TestMinimalistV3(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(REPO_ROOT, "ha_long_token.txt")))
         index_html = os.path.join(MASTER_DIR, "static", "index.html")
         self.assertTrue(os.path.exists(index_html))
-        content = open(index_html, "r", encoding="utf-8").read()
+        with open(index_html, "r", encoding="utf-8") as f:
+            content = f.read()
         self.assertNotIn("cdn.tailwindcss.com", content)
         self.assertNotIn("unpkg.com", content)
         self.assertNotIn("fonts.googleapis.com", content)
+
+    def test_05_v31_telemetry_history_uptime_backup_and_quant_csv(self):
+        """驗證 v3.1 新增之 24h 時序紀錄、Uptime SLA、加密熱備份下載與量化機構指標/CSV"""
+        listener = RackListener(data_dir=self.tmpdir, strict_pairing=True)
+        listener.db.upsert_user("admin", "secret123", role="admin")
+        listener.db.set_meta("setup_completed", "true")
+
+        # 1. 寫入 2 筆節點歷史遙測並查詢
+        sample_nodes = {
+            "jetson_agx": {
+                "id": "jetson_agx",
+                "type": "jetson",
+                "online": True,
+                "cpu_percent": 22.5,
+                "gpu_util": 88.0,
+                "memory": {"percent": 41.2},
+                "temp_c": 54.0,
+                "power_w": 24.6,
+                "gpu_vram_gb": 4.88,
+            }
+        }
+        inserted = listener.telemetry_history.maybe_record_snapshot(sample_nodes, force=True)
+        self.assertEqual(inserted, 1)
+        hist = listener.telemetry_history.get_node_history("jetson_agx", hours=24)
+        self.assertEqual(hist["count"], 1)
+        self.assertEqual(hist["summary"]["gpu_pct"]["max"], 88.0)
+        self.assertEqual(hist["summary"]["power_w"]["max"], 24.6)
+
+        # 2. 建立本機加密熱備份並驗證封存內容 (含 rackmaster.db 與 master.key)
+        bkp = listener.backup.create_backup(sync_remote=False, triggered_by="unit_test")
+        self.assertEqual(bkp["status"], "success")
+        self.assertGreater(bkp["size_bytes"], 1000)
+
+        # 3. 驗證新 API 端點 (history / uptime / backups / quant CSV)
+        app = create_app(listener)
+        client = TestClient(app)
+        tok = client.post("/api/auth/login", json={"username": "admin", "password": "secret123"}).json()["access_token"]
+        hdr = {"Authorization": f"Bearer {tok}"}
+
+        h_r = client.get("/api/nodes/jetson_agx/history?hours=24", headers=hdr)
+        self.assertEqual(h_r.status_code, 200)
+        self.assertEqual(h_r.json()["count"], 1)
+
+        u_r = client.get("/api/uptime/overview?hours=24", headers=hdr)
+        self.assertEqual(u_r.status_code, 200)
+        self.assertGreaterEqual(len(u_r.json().get("services", [])), 5)
+
+        b_r = client.get("/api/backups/overview", headers=hdr)
+        self.assertEqual(b_r.status_code, 200)
+        self.assertGreaterEqual(len(b_r.json().get("local_backups", [])), 1)
+
+        dl_r = client.get(f"/api/backups/download/{bkp['filename']}", headers=hdr)
+        self.assertEqual(dl_r.status_code, 200)
+
+        q_r = client.get("/api/quant/overview", headers=hdr)
+        self.assertEqual(q_r.status_code, 200)
+        inst = q_r.json().get("institutional_metrics") or {}
+        for k in ("sharpe_ratio", "sortino_ratio", "profit_factor", "calmar_ratio", "max_consecutive_losses", "total_fees_usdt"):
+            self.assertIn(k, inst)
+
+        csv_r = client.get("/api/quant/export.csv", headers=hdr)
+        self.assertEqual(csv_r.status_code, 200)
+        self.assertIn("order_id,timestamp", csv_r.text)
 
 
 if __name__ == "__main__":

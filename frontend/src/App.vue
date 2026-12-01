@@ -25,7 +25,7 @@
             <span class="hidden md:inline-block text-xs rm-text-muted">/</span>
             <span class="hidden md:inline-block text-xs rm-text-secondary truncate max-w-[180px]">{{ rackName }}</span>
             <span class="hidden sm:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-rack-border rm-text-muted">
-              v3.0
+              v3.1
             </span>
           </div>
 
@@ -44,8 +44,15 @@
             </button>
           </nav>
 
-          <!-- 右側：精煉系統工具列 (夜間狀態 / 即時連線 / 主題切換 / 登出) -->
+          <!-- 右側：精煉系統工具列 (⌘K 快捷指令 / 夜間狀態 / 即時連線 / 主題切換 / 登出) -->
           <div class="flex items-center gap-2 shrink-0">
+            <button @click="cmdPaletteOpen = true"
+              class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] font-mono rm-btn-ghost transition whitespace-nowrap"
+              title="開啟全域快捷指令列 (Ctrl+K)">
+              <span>搜尋</span>
+              <span class="text-[10px] opacity-70">⌘K</span>
+            </button>
+
             <button @click="snapshot.night_mode?.active ? handleNightWake() : handleNightSleep()"
               :disabled="nightLoading"
               class="px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] font-medium transition whitespace-nowrap flex items-center gap-1.5 rm-btn-ghost">
@@ -170,6 +177,20 @@
       </main>
 
       <WebSshModal :device="sshTarget" @close="sshTarget = null" />
+      <CommandPalette
+        :open="cmdPaletteOpen"
+        :nodes="snapshot.nodes"
+        :ha="snapshot.homeassistant"
+        :night-active="Boolean(snapshot.night_mode?.active)"
+        :theme="theme"
+        @close="cmdPaletteOpen = false"
+        @navigate="navigateToTab"
+        @open-ssh="sshTarget = $event"
+        @night-sleep="handleNightSleep"
+        @night-wake="handleNightWake"
+        @toggle-theme="toggleTheme"
+        @ha-toggle="handleHaToggleFromPalette"
+      />
     </template>
 
     <!-- 極簡右下角通知 Toast -->
@@ -189,6 +210,7 @@ import { apiFetch, setAuthToken, getAuthToken, onUnauthorized } from './api'
 import OnboardingWizard from './components/OnboardingWizard.vue'
 import LoginView from './components/LoginView.vue'
 import WebSshModal from './components/WebSshModal.vue'
+import CommandPalette from './components/CommandPalette.vue'
 import RackOverviewView from './views/RackOverviewView.vue'
 import AIMarketplaceView from './views/AIMarketplaceView.vue'
 import QuantTradingView from './views/QuantTradingView.vue'
@@ -208,6 +230,7 @@ const currentTab = ref('rack')
 const wsConnected = ref(false)
 const nightLoading = ref(false)
 const sshTarget = ref(null)
+const cmdPaletteOpen = ref(false)
 const toast = reactive({ msg: '', type: 'info' })
 
 // 主題切換：預設 Obsidian Minimal Dark，支援一鍵切換 Swiss Minimal Light
@@ -488,7 +511,27 @@ async function rejectNode(devId) {
   await fetchSnapshot()
 }
 
+async function handleHaToggleFromPalette(entityId, state) {
+  try {
+    await apiFetch('/api/ha/toggle', { method: 'POST', body: { entity_id: entityId, state } })
+    showToast(`已觸發 ${entityId}`)
+    setTimeout(fetchSnapshot, 600)
+  } catch (e) {
+    showToast(e.message, 'error')
+  }
+}
+
+function onGlobalKeydown(ev) {
+  if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'k') {
+    ev.preventDefault()
+    if (bootState.value === 'ready') {
+      cmdPaletteOpen.value = !cmdPaletteOpen.value
+    }
+  }
+}
+
 onMounted(() => {
+  window.addEventListener('keydown', onGlobalKeydown)
   onUnauthorized(() => {
     if (bootState.value === 'ready') bootState.value = 'login'
   })
@@ -496,6 +539,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown)
   clearTimeout(reconnectTimer)
   if (ws) {
     try { ws.close() } catch {}

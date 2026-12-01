@@ -90,6 +90,39 @@
       </div>
     </div>
 
+    <!-- 2.5 專業機構量化績效指標列 (Sharpe / Sortino / Profit Factor / Calmar / 連虧 / CSV 匯出) -->
+    <div class="rm-card p-4 flex flex-wrap items-center justify-between gap-4">
+      <div class="grid grid-cols-3 sm:grid-cols-6 gap-3 flex-1">
+        <div class="rm-inset px-3 py-2">
+          <div class="text-[10px] rm-text-muted">Sharpe Ratio</div>
+          <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.sharpe_ratio ?? '0.00' }}</div>
+        </div>
+        <div class="rm-inset px-3 py-2">
+          <div class="text-[10px] rm-text-muted">Sortino Ratio</div>
+          <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.sortino_ratio ?? '0.00' }}</div>
+        </div>
+        <div class="rm-inset px-3 py-2">
+          <div class="text-[10px] rm-text-muted">Profit Factor</div>
+          <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.profit_factor ?? '0.00' }}</div>
+        </div>
+        <div class="rm-inset px-3 py-2">
+          <div class="text-[10px] rm-text-muted">Calmar Ratio</div>
+          <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.calmar_ratio ?? '0.00' }}</div>
+        </div>
+        <div class="rm-inset px-3 py-2">
+          <div class="text-[10px] rm-text-muted">最大連虧筆數</div>
+          <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.max_consecutive_losses ?? 0 }} 筆</div>
+        </div>
+        <div class="rm-inset px-3 py-2">
+          <div class="text-[10px] rm-text-muted">累積手續費</div>
+          <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.total_fees_usdt ?? 0 }} U</div>
+        </div>
+      </div>
+      <a :href="exportCsvUrl" class="px-3.5 py-2 rounded-lg text-xs font-medium rm-btn-ghost shrink-0 transition">
+        匯出 CSV 對帳單 ↓
+      </a>
+    </div>
+
     <!-- 3. OKX 即時白名單行情、市場狀態與 AI 訊號 + 模擬測試下單 -->
     <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -552,7 +585,7 @@
 
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
-import { apiFetch } from '../api'
+import { apiFetch, getAuthToken } from '../api'
 
 const emit = defineEmits(['toast'])
 
@@ -590,6 +623,8 @@ const activeDigest = computed(() => {
 })
 
 const pf = computed(() => overview.value.portfolio || {})
+const instMetrics = computed(() => overview.value.institutional_metrics || {})
+const exportCsvUrl = computed(() => `/api/quant/export.csv?token=${encodeURIComponent(getAuthToken() || '')}`)
 const riskCfg = computed(() => overview.value.risk?.config || {})
 const arena = computed(() => overview.value.arena || {})
 const training = computed(() => overview.value.training || { status: 'idle' })

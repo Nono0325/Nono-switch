@@ -316,6 +316,47 @@
                 <option value="keep_awake">保持開機 (不休眠)</option>
               </select>
             </div>
+            <!-- 展開式 24h / 7d 歷史監控曲線 (對標 Beszel) -->
+            <div v-if="expandedHistory[node.id]" class="rm-inset p-3.5 space-y-3">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[11px] font-medium rm-text-secondary">
+                  歷史遙測曲線 ({{ historyHours[node.id] || 24 }}h · {{ historyData[node.id]?.count || 0 }} 點)
+                </span>
+                <div class="inline-flex items-center gap-1">
+                  <button v-for="h in [6, 24, 168]" :key="h" @click="loadNodeHistory(node.id, h)"
+                    class="px-2 py-0.5 rounded text-[10px] font-mono border transition"
+                    :class="(historyHours[node.id] || 24) === h ? 'rm-btn-primary' : 'rm-btn-ghost'">
+                    {{ h === 168 ? '7d' : h + 'h' }}
+                  </button>
+                </div>
+              </div>
+
+              <div v-if="(historyData[node.id]?.points || []).length < 2" class="text-[11px] rm-text-muted py-3 text-center">
+                累積時序取樣中（每 60 秒寫入一筆，2 分鐘後即可繪製連續趨勢曲線）
+              </div>
+              <div v-else class="grid grid-cols-2 gap-3">
+                <div class="bg-rack-panel border border-rack-border rounded-lg p-2.5 space-y-1">
+                  <div class="flex justify-between text-[10px] font-mono tabular-nums">
+                    <span class="rm-text-muted">CPU / GPU</span>
+                    <span class="rm-text-secondary">MAX {{ historyData[node.id].summary.cpu_pct.max }}% / {{ historyData[node.id].summary.gpu_pct.max }}%</span>
+                  </div>
+                  <svg viewBox="0 0 180 42" class="w-full h-10 overflow-visible">
+                    <polyline fill="none" stroke="#6366f1" stroke-width="1.5" :points="historyPolyline(node.id, 'cpu_pct', 100)" />
+                    <polyline v-if="node.gpu_util !== undefined" fill="none" stroke="#10b981" stroke-width="1.5" :points="historyPolyline(node.id, 'gpu_pct', 100)" />
+                  </svg>
+                </div>
+                <div class="bg-rack-panel border border-rack-border rounded-lg p-2.5 space-y-1">
+                  <div class="flex justify-between text-[10px] font-mono tabular-nums">
+                    <span class="rm-text-muted">溫度 / 功耗</span>
+                    <span class="rm-text-secondary">MAX {{ historyData[node.id].summary.temp_c.max }}°C · {{ historyData[node.id].summary.power_w.max }}W</span>
+                  </div>
+                  <svg viewBox="0 0 180 42" class="w-full h-10 overflow-visible">
+                    <polyline fill="none" stroke="#f59e0b" stroke-width="1.5" :points="historyPolyline(node.id, 'temp_c', 95)" />
+                    <polyline fill="none" stroke="#38bdf8" stroke-width="1.5" :points="historyPolyline(node.id, 'power_w', 45)" />
+                  </svg>
+                </div>
+              </div>
+            </div>
           </div>
 
           <!-- 卡片底部操作列 -->
@@ -327,6 +368,10 @@
               <a :href="'/api/remote/rdp/' + node.id" class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost transition">
                 RDP
               </a>
+              <button @click="toggleNodeHistory(node.id)" class="px-3 py-1.5 rounded-lg text-xs font-medium transition"
+                :class="expandedHistory[node.id] ? 'rm-btn-primary' : 'rm-btn-ghost'">
+                歷史曲線
+              </button>
             </div>
             <div v-if="node.type !== 'master'" class="flex items-center gap-2">
               <button v-if="node.has_gpio_relay" @click="$emit('control', node.id, 'power_short_press')"
@@ -519,6 +564,35 @@ const showRouterClients = ref(false)
 const showAddRack = ref(false)
 const showCustomNodeModes = ref(false)
 const newRack = reactive({ id: '', name: '', location: '' })
+const expandedHistory = reactive({})
+const historyHours = reactive({})
+const historyData = reactive({})
+
+async function loadNodeHistory(nodeId, hours = 24) {
+  historyHours[nodeId] = hours
+  try {
+    historyData[nodeId] = await apiFetch(`/api/nodes/${nodeId}/history?hours=${hours}`)
+  } catch {}
+}
+
+async function toggleNodeHistory(nodeId) {
+  expandedHistory[nodeId] = !expandedHistory[nodeId]
+  if (expandedHistory[nodeId]) {
+    await loadNodeHistory(nodeId, historyHours[nodeId] || 24)
+  }
+}
+
+function historyPolyline(nodeId, field, ceiling = 100) {
+  const pts = historyData[nodeId]?.points || []
+  if (pts.length < 2) return '0,40 180,40'
+  const vals = pts.map(p => Number(p[field] || 0))
+  const maxV = Math.max(ceiling * 0.25, ...vals, 1)
+  return vals.map((v, idx) => {
+    const x = (idx / Math.max(1, vals.length - 1)) * 180
+    const y = 39 - (Math.min(v, maxV) / maxV) * 35
+    return `${x.toFixed(1)},${y.toFixed(1)}`
+  }).join(' ')
+}
 
 const filteredList = computed(() => {
   const list = Object.values(props.nodes || {})

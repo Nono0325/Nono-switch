@@ -1,5 +1,8 @@
 <template>
   <div class="space-y-6">
+    <!-- 0. 加密災難備份與 Xavier NVMe 異地同步中心 (對標 HA Backup) -->
+    <BackupVaultCard @toast="$emit('toast', $event)" />
+
     <!-- 1. Open-Core / Pro 商業授權管理中心 -->
     <div class="bg-gradient-to-r from-amber-950/50 via-rack-panel to-slate-900 border border-amber-500/30 rounded-2xl p-5 space-y-4">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -179,6 +182,7 @@
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
 import { apiFetch } from '../api'
+import BackupVaultCard from '../components/BackupVaultCard.vue'
 
 defineProps({
   license: { type: Object, default: () => ({}) }

@@ -11,7 +11,7 @@ from typing import Optional
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse, JSONResponse
+from fastapi.responses import PlainTextResponse, JSONResponse, FileResponse
 import uvicorn
 
 from listener import RackListener
@@ -489,6 +489,45 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     async def get_compute_queue_status():
         return listener.compute_queue.get_status()
 
+    @app.get("/api/nodes/{device_id}/history")
+    async def get_node_telemetry_history(device_id: str, hours: int = Query(24)):
+        return listener.telemetry_history.get_node_history(device_id=device_id, hours=hours)
+
+    @app.get("/api/uptime/overview")
+    async def get_uptime_overview(hours: int = Query(24)):
+        snap = await listener.get_latest_snapshot()
+        return listener.uptime.get_overview(nodes=snap.get("nodes"), hours=hours)
+
+    @app.post("/api/uptime/check")
+    async def run_uptime_check_now():
+        snap = await listener.get_latest_snapshot()
+        await listener.uptime.check_all(nodes=snap.get("nodes"))
+        return listener.uptime.get_overview(nodes=snap.get("nodes"))
+
+    @app.get("/api/backups/overview")
+    def get_backups_overview():
+        return listener.backup.get_overview()
+
+    @app.post("/api/backups/create")
+    async def create_disaster_backup(payload: dict = None):
+        payload = payload or {}
+        sync_remote = payload.get("sync_remote")
+        loop = asyncio.get_running_loop()
+        res = await loop.run_in_executor(None, listener.backup.create_backup, sync_remote, "manual")
+        return {"result": res, "overview": listener.backup.get_overview()}
+
+    @app.post("/api/backups/settings")
+    def save_backup_settings(payload: dict):
+        cfg = listener.backup.update_config(payload or {})
+        return {"status": "saved", "config": cfg, "overview": listener.backup.get_overview()}
+
+    @app.get("/api/backups/download/{filename}")
+    def download_disaster_backup(filename: str):
+        path = listener.backup.get_backup_path(filename)
+        if not path:
+            raise HTTPException(status_code=404, detail="找不到指定的備份檔案")
+        return FileResponse(path, media_type="application/gzip", filename=os.path.basename(path))
+
     # ==========================================================================
     # 6. 一鍵邊緣 AI 應用市集與推論代理 API
     # ==========================================================================
@@ -756,6 +795,15 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     @app.get("/api/quant/digests")
     def list_quant_daily_digests(limit: int = Query(10)):
         return {"digests": listener.quant.list_daily_digests(limit=limit)}
+
+    @app.get("/api/quant/export.csv")
+    def export_quant_orders_csv():
+        csv_text = listener.quant.export_orders_csv()
+        return PlainTextResponse(
+            content=csv_text,
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": "attachment; filename=rack-quant-orders.csv"},
+        )
 
     # ==========================================================================
     # 7.6 🛠️ Rack Dev Studio (自然語言開發 / 靜態安檢 / 隔離沙盒 / GitHub 保存)

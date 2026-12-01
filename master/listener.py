@@ -28,6 +28,9 @@ from services.firewall_service import FirewallService
 from services.news_service import NewsService
 from services.compute_queue import XavierComputeQueue
 from services.workload_tracker import ClusterWorkloadTracker
+from services.telemetry_history import TelemetryHistoryService
+from services.uptime_service import UptimeMonitorService
+from services.backup_service import DisasterBackupService
 
 logger = logging.getLogger("RackMaster.Listener")
 
@@ -89,6 +92,9 @@ class RackListener:
             ha=self.ha,
             compute_queue=self.compute_queue,
         )
+        self.telemetry_history = TelemetryHistoryService(self.db)
+        self.uptime = UptimeMonitorService(self.db, alert_service=self.alerts)
+        self.backup = DisasterBackupService(self.db, alert_service=self.alerts)
 
         self._running = False
         self._tasks = []
@@ -190,6 +196,12 @@ class RackListener:
                 await self.night_mode.check_schedule(snapshot.get("nodes"))
                 await self.news.check_schedule()
                 self.energy.maybe_record_sample(snapshot)
+                self.telemetry_history.maybe_record_snapshot(snapshot.get("nodes"))
+                await self.uptime.maybe_check_all(snapshot.get("nodes"))
+                try:
+                    self.backup.check_schedule()
+                except Exception as be:
+                    logger.warning(f"排程災難備份略過: {be}")
                 lic = self.get_license_status()
                 await self.alerts.evaluate_snapshot(snapshot, allow_external_push=lic["features"]["active_push_alerts"])
             except Exception as e:
