@@ -24,6 +24,8 @@ from services.alert_service import AlertService
 from services.ota_manager import OTAManager
 from services.quant_engine import QuantTradingEngine
 from services.dev_studio import DevStudioService
+from services.firewall_service import FirewallService
+from services.news_service import NewsService
 
 logger = logging.getLogger("RackMaster.Listener")
 
@@ -72,6 +74,8 @@ class RackListener:
             repo_root=REPO_ROOT,
         )
         self.dev_studio = DevStudioService(self.db, alert_service=self.alerts)
+        self.firewall = FirewallService(self.db, alert_service=self.alerts)
+        self.news = NewsService(self.db, alert_service=self.alerts)
 
         self._running = False
         self._tasks = []
@@ -171,6 +175,7 @@ class RackListener:
                 snapshot = await self._build_enriched_snapshot()
                 self._latest_snapshot = snapshot
                 await self.night_mode.check_schedule(snapshot.get("nodes"))
+                await self.news.check_schedule()
                 self.energy.maybe_record_sample(snapshot)
                 lic = self.get_license_status()
                 await self.alerts.evaluate_snapshot(snapshot, allow_external_push=lic["features"]["active_push_alerts"])

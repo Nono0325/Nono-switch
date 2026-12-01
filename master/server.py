@@ -34,6 +34,16 @@ PUBLIC_API_PATHS = {
 }
 
 
+def _extract_client_ip(request: Request) -> str:
+    real_ip = (request.headers.get("X-Real-IP") or "").strip()
+    if real_ip:
+        return real_ip
+    xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+    if xff:
+        return xff
+    return request.client.host if request.client else ""
+
+
 def _extract_jwt_from_request(request: Request) -> Optional[str]:
     cookie_tok = request.cookies.get(SESSION_COOKIE)
     if cookie_tok:
@@ -73,6 +83,18 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     @app.middleware("http")
     async def security_and_cache_middleware(request: Request, call_next):
         path = request.url.path
+        client_ip = _extract_client_ip(request)
+
+        # Layer 1 應用層防火牆：IP / CIDR 黑名單與防爆破即時攔截
+        blocked_rec = listener.firewall.is_ip_blocked(client_ip)
+        if blocked_rec:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": f"來源 IP ({client_ip}) 已被機櫃防火牆封鎖：{blocked_rec.get('reason', '安全策略攔截')}",
+                    "firewall_blocked": True,
+                },
+            )
 
         # API 資安閘道：保護所有非公開 /api/* 端點
         if path.startswith("/api/") and path not in PUBLIC_API_PATHS:
@@ -194,12 +216,20 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         }
 
     @app.post("/api/auth/login")
-    def auth_login(payload: dict, response: Response):
+    def auth_login(payload: dict, request: Request, response: Response):
         username = (payload.get("username") or "").strip()
         password = payload.get("password") or ""
+        client_ip = _extract_client_ip(request)
         user = listener.db.authenticate_user(username, password)
         if not user:
+            bf = listener.firewall.record_login_failure(client_ip, username=username)
+            if bf.get("banned"):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"連續登入失敗過多，您的 IP ({client_ip}) 已被防火牆自動封鎖 {bf.get('ban_minutes', 30)} 分鐘",
+                )
             raise HTTPException(status_code=401, detail="帳號或密碼錯誤")
+        listener.firewall.record_login_success(client_ip)
         token = listener.db.security.issue_jwt(user["username"], role=user["role"])
         response.set_cookie(key=SESSION_COOKIE, value=token, httponly=True, samesite="lax", max_age=86400 * 7)
         return {
@@ -777,6 +807,127 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             raise HTTPException(status_code=404, detail=str(e))
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"推送至 GitHub 失敗: {e}")
+
+    # ==========================================================================
+    # 7.7 🛡️ 機櫃雙層智慧防火牆 API (應用層防爆破 + 系統 UFW + 30s 防鎖死回滾)
+    # ==========================================================================
+    @app.get("/api/firewall/overview")
+    def get_firewall_overview():
+        return listener.firewall.get_overview()
+
+    @app.post("/api/firewall/settings")
+    def save_firewall_settings(payload: dict):
+        return listener.firewall.update_settings(payload or {})
+
+    @app.post("/api/firewall/rules")
+    def add_firewall_rule(payload: dict):
+        try:
+            return listener.firewall.add_rule(payload or {})
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.delete("/api/firewall/rules/{rule_id}")
+    def delete_firewall_rule(rule_id: str):
+        try:
+            return listener.firewall.delete_rule(rule_id)
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+
+    @app.post("/api/firewall/block-ip")
+    def block_firewall_ip(payload: dict, request: Request):
+        payload = payload or {}
+        try:
+            res = listener.firewall.block_ip(
+                payload.get("ip", ""),
+                reason=payload.get("reason") or "管理員手動封鎖",
+                requester_ip=_extract_client_ip(request),
+                ban_minutes=int(payload.get("ban_minutes", 0)),
+            )
+            return {**res, "overview": listener.firewall.get_overview()}
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.delete("/api/firewall/block-ip/{ip_addr:path}")
+    def unblock_firewall_ip(ip_addr: str):
+        res = listener.firewall.unblock_ip(ip_addr)
+        return {**res, "overview": listener.firewall.get_overview()}
+
+    @app.post("/api/firewall/ufw/apply")
+    async def apply_system_ufw(payload: dict = None):
+        payload = payload or {}
+        try:
+            return await listener.firewall.apply_system_ufw_with_deadman(
+                install_if_missing=bool(payload.get("install_if_missing", True)),
+                enable=bool(payload.get("enable", True)),
+                dry_run=bool(payload.get("dry_run", False)),
+            )
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.post("/api/firewall/ufw/confirm")
+    def confirm_system_ufw(payload: dict):
+        try:
+            return listener.firewall.confirm_ufw_change((payload or {}).get("token", ""))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    # ==========================================================================
+    # 7.8 🌍 每日國際新聞情報中心 API (多源免費 RSS + AI 每日繁中晨報)
+    # ==========================================================================
+    @app.get("/api/news/overview")
+    def get_news_overview(
+        category: str = Query("all"),
+        q: str = Query(""),
+        bookmarked: bool = Query(False),
+    ):
+        return listener.news.get_overview(category=category, query=q, bookmarked_only=bookmarked)
+
+    @app.post("/api/news/sync")
+    async def sync_news_feeds():
+        res = await listener.news.sync_all_sources()
+        return {"sync": res, "overview": listener.news.get_overview()}
+
+    @app.post("/api/news/briefing/generate")
+    async def generate_news_briefing(payload: dict = None):
+        payload = payload or {}
+        brief = await listener.news.generate_daily_briefing(
+            sync_first=bool(payload.get("sync_first", False)),
+            push_alert=bool(payload.get("push_alert", True)),
+            model_override=payload.get("model"),
+        )
+        return {"briefing": brief, "overview": listener.news.get_overview()}
+
+    @app.post("/api/news/settings")
+    def save_news_settings(payload: dict):
+        return listener.news.update_settings(payload or {})
+
+    @app.post("/api/news/sources")
+    def add_news_source(payload: dict):
+        try:
+            return listener.news.add_source(payload or {})
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.post("/api/news/sources/{source_id}/toggle")
+    def toggle_news_source(source_id: str, payload: dict):
+        return listener.news.toggle_source(source_id, bool((payload or {}).get("enabled", True)))
+
+    @app.delete("/api/news/sources/{source_id}")
+    def delete_news_source(source_id: str):
+        return listener.news.delete_source(source_id)
+
+    @app.post("/api/news/articles/{article_id}/bookmark")
+    def bookmark_news_article(article_id: str):
+        try:
+            return listener.news.toggle_bookmark(article_id)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e))
 
     @app.post("/api/quant/models/register")
     def register_quant_challenger(payload: dict):

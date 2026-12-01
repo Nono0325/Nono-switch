@@ -103,7 +103,18 @@
           @toast="showToast"
         />
 
-        <IntegrationsView v-else-if="['nas', 'ha', 'netsec'].includes(currentTab)"
+        <FirewallView v-else-if="currentTab === 'netsec'"
+          :tailscale="snapshot.tailscale"
+          :pihole="snapshot.pihole"
+          @refresh="fetchSnapshot"
+          @toast="showToast"
+        />
+
+        <NewsCenterView v-else-if="currentTab === 'news'"
+          @toast="showToast"
+        />
+
+        <IntegrationsView v-else-if="['nas', 'ha'].includes(currentTab)"
           :mode="currentTab"
           :nas-overview="snapshot.nas_overview"
           :ha="snapshot.homeassistant"
@@ -143,6 +154,8 @@ import AIMarketplaceView from './views/AIMarketplaceView.vue'
 import QuantTradingView from './views/QuantTradingView.vue'
 import DevStudioView from './views/DevStudioView.vue'
 import EnergyAlertsView from './views/EnergyAlertsView.vue'
+import FirewallView from './views/FirewallView.vue'
+import NewsCenterView from './views/NewsCenterView.vue'
 import IntegrationsView from './views/IntegrationsView.vue'
 import SettingsOtaView from './views/SettingsOtaView.vue'
 
@@ -194,15 +207,16 @@ const tabs = computed(() => {
       badgeClass: snapshot.value.quant_summary?.kill_switch_active ? 'bg-rose-600 text-white font-bold' : 'bg-emerald-500/20 text-emerald-300'
     },
     { id: 'devstudio', label: '🛠️ AI 開發工廠' },
+    { id: 'news', label: '🌍 國際新聞' },
     {
       id: 'energy',
       label: '⚡ 省電與告警',
       badge: alertCnt > 0 ? String(alertCnt) : '',
       badgeClass: 'bg-rose-600 text-white'
     },
+    { id: 'netsec', label: '🛡️ 防火牆與網安' },
     { id: 'nas', label: 'PCIe NAS' },
     { id: 'ha', label: 'Home Assistant' },
-    { id: 'netsec', label: 'Tailscale / DNS' },
     { id: 'settings', label: '⚙️ 設定與 OTA' }
   ]
 })

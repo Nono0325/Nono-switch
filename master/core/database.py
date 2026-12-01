@@ -278,6 +278,74 @@ class DatabaseManager:
                     updated_at REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_dev_jobs_ts ON dev_studio_jobs(created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS firewall_rules (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    direction TEXT NOT NULL DEFAULT 'in',
+                    action TEXT NOT NULL DEFAULT 'allow',
+                    port TEXT NOT NULL,
+                    proto TEXT NOT NULL DEFAULT 'tcp',
+                    source_cidr TEXT NOT NULL DEFAULT '192.168.50.0/24',
+                    protected INTEGER DEFAULT 0,
+                    enabled INTEGER DEFAULT 1,
+                    created_at REAL NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS firewall_blocked_ips (
+                    ip TEXT PRIMARY KEY,
+                    reason TEXT DEFAULT '',
+                    source TEXT NOT NULL DEFAULT 'manual',
+                    created_at REAL NOT NULL,
+                    expires_at REAL DEFAULT 0
+                );
+
+                CREATE TABLE IF NOT EXISTS firewall_audit_logs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    severity TEXT NOT NULL DEFAULT 'info',
+                    event_type TEXT NOT NULL,
+                    ip TEXT DEFAULT '',
+                    detail TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_fw_audit_ts ON firewall_audit_logs(ts DESC);
+
+                CREATE TABLE IF NOT EXISTS news_sources (
+                    id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    category TEXT NOT NULL DEFAULT 'world',
+                    url TEXT NOT NULL,
+                    lang TEXT NOT NULL DEFAULT 'en',
+                    enabled INTEGER DEFAULT 1,
+                    builtin INTEGER DEFAULT 1
+                );
+
+                CREATE TABLE IF NOT EXISTS news_articles (
+                    id TEXT PRIMARY KEY,
+                    source_id TEXT NOT NULL,
+                    source_name TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    link TEXT NOT NULL,
+                    summary TEXT DEFAULT '',
+                    published_ts REAL NOT NULL,
+                    fetched_ts REAL NOT NULL,
+                    bookmarked INTEGER DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_news_pub_ts ON news_articles(published_ts DESC);
+
+                CREATE TABLE IF NOT EXISTS news_briefings (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    date_str TEXT NOT NULL,
+                    ts REAL NOT NULL,
+                    engine TEXT NOT NULL DEFAULT 'openclaw_ollama',
+                    model_name TEXT DEFAULT '',
+                    title TEXT NOT NULL,
+                    briefing_md TEXT NOT NULL,
+                    article_count INTEGER DEFAULT 0,
+                    pushed INTEGER DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_news_brief_ts ON news_briefings(ts DESC);
                 """
             )
             # Ensure default rack exists
