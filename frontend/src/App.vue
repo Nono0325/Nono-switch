@@ -15,24 +15,24 @@
     <!-- 極簡主義主控介面 (5 大清晰領域 + 髮絲次導航 + 黑白主題切換) -->
     <template v-else>
       <header class="sticky top-0 z-40 bg-rack-dark/90 backdrop-blur-md border-b border-rack-border">
-        <div class="max-w-7xl mx-auto px-4 sm:px-8 h-16 flex items-center justify-between gap-4">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <!-- 左側：極簡品牌識別 -->
-          <div class="flex items-center gap-3 min-w-0">
-            <button @click="selectDomain('overview')" class="flex items-center gap-2.5 text-left group shrink-0">
+          <div class="flex items-center gap-2 min-w-0 overflow-hidden shrink">
+            <button @click="selectDomain('overview')" class="flex items-center gap-2 text-left group shrink-0">
               <span class="w-2.5 h-2.5 rounded-sm bg-current opacity-90 transition group-hover:scale-110"></span>
-              <span class="text-sm font-semibold tracking-tight rm-text">RACK MASTER</span>
+              <span class="text-sm font-semibold tracking-tight rm-text whitespace-nowrap">RACK MASTER</span>
             </button>
-            <span class="hidden md:inline-block text-xs rm-text-muted">/</span>
-            <span class="hidden md:inline-block text-xs rm-text-secondary truncate max-w-[180px]">{{ rackName }}</span>
-            <span class="hidden sm:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-rack-border rm-text-muted">
+            <span class="hidden 2xl:inline-block text-xs rm-text-muted shrink-0">/</span>
+            <span class="hidden 2xl:inline-block text-xs rm-text-secondary truncate max-w-[130px]">{{ rackName }}</span>
+            <span class="hidden xl:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-rack-border rm-text-muted shrink-0">
               v3.3
             </span>
           </div>
 
           <!-- 中央：精簡 5 大領域導航 (零溢出、零雜訊) -->
-          <nav class="hidden lg:flex items-center gap-1">
+          <nav class="hidden lg:flex items-center gap-0.5 shrink-0">
             <button v-for="d in domains" :key="d.id" @click="selectDomain(d.id)"
-              class="relative px-3.5 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-2 whitespace-nowrap"
+              class="relative px-2.5 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 whitespace-nowrap"
               :class="activeDomain === d.id
                 ? 'bg-rack-elevated rm-text'
                 : 'rm-text-secondary hover:rm-text'">
@@ -45,7 +45,7 @@
           </nav>
 
           <!-- 右側：精煉系統工具列 (⌘K 快捷指令 / 夜間狀態 / 語言 / 主題 / 即時連線 / 登出) -->
-          <div class="flex items-center gap-2 shrink-0">
+          <div class="flex items-center gap-1.5 shrink-0">
             <button @click="cmdPaletteOpen = true"
               class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] font-mono rm-btn-ghost transition whitespace-nowrap"
               :title="$t('開啟全域快捷指令列 (Ctrl+K)')">
