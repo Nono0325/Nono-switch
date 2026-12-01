@@ -480,16 +480,31 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             headers={"Content-Disposition": f"attachment; filename=remote-{device_id}.rdp"},
         )
 
+    @app.get("/api/workloads")
+    async def get_cluster_workloads():
+        snap = await listener.get_latest_snapshot()
+        return listener.workloads.build_summary(snap.get("nodes"))
+
+    @app.get("/api/compute-queue")
+    async def get_compute_queue_status():
+        return listener.compute_queue.get_status()
+
     # ==========================================================================
     # 6. 一鍵邊緣 AI 應用市集與推論代理 API
     # ==========================================================================
     @app.get("/api/ai/status")
     @app.get("/api/ai/marketplace")
-    async def get_ai_marketplace():
+    async def get_ai_marketplace(refresh: bool = Query(False)):
         snap = await listener.get_latest_snapshot()
         lic = listener.get_license_status()
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, listener.ai_marketplace.get_live_status, snap.get("nodes"), lic["is_pro"])
+        return await loop.run_in_executor(
+            None,
+            listener.ai_marketplace.get_cached_status,
+            snap.get("nodes"),
+            lic["is_pro"],
+            refresh,
+        )
 
     @app.post("/api/ai/marketplace/deploy")
     async def deploy_ai_app(payload: dict):
@@ -518,14 +533,21 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         prompt = payload.get("prompt", "你好")
         import httpx
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
-                resp = await client.post(
-                    f"http://{xavier_ip}:11435/api/generate",
-                    json={"model": model, "prompt": prompt, "stream": False},
-                )
-                if resp.status_code == 200:
-                    return resp.json()
-                raise HTTPException(status_code=resp.status_code, detail=resp.text)
+            async with listener.compute_queue.acquire(
+                kind="ai_chat",
+                title=f"AI 對話推論 · {model}",
+                stage="呼叫 Jetson Xavier Ollama 生成回覆",
+                target_tab="ai",
+                progress_pct=45,
+            ):
+                async with httpx.AsyncClient(timeout=120.0) as client:
+                    resp = await client.post(
+                        f"http://{xavier_ip}:11435/api/generate",
+                        json={"model": model, "prompt": prompt, "stream": False},
+                    )
+                    if resp.status_code == 200:
+                        return resp.json()
+                    raise HTTPException(status_code=resp.status_code, detail=resp.text)
         except HTTPException:
             raise
         except Exception as e:
@@ -1196,4 +1218,5 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     server_app = create_app()
-    uvicorn.run(server_app, host="0.0.0.0", port=8080)
+    port = int(os.environ.get("RACKMASTER_PORT", "8080"))
+    uvicorn.run(server_app, host="0.0.0.0", port=port)

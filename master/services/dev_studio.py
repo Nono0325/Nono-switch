@@ -151,9 +151,10 @@ def build_verification_report_md(job: Dict[str, Any]) -> str:
 class DevStudioService:
     """Rack Master v2.0 AI 開發工廠核心編排服務"""
 
-    def __init__(self, db: DatabaseManager, alert_service=None):
+    def __init__(self, db: DatabaseManager, alert_service=None, compute_queue=None):
         self.db = db
         self.alerts = alert_service
+        self.compute_queue = compute_queue
         self._tasks: Dict[str, asyncio.Task] = {}
         self._load_or_init_config()
 
@@ -456,7 +457,19 @@ class DevStudioService:
                 log(f"🧠 第 {rnd}/{max_rounds} 輪：呼叫 {job['llm_provider']} ({job['llm_model']}) 生成/修復程式碼...")
                 self._save_job(job)
 
-                raw_out, actual_model = await caller(cur_prompt, job["llm_provider"], job["llm_model"])
+                if self.compute_queue and job["llm_provider"] == "xavier_ollama" and llm_caller is None:
+                    base_pct = max(15, int(((rnd - 0.6) / max(1, max_rounds)) * 100))
+                    async with self.compute_queue.acquire(
+                        kind="dev_studio",
+                        title=f"AI 開發工廠 · {job['project_slug']}",
+                        stage=f"第 {rnd}/{max_rounds} 輪：呼叫 Xavier 生成程式碼",
+                        target_tab="devstudio",
+                        progress_pct=base_pct,
+                    ) as cq_handle:
+                        raw_out, actual_model = await caller(cur_prompt, job["llm_provider"], job["llm_model"])
+                        cq_handle.update(progress_pct=min(90, base_pct + 25), stage="程式碼生成完畢，送交資安與沙盒驗證")
+                else:
+                    raw_out, actual_model = await caller(cur_prompt, job["llm_provider"], job["llm_model"])
                 job["llm_model"] = actual_model
                 parsed_files = parse_llm_project_files(raw_out)
                 if not parsed_files:

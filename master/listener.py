@@ -26,6 +26,8 @@ from services.quant_engine import QuantTradingEngine
 from services.dev_studio import DevStudioService
 from services.firewall_service import FirewallService
 from services.news_service import NewsService
+from services.compute_queue import XavierComputeQueue
+from services.workload_tracker import ClusterWorkloadTracker
 
 logger = logging.getLogger("RackMaster.Listener")
 
@@ -67,15 +69,26 @@ class RackListener:
         self.energy = EnergyAnalyticsService(self.db)
         self.alerts = AlertService(self.db, ha_service=self.ha)
         self.ota = OTAManager(self.db, repo_root=REPO_ROOT)
+        self.compute_queue = XavierComputeQueue(node_id="jetson_agx")
         self.quant = QuantTradingEngine(
             self.db,
             alert_service=self.alerts,
             night_mode_service=self.night_mode,
             repo_root=REPO_ROOT,
+            compute_queue=self.compute_queue,
         )
-        self.dev_studio = DevStudioService(self.db, alert_service=self.alerts)
+        self.dev_studio = DevStudioService(self.db, alert_service=self.alerts, compute_queue=self.compute_queue)
         self.firewall = FirewallService(self.db, alert_service=self.alerts)
-        self.news = NewsService(self.db, alert_service=self.alerts)
+        self.news = NewsService(self.db, alert_service=self.alerts, compute_queue=self.compute_queue)
+        self.workloads = ClusterWorkloadTracker(
+            ai_marketplace=self.ai_marketplace,
+            quant=self.quant,
+            dev_studio=self.dev_studio,
+            firewall=self.firewall,
+            news=self.news,
+            ha=self.ha,
+            compute_queue=self.compute_queue,
+        )
 
         self._running = False
         self._tasks = []
@@ -206,6 +219,13 @@ class RackListener:
             }
         except Exception:
             snapshot["quant_summary"] = {}
+        try:
+            snapshot["workloads"] = self.workloads.build_summary(snapshot.get("nodes"))
+            snapshot["compute_queue"] = self.compute_queue.get_status()
+        except Exception as e:
+            logger.debug(f"工作負載彙整略過: {e}")
+            snapshot["workloads"] = {"total_projects": 0, "running_projects": 0, "active_tasks": [], "by_node": {}}
+            snapshot["compute_queue"] = {"busy": False, "queued_count": 0}
         return snapshot
 
     async def get_latest_snapshot(self) -> Dict[str, Any]:
@@ -213,6 +233,8 @@ class RackListener:
             self._latest_snapshot["night_mode"] = self.night_mode.get_status(self._latest_snapshot.get("nodes"))
             self._latest_snapshot["pending_devices"] = await self.registry.list_pending()
             self._latest_snapshot["racks"] = self.db.list_racks()
+            self._latest_snapshot["workloads"] = self.workloads.build_summary(self._latest_snapshot.get("nodes"))
+            self._latest_snapshot["compute_queue"] = self.compute_queue.get_status()
             return self._latest_snapshot
         self._latest_snapshot = await self._build_enriched_snapshot()
         return self._latest_snapshot

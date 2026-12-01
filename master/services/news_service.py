@@ -142,9 +142,10 @@ def parse_rss_or_atom_xml(xml_text: str, source_id: str, source_name: str, categ
 class NewsService:
     """每日國際新聞聚合器 + AI 繁中晨報引擎"""
 
-    def __init__(self, db: DatabaseManager, alert_service=None):
+    def __init__(self, db: DatabaseManager, alert_service=None, compute_queue=None):
         self.db = db
         self.alerts = alert_service
+        self.compute_queue = compute_queue
         self.last_sync_ts: float = 0.0
         self._load_or_init_config()
         self._ensure_builtin_sources()
@@ -377,7 +378,9 @@ class NewsService:
         if not force_fallback and selected:
             xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
             xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
-            try:
+
+            async def _invoke_ollama():
+                nonlocal briefing_md, engine_used, used_model, model_name
                 async with httpx.AsyncClient(timeout=90.0) as client:
                     tags_r = await client.get(f"http://{xavier_ip}:11435/api/tags", timeout=3.0)
                     if tags_r.status_code == 200:
@@ -399,6 +402,20 @@ class NewsService:
                             briefing_md = txt
                             engine_used = "openclaw_ollama"
                             used_model = model_name
+
+            try:
+                if self.compute_queue:
+                    async with self.compute_queue.acquire(
+                        kind="news_briefing",
+                        title="國際新聞 AI 晨報摘要",
+                        stage=f"使用 {model_name} 翻譯整理 {len(selected)} 則頭條",
+                        target_tab="news",
+                        progress_pct=35,
+                    ) as cq_handle:
+                        await _invoke_ollama()
+                        cq_handle.update(progress_pct=95, stage="晨報生成完成，準備寫入資料庫")
+                else:
+                    await _invoke_ollama()
             except Exception as e:
                 logger.info(f"[News] Xavier Ollama 未回應，啟用結構化頭條保底晨報: {e}")
 

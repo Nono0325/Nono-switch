@@ -48,11 +48,19 @@ PAPER_SLIPPAGE_BPS = 3.0  # 本地模擬額外保守滑價 3 bps
 class QuantTradingEngine:
     """機櫃 24/7 量化模擬執行引擎 + 影子模型擂台 + Xavier 自動喚醒自我學習 + AI 每日覆盤日報"""
 
-    def __init__(self, db: DatabaseManager, alert_service=None, night_mode_service=None, repo_root: str = ""):
+    def __init__(
+        self,
+        db: DatabaseManager,
+        alert_service=None,
+        night_mode_service=None,
+        repo_root: str = "",
+        compute_queue=None,
+    ):
         self.db = db
         self.alerts = alert_service
         self.night_mode = night_mode_service
         self.repo_root = repo_root
+        self.compute_queue = compute_queue
 
         self._lock = asyncio.Lock()
         self._running = False
@@ -1031,14 +1039,28 @@ class QuantTradingEngine:
             trainer_dir = os.path.join(self.repo_root, "agents", "quant_trainer") if self.repo_root else ""
 
             # 優先透過加密 SSH 派發至 Jetson AGX Xavier 執行；若本機測試環境無 Xavier 連線則自動降級本機執行
-            if dev and dev.get("ip") and dev.get("ssh_pass") and HAS_PARAMIKO and os.path.isdir(trainer_dir):
-                result = await loop.run_in_executor(
-                    None, self._execute_remote_xavier_trainer, dev, trainer_dir, symbols_csv, lookback_bars
-                )
-            else:
-                result = await loop.run_in_executor(
+            async def _run_train_exec():
+                if dev and dev.get("ip") and dev.get("ssh_pass") and HAS_PARAMIKO and os.path.isdir(trainer_dir):
+                    return await loop.run_in_executor(
+                        None, self._execute_remote_xavier_trainer, dev, trainer_dir, symbols_csv, lookback_bars
+                    )
+                return await loop.run_in_executor(
                     None, self._execute_local_trainer, trainer_dir, symbols_csv, lookback_bars
                 )
+
+            if self.compute_queue:
+                async with self.compute_queue.acquire(
+                    kind="quant_training",
+                    title="Quant Walk-Forward 自我學習",
+                    stage=f"同步 OKX K 線並訓練 GBDT ({lookback_bars} 根)",
+                    target_tab="quant",
+                    progress_pct=30,
+                    node_id=node_id,
+                ) as cq_handle:
+                    result = await _run_train_exec()
+                    cq_handle.update(progress_pct=92, stage="驗證模型 SHA256 並部署至影子擂台")
+            else:
+                result = await _run_train_exec()
 
             artifact = result["artifact"]
             metrics = result["backtest_metrics"]
@@ -1224,7 +1246,8 @@ class QuantTradingEngine:
 
         if not force_fallback:
             # 優先透過 Jetson AGX Xavier 上的 Ollama (與 OpenClaw 共用 Qwen2.5 模型算力) 生成自然語言覆盤
-            try:
+            async def _invoke_quant_ollama():
+                nonlocal summary_md, engine_used, used_model, model_name
                 async with httpx.AsyncClient(timeout=90.0) as client:
                     # 確認模型清單，若指定模型不在則自動選第一個可用模型
                     tags_r = await client.get(f"http://{xavier_ip}:11435/api/tags", timeout=3.0)
@@ -1248,6 +1271,20 @@ class QuantTradingEngine:
                             summary_md = text
                             engine_used = "openclaw_ollama"
                             used_model = model_name
+
+            try:
+                if self.compute_queue:
+                    async with self.compute_queue.acquire(
+                        kind="quant_digest",
+                        title="OKX 每日量化 AI 覆盤日報",
+                        stage=f"使用 {model_name} 產出唯讀風控覆盤",
+                        target_tab="quant",
+                        progress_pct=40,
+                    ) as cq_handle:
+                        await _invoke_quant_ollama()
+                        cq_handle.update(progress_pct=95, stage="日報撰寫完成")
+                else:
+                    await _invoke_quant_ollama()
             except Exception as e:
                 logger.info(f"[QuantDigest] Xavier Ollama 未回應 (可能夜間休眠中)，自動啟用保底覆盤模板: {e}")
 
