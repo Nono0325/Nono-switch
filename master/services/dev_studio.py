@@ -296,21 +296,15 @@ class DevStudioService:
     # LLM Code Generation (Xavier Local Ollama + Optional Cloud OpenAI-Compat)
     # ------------------------------------------------------------------
     def _build_initial_prompt(self, user_prompt: str, template: str, slug: str) -> str:
-        tpl_desc = (PROJECT_TEMPLATES.get(template) or PROJECT_TEMPLATES["python_cli"])["desc"]
         return (
-            "你是資深軟體工程師，請嚴格依照以下格式輸出可直接執行的完整專案程式碼與單元測試。\n"
-            "【安全鐵律】絕對禁止使用 eval、exec、compile、os.system、subprocess(shell=True)、pickle.loads 或硬編碼任何密碼/Token。\n"
-            "【測試鐵律】必須只使用 Python 標準庫 (unittest) 撰寫至少 3 個有效單元測試於 tests/test_app.py，確保執行 `python -m unittest discover -s . -p test_*.py` 100% 通過。\n"
-            f"【專案代號】{slug}\n"
-            f"【專案模板】{template} ({tpl_desc})\n"
-            f"【使用者自然語言需求】\n{user_prompt}\n\n"
-            "【輸出格式要求】請嚴格使用以下多檔分隔格式輸出（不要加多餘廢話），必須包含 app.py、tests/test_app.py 與 README.md：\n"
-            "=== FILE: app.py ===\n"
-            "<完整 Python 程式碼>\n"
-            "=== FILE: tests/test_app.py ===\n"
-            "<完整 unittest 測試程式碼，開頭 import app>\n"
-            "=== FILE: README.md ===\n"
-            "<繁體中文使用說明>\n"
+            "請輸出極簡、可直接執行的完整 Python 專案程式碼與單元測試(勿寫廢話或冗長註解)。\n"
+            "規則：1.嚴禁使用 eval/exec/os.system/subprocess(shell=True)/硬編碼密碼。"
+            "2.tests/test_app.py 只用標準庫 unittest 並 import app，寫 3 個測試。\n"
+            f"專案:{slug} | 需求:{user_prompt}\n"
+            "嚴格依下方格式輸出 3 個檔案：\n"
+            "=== FILE: app.py ===\n<Python主程式>\n"
+            "=== FILE: tests/test_app.py ===\n<unittest測試>\n"
+            "=== FILE: README.md ===\n<簡短繁中說明>\n"
         )
 
     def _build_fix_prompt(self, user_prompt: str, files: Dict[str, str], sec_report: Dict[str, Any], test_report: Dict[str, Any]) -> str:
@@ -359,7 +353,7 @@ class DevStudioService:
         xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
         chosen_model = model or self.public_cfg.get("ollama_model", "qwen2.5:7b")
 
-        async with httpx.AsyncClient(timeout=180.0) as client:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0)) as client:
             tags_r = await client.get(f"http://{xavier_ip}:11435/api/tags", timeout=5.0)
             tags_r.raise_for_status()
             avail = [m.get("name") for m in (tags_r.json().get("models") or []) if m.get("name")]
@@ -374,7 +368,7 @@ class DevStudioService:
                     "model": chosen_model,
                     "prompt": prompt,
                     "stream": False,
-                    "options": {"temperature": 0.2, "num_predict": 1600, "num_ctx": 4096},
+                    "options": {"temperature": 0.15, "num_predict": 850, "num_ctx": 2048},
                 },
             )
             gen_r.raise_for_status()
@@ -535,9 +529,10 @@ class DevStudioService:
             return job
 
         except Exception as e:
-            logger.error(f"[DevStudio] 任務 {job['job_id']} 執行異常: {e}")
+            err_msg = f"{type(e).__name__}: {e}" if str(e) else type(e).__name__
+            logger.error(f"[DevStudio] 任務 {job['job_id']} 執行異常: {err_msg}")
             job["status"] = "failed"
-            log(f"❌ 任務執行異常: {e}")
+            log(f"❌ 任務執行異常: {err_msg}")
             self._save_job(job)
             return job
 
