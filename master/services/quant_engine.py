@@ -1200,16 +1200,22 @@ class QuantTradingEngine:
         xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
         xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
 
+        pos_brief = "; ".join(
+            f"{p['inst_id']} 成本{p['entry']:.2f} 現價{p['mark']:.2f} 止損{p['stop_loss']:.2f} 盈虧{p['unrealized_pnl']:+.2f}U"
+            for p in (ctx.get("positions") or [])
+        ) or "全額空倉"
+        mkt_brief = "; ".join(
+            f"{m['inst_id']}={m['last']}({m['change_24h_pct']:+.1f}%,{m['regime']})"
+            for m in (ctx.get("markets") or [])
+        )
         prompt = (
-            "你是 Rack Master 機櫃內的【唯讀量化風控覆盤助理】(無任何下單權限)。"
-            "請根據以下 OKX 模擬盤真實數據，用精煉、專業、客觀的**繁體中文 Markdown**撰寫今日量化覆盤日報（約 250~380 字），"
-            "必須包含四個小節標題：\n"
-            "### 📊 1. 今日模擬績效總結\n"
-            "### 🛡️ 2. 持倉止損與風控檢視\n"
-            "### 🧠 3. 自我學習影子擂台觀察\n"
-            "### 📌 4. 明日關注重點與風險提醒\n\n"
-            "不可編造不存在的數字，若表現平平或虧損請客觀指出原因。\n"
-            f"今日唯讀數據 JSON：\n{json.dumps(ctx, ensure_ascii=False)}"
+            "你是唯讀量化風控覆盤助理(無下單權)。請用精煉繁體中文(200字內)寫4點覆盤："
+            "1.績效總結 2.持倉止損檢視 3.影子擂台觀察 4.明日風險提醒。\n"
+            f"日期:{ctx['date']} 模式:{ctx['execution_mode']} 淨值:{ctx['equity_usdt']}U "
+            f"今日:{ctx['daily_pnl_usdt']:+.2f}U({ctx['daily_pnl_pct']:+.2f}%) 水位:{ctx['exposure_pct']}% 回撤:-{ctx['drawdown_pct']}%\n"
+            f"持倉:{pos_brief}\n行情:{mkt_brief}\n"
+            f"24h委託:{ctx['orders_24h_count']}筆 拒單:{ctx['rejected_24h_count']}筆 "
+            f"Champion:{ctx['champion_model']} Challenger:{ctx['challenger_model'] or '無'}"
         )
 
         summary_md = ""
@@ -1233,7 +1239,7 @@ class QuantTradingEngine:
                             "model": model_name,
                             "prompt": prompt,
                             "stream": False,
-                            "options": {"temperature": 0.3, "num_predict": 650},
+                            "options": {"temperature": 0.3, "num_predict": 300, "num_ctx": 1024},
                         },
                     )
                     if gen_r.status_code == 200:
