@@ -252,6 +252,42 @@ def run_all_tests():
                 r_ov.status_code == 200 and r_ov.json()["execution_mode"] == "paper" and r_live_block.status_code == 403,
                 f"overview={r_ov.status_code}, live_switch={r_live_block.status_code}",
             )
+
+            # 9. 每週自動喚醒排程設定 & 每日唯讀覆盤日報生成測試
+            r_sched = client.post("/api/quant/schedules", json={
+                "weekly_train_enabled": True,
+                "weekly_train_weekday": 6,
+                "weekly_train_time": "03:00",
+                "auto_wake_xavier": True,
+                "auto_sleep_xavier_after": True,
+                "daily_digest_enabled": True,
+                "daily_digest_time": "21:30",
+            }, headers=hdr)
+            check(
+                "每週 Xavier 自動喚醒訓練與每日覆盤排程設定保存",
+                r_sched.status_code == 200 and r_sched.json()["schedules"]["weekly_train_time"] == "03:00",
+                f"status={r_sched.status_code}",
+            )
+
+            import datetime as _dt
+            # 測試排程匹配：週日 03:00 僅觸發一次 (防同一天重複觸發)
+            async def _check_sched_and_digest():
+                sun_0300 = _dt.datetime(2026, 12, 6, 3, 0, 0)  # Sunday
+                res1 = await listener.quant.check_schedules(now_dt=sun_0300)
+                res2 = await listener.quant.check_schedules(now_dt=sun_0300)
+                digest = await listener.quant.generate_daily_digest(push_alert=False, force_fallback=True)
+                digests = listener.quant.list_daily_digests(5)
+                return res1, res2, digest, digests
+
+            s1, s2, dig, dig_list = asyncio.run(_check_sched_and_digest())
+            check(
+                "每週排程準時觸發且防重覆執行 + 唯讀每日覆盤日報寫入 SQLite",
+                ("weekly_train" in s1["triggered"])
+                and (len(s2["triggered"]) == 0)
+                and ("今日模擬績效總結" in dig["summary_md"])
+                and len(dig_list) >= 1,
+                f"first={s1['triggered']}, second={s2['triggered']}, digests={len(dig_list)}",
+            )
         finally:
             shutil.rmtree(tmp_api_dir, ignore_errors=True)
     finally:

@@ -239,6 +239,133 @@
       </div>
     </div>
 
+    <!-- 4.5 ⏰ 每週自動喚醒 Xavier 定期自我學習排程 & 🦞 OpenClaw 每日量化覆盤日報 -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <!-- 左側：每週自動喚醒 Xavier 定期學習排程 -->
+      <div class="bg-rack-panel border border-sky-500/30 rounded-2xl p-4 sm:p-5 space-y-3.5">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold text-sky-200">⏰ 每週自動喚醒 Jetson Xavier 自我學習排程</h3>
+            <p class="text-[11px] text-slate-400">休眠中自動發送 WoL + GPIO 喚醒訓練，完畢後自動送回夜間省電</p>
+          </div>
+          <label class="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+            <input type="checkbox" v-model="schedForm.weekly_train_enabled" class="accent-sky-500 w-4 h-4" />
+            <span :class="schedForm.weekly_train_enabled ? 'text-emerald-300' : 'text-slate-400'">
+              {{ schedForm.weekly_train_enabled ? '已啟用' : '已關閉' }}
+            </span>
+          </label>
+        </div>
+
+        <div class="grid grid-cols-3 gap-2.5 text-xs">
+          <label class="space-y-1">
+            <span class="text-slate-400">執行週期</span>
+            <select v-model.number="schedForm.weekly_train_weekday" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-slate-200 outline-none">
+              <option :value="6">每週日</option>
+              <option :value="5">每週六</option>
+              <option :value="0">每週一</option>
+              <option :value="2">每週三</option>
+              <option :value="4">每週五</option>
+              <option :value="-1">每天凌晨</option>
+            </select>
+          </label>
+          <label class="space-y-1">
+            <span class="text-slate-400">執行時間</span>
+            <input v-model="schedForm.weekly_train_time" type="time"
+              class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-slate-200 outline-none font-mono" />
+          </label>
+          <label class="space-y-1">
+            <span class="text-slate-400">歷史 K 線數</span>
+            <select v-model.number="schedForm.weekly_train_bars" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2 py-2 text-slate-200 outline-none font-mono">
+              <option :value="300">300 根 (~3天)</option>
+              <option :value="400">400 根 (~4天)</option>
+              <option :value="600">600 根 (~6天)</option>
+              <option :value="900">900 根 (~9天)</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="space-y-1.5 text-xs text-slate-300 bg-slate-900/70 border border-slate-800 rounded-xl p-3">
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" v-model="schedForm.auto_wake_xavier" class="accent-amber-400 w-3.5 h-3.5" />
+            <span>☀️ 排程啟動前若 Jetson Xavier 處於休眠，自動透過 WoL + GPIO 喚醒</span>
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" v-model="schedForm.auto_sleep_xavier_after" class="accent-indigo-400 w-3.5 h-3.5" />
+            <span>🌙 自我學習完畢並推送模型後，自動將 Xavier 送回夜間休眠省電</span>
+          </label>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+          <span class="text-[11px] font-mono text-slate-400">
+            上次排程訓練：{{ overview.schedules?.last_scheduled_train_date || '尚未執行 (等待排程)' }}
+          </span>
+          <button @click="saveSchedules" :disabled="busy"
+            class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold transition">
+            💾 儲存排程與日報設定
+          </button>
+        </div>
+      </div>
+
+      <!-- 右側：OpenClaw / Ollama 每日量化覆盤日報 -->
+      <div class="bg-rack-panel border border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-3.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <h3 class="text-sm font-bold text-amber-200">🦞 OpenClaw / Ollama 每日量化覆盤日報</h3>
+            <p class="text-[11px] text-slate-400">嚴格唯讀權限 (零下單權) · 每日定時總結淨值、止損距離與影子模型表現</p>
+          </div>
+          <label class="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+            <input type="checkbox" v-model="schedForm.daily_digest_enabled" class="accent-amber-400 w-4 h-4" />
+            <span :class="schedForm.daily_digest_enabled ? 'text-emerald-300' : 'text-slate-400'">
+              {{ schedForm.daily_digest_enabled ? '每日自動' : '僅手動' }}
+            </span>
+          </label>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <input v-model="schedForm.daily_digest_time" type="time"
+            class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-200 outline-none font-mono" />
+          <select v-model="schedForm.digest_model" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-200 outline-none font-mono">
+            <option value="qwen2.5:1.5b">Qwen2.5 1.5B (極速)</option>
+            <option value="qwen2.5:7b">Qwen2.5 7B (深度)</option>
+          </select>
+          <button @click="generateDigestNow" :disabled="digestBusy || busy"
+            class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold transition">
+            {{ digestBusy ? '⏳ AI 撰寫覆盤中...' : '📝 立即生成覆盤日報' }}
+          </button>
+          <a :href="overview.schedules?.openclaw_url || 'http://192.168.50.229:18789'" target="_blank"
+            class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-200 font-semibold transition">
+            🦞 開啟 OpenClaw ↗
+          </a>
+        </div>
+
+        <div v-if="activeDigest" class="bg-slate-950/85 border border-slate-800 rounded-xl p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2 text-[11px]">
+            <span class="font-bold text-amber-300 truncate">{{ activeDigest.title }}</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 font-mono text-[10px]">
+                {{ activeDigest.engine === 'openclaw_ollama' ? 'AI ' + activeDigest.model_name : '休眠保底引擎' }}
+              </span>
+              <button @click="copyDigestForOpenClaw" class="px-2 py-0.5 rounded bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 text-[10px]">
+                📋 複製去問 OpenClaw
+              </button>
+            </div>
+          </div>
+          <pre class="text-xs text-slate-200 whitespace-pre-wrap font-sans leading-relaxed max-h-44 overflow-y-auto pr-1">{{ activeDigest.summary_md }}</pre>
+          <div v-if="(overview.digests || []).length > 1" class="flex items-center gap-1.5 pt-1 border-t border-slate-800/80 overflow-x-auto">
+            <span class="text-[10px] text-slate-500 shrink-0">歷史日報:</span>
+            <button v-for="(d, idx) in (overview.digests || []).slice(0, 5)" :key="d.id" @click="selectedDigestIdx = idx"
+              class="px-2 py-0.5 rounded text-[10px] font-mono shrink-0"
+              :class="selectedDigestIdx === idx ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40' : 'bg-slate-900 text-slate-400'">
+              {{ d.date_str }}
+            </button>
+          </div>
+        </div>
+        <div v-else class="py-7 text-center text-xs text-slate-500 bg-slate-950/60 border border-slate-800/80 rounded-xl">
+          尚無覆盤日報紀錄，點擊「📝 立即生成覆盤日報」即可由機櫃 AI 為您撰寫今日績效與風控覆盤！
+        </div>
+      </div>
+    </div>
+
     <!-- 5. 權益曲線 + 當前持倉 (附強制止損價) -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3">
@@ -431,6 +558,8 @@ const emit = defineEmits(['toast'])
 
 const overview = ref({})
 const busy = ref(false)
+const digestBusy = ref(false)
+const selectedDigestIdx = ref(0)
 let pollTimer = null
 
 const form = reactive({
@@ -441,6 +570,23 @@ const form = reactive({
   api_key: '',
   secret_key: '',
   passphrase: ''
+})
+
+const schedForm = reactive({
+  weekly_train_enabled: true,
+  weekly_train_weekday: 6,
+  weekly_train_time: '03:00',
+  weekly_train_bars: 400,
+  auto_wake_xavier: true,
+  auto_sleep_xavier_after: true,
+  daily_digest_enabled: true,
+  daily_digest_time: '21:30',
+  digest_model: 'qwen2.5:1.5b'
+})
+
+const activeDigest = computed(() => {
+  const list = overview.value.digests || []
+  return list[selectedDigestIdx.value] || list[0] || null
 })
 
 const pf = computed(() => overview.value.portfolio || {})
@@ -534,6 +680,61 @@ function syncFormFromOverview(data) {
   if (!form.api_key) form.api_key = masked.api_key || ''
   if (!form.secret_key) form.secret_key = masked.secret_key || ''
   if (!form.passphrase) form.passphrase = masked.passphrase || ''
+  const sc = data?.schedules || {}
+  if (sc.weekly_train_enabled !== undefined) schedForm.weekly_train_enabled = Boolean(sc.weekly_train_enabled)
+  if (sc.weekly_train_weekday !== undefined) schedForm.weekly_train_weekday = Number(sc.weekly_train_weekday)
+  if (sc.weekly_train_time) schedForm.weekly_train_time = sc.weekly_train_time
+  if (sc.weekly_train_bars) schedForm.weekly_train_bars = Number(sc.weekly_train_bars)
+  if (sc.auto_wake_xavier !== undefined) schedForm.auto_wake_xavier = Boolean(sc.auto_wake_xavier)
+  if (sc.auto_sleep_xavier_after !== undefined) schedForm.auto_sleep_xavier_after = Boolean(sc.auto_sleep_xavier_after)
+  if (sc.daily_digest_enabled !== undefined) schedForm.daily_digest_enabled = Boolean(sc.daily_digest_enabled)
+  if (sc.daily_digest_time) schedForm.daily_digest_time = sc.daily_digest_time
+  if (sc.digest_model) schedForm.digest_model = sc.digest_model
+}
+
+async function saveSchedules() {
+  busy.value = true
+  try {
+    const res = await apiFetch('/api/quant/schedules', {
+      method: 'POST',
+      body: { ...schedForm }
+    })
+    overview.value = res.overview || overview.value
+    emit('toast', '✓ 已儲存每週 Xavier 自動喚醒訓練與每日覆盤日報排程')
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function generateDigestNow() {
+  digestBusy.value = true
+  try {
+    const res = await apiFetch('/api/quant/digest/generate', {
+      method: 'POST',
+      body: { push_alert: true, model: schedForm.digest_model }
+    })
+    overview.value = res.overview || overview.value
+    selectedDigestIdx.value = 0
+    const eng = res.digest?.engine === 'openclaw_ollama' ? `AI (${res.digest.model_name})` : '休眠保底模板'
+    emit('toast', `✓ 已透過 ${eng} 生成今日量化覆盤日報並記錄！`)
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    digestBusy.value = false
+  }
+}
+
+async function copyDigestForOpenClaw() {
+  if (!activeDigest.value) return
+  const text = `請幫我針對以下今日 OKX 量化模擬覆盤日報做更深入的風險檢討（僅提供分析建議，不執行下單）：\n\n${activeDigest.value.summary_md}`
+  try {
+    await navigator.clipboard.writeText(text)
+    emit('toast', '📋 已複製覆盤日報，請直接貼入 OpenClaw 對話框深度追問！')
+  } catch {
+    emit('toast', '已備妥覆盤內容，可開啟 OpenClaw 視窗進行討論')
+  }
 }
 
 async function fetchOverview(initForm = false) {

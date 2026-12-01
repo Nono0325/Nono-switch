@@ -46,11 +46,12 @@ PAPER_SLIPPAGE_BPS = 3.0  # 本地模擬額外保守滑價 3 bps
 
 
 class QuantTradingEngine:
-    """機櫃 24/7 量化模擬執行引擎 + 影子模型擂台 + Xavier 自我學習調度器"""
+    """機櫃 24/7 量化模擬執行引擎 + 影子模型擂台 + Xavier 自動喚醒自我學習 + AI 每日覆盤日報"""
 
-    def __init__(self, db: DatabaseManager, alert_service=None, repo_root: str = ""):
+    def __init__(self, db: DatabaseManager, alert_service=None, night_mode_service=None, repo_root: str = ""):
         self.db = db
         self.alerts = alert_service
+        self.night_mode = night_mode_service
         self.repo_root = repo_root
 
         self._lock = asyncio.Lock()
@@ -107,6 +108,20 @@ class QuantTradingEngine:
             "kill_switch_active": False,
             "kill_switch_reason": "",
             "auto_promote_challenger": False,  # 預設半自動：達標通知管理員一鍵確認晉升
+            # 每週自動喚醒 Jetson AGX Xavier 自我學習排程
+            "weekly_train_enabled": True,
+            "weekly_train_weekday": 6,         # 0=週一..6=週日 (-1=每日)
+            "weekly_train_time": "03:00",
+            "weekly_train_bars": 400,
+            "auto_wake_xavier": True,
+            "auto_sleep_xavier_after": True,
+            "last_scheduled_train_date": "",
+            # OpenClaw / Ollama 每日量化覆盤日報排程 (嚴格唯讀，無下單權限)
+            "daily_digest_enabled": True,
+            "daily_digest_time": "21:30",
+            "digest_model": "qwen2.5:1.5b",
+            "openclaw_url": "http://192.168.50.229:18789",
+            "last_scheduled_digest_date": "",
             "risk_config": dict(DEFAULT_RISK_CONFIG),
         }
 
@@ -385,6 +400,7 @@ class QuantTradingEngine:
             try:
                 if self.public_cfg.get("enabled", True):
                     await self.run_tick()
+                    await self.check_schedules()
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -392,6 +408,44 @@ class QuantTradingEngine:
                 logger.warning(f"[QuantEngine] 輪詢異常: {e}")
             interval = max(10, int(self.public_cfg.get("poll_interval_secs", 30)))
             await asyncio.sleep(interval)
+
+    async def check_schedules(self, now_dt: Optional[datetime.datetime] = None) -> Dict[str, Any]:
+        """檢查每週自動喚醒 Xavier 訓練排程 & 每日 AI 量化覆盤日報排程"""
+        now = now_dt or datetime.datetime.now()
+        today_str = now.strftime("%Y-%m-%d")
+        hhmm = now.strftime("%H:%M")
+        weekday = now.weekday()  # 0=Mon .. 6=Sun
+        triggered = []
+
+        # 1. 每週自動喚醒 Jetson AGX Xavier 定期自我學習
+        if self.public_cfg.get("weekly_train_enabled", False):
+            target_wd = int(self.public_cfg.get("weekly_train_weekday", 6))
+            target_hm = str(self.public_cfg.get("weekly_train_time", "03:00")).strip()
+            day_match = (target_wd == -1) or (weekday == target_wd)
+            if day_match and hhmm == target_hm and self.public_cfg.get("last_scheduled_train_date") != today_str:
+                self.public_cfg["last_scheduled_train_date"] = today_str
+                self._save_config()
+                logger.info(f"[QuantSchedule] 觸發每週定期自我學習 ({today_str} {hhmm})，準備自動喚醒 Jetson Xavier...")
+                await self.trigger_xavier_training(
+                    lookback_bars=int(self.public_cfg.get("weekly_train_bars", 400)),
+                    node_id="jetson_agx",
+                    auto_wake=bool(self.public_cfg.get("auto_wake_xavier", True)),
+                    sleep_after=bool(self.public_cfg.get("auto_sleep_xavier_after", True)),
+                    triggered_by="weekly_schedule",
+                )
+                triggered.append("weekly_train")
+
+        # 2. 每日 OpenClaw / Ollama AI 量化覆盤日報
+        if self.public_cfg.get("daily_digest_enabled", False):
+            digest_hm = str(self.public_cfg.get("daily_digest_time", "21:30")).strip()
+            if hhmm == digest_hm and self.public_cfg.get("last_scheduled_digest_date") != today_str:
+                self.public_cfg["last_scheduled_digest_date"] = today_str
+                self._save_config()
+                logger.info(f"[QuantSchedule] 觸發每日 AI 量化覆盤日報 ({today_str} {hhmm})...")
+                asyncio.create_task(self.generate_daily_digest(push_alert=True))
+                triggered.append("daily_digest")
+
+        return {"checked_at": f"{today_str} {hhmm}", "triggered": triggered}
 
     async def run_tick(self, mock_candles_by_symbol: Optional[Dict[str, List[Dict[str, float]]]] = None) -> Dict[str, Any]:
         """執行單輪行情更新、硬止損監控、熔斷檢查、Champion 決策與 Challenger 影子同步"""
@@ -850,9 +904,31 @@ class QuantTradingEngine:
                         raise LiveTradingLockedError("實盤模式已物理鎖定！尚未通過門檻：" + "、".join(failed_labels))
                 self.public_cfg["execution_mode"] = req_mode
 
-            for bool_key in ("enabled", "auto_trade", "auto_promote_challenger"):
+            for bool_key in (
+                "enabled",
+                "auto_trade",
+                "auto_promote_challenger",
+                "weekly_train_enabled",
+                "auto_wake_xavier",
+                "auto_sleep_xavier_after",
+                "daily_digest_enabled",
+            ):
                 if bool_key in payload:
                     self.public_cfg[bool_key] = bool(payload[bool_key])
+
+            if "weekly_train_weekday" in payload:
+                wd = int(payload["weekly_train_weekday"])
+                self.public_cfg["weekly_train_weekday"] = wd if -1 <= wd <= 6 else 6
+            if "weekly_train_time" in payload and payload["weekly_train_time"]:
+                self.public_cfg["weekly_train_time"] = str(payload["weekly_train_time"]).strip()[:5]
+            if "weekly_train_bars" in payload:
+                self.public_cfg["weekly_train_bars"] = max(150, min(1200, int(payload["weekly_train_bars"])))
+            if "daily_digest_time" in payload and payload["daily_digest_time"]:
+                self.public_cfg["daily_digest_time"] = str(payload["daily_digest_time"]).strip()[:5]
+            if "digest_model" in payload and payload["digest_model"]:
+                self.public_cfg["digest_model"] = str(payload["digest_model"]).strip()
+            if "openclaw_url" in payload and payload["openclaw_url"]:
+                self.public_cfg["openclaw_url"] = str(payload["openclaw_url"]).strip()
 
             if "poll_interval_secs" in payload:
                 self.public_cfg["poll_interval_secs"] = max(10, min(300, int(payload["poll_interval_secs"])))
@@ -881,12 +957,22 @@ class QuantTradingEngine:
             raise
 
     # ------------------------------------------------------------------
-    # Remote Self-Learning Orchestration on Jetson AGX Xavier
+    # Remote Self-Learning Orchestration on Jetson AGX Xavier (with Auto-Wake/Sleep)
     # ------------------------------------------------------------------
-    async def trigger_xavier_training(self, lookback_bars: int = 400, node_id: str = "jetson_agx") -> Dict[str, Any]:
-        """在 Jetson AGX Xavier 上觸發一輪 Walk-Forward 自我學習與模型演化"""
+    async def trigger_xavier_training(
+        self,
+        lookback_bars: int = 400,
+        node_id: str = "jetson_agx",
+        auto_wake: Optional[bool] = None,
+        sleep_after: Optional[bool] = None,
+        triggered_by: str = "manual",
+    ) -> Dict[str, Any]:
+        """在 Jetson AGX Xavier 上觸發一輪 Walk-Forward 自我學習 (支援休眠自動喚醒與訓完自動休眠)"""
         if self.training_status.get("running"):
             return {"status": "already_running", "training": self.training_status}
+
+        eff_wake = bool(self.public_cfg.get("auto_wake_xavier", True)) if auto_wake is None else bool(auto_wake)
+        eff_sleep = bool(self.public_cfg.get("auto_sleep_xavier_after", True)) if sleep_after is None else bool(sleep_after)
 
         self.training_status.update({
             "running": True,
@@ -894,16 +980,53 @@ class QuantTradingEngine:
             "started_at": time.time(),
             "finished_at": 0.0,
             "status": "running",
-            "message": f"正在 {node_id} 同步 OKX 歷史 K 線並執行 Purged Walk-Forward 自我學習...",
+            "triggered_by": triggered_by,
+            "woke_node": False,
+            "slept_node_after": False,
+            "message": f"正在準備 {node_id} 執行 Purged Walk-Forward 自我學習 ({triggered_by})...",
             "logs": "",
         })
-        self._training_task = asyncio.create_task(self._run_training_job(lookback_bars=lookback_bars, node_id=node_id))
+        self._training_task = asyncio.create_task(
+            self._run_training_job(
+                lookback_bars=lookback_bars,
+                node_id=node_id,
+                auto_wake=eff_wake,
+                sleep_after=eff_sleep,
+                triggered_by=triggered_by,
+            )
+        )
         return {"status": "started", "training": self.training_status}
 
-    async def _run_training_job(self, lookback_bars: int = 400, node_id: str = "jetson_agx"):
+    async def _run_training_job(
+        self,
+        lookback_bars: int = 400,
+        node_id: str = "jetson_agx",
+        auto_wake: bool = True,
+        sleep_after: bool = True,
+        triggered_by: str = "manual",
+    ):
         loop = asyncio.get_running_loop()
+        woke_by_job = False
+        dev = self.db.get_device(node_id, include_secrets=True)
         try:
-            dev = self.db.get_device(node_id, include_secrets=True)
+            # 1. 若開啟自動喚醒且 Xavier 目前休眠中，自動透過 NightModeService (WoL + 安全 GPIO) 喚醒並等待上線
+            if auto_wake and self.night_mode and dev and dev.get("ip"):
+                awake = await self.night_mode.is_host_awake(dev["ip"], int(dev.get("port") or 9100))
+                if not awake:
+                    self.training_status["message"] = f"☀️ 偵測到 {node_id} 休眠中，正在發送 WoL + 安全 GPIO 喚醒並等待啟動..."
+                    self._record_risk_event("info", "xavier_auto_wake", "", f"定期自我學習自動喚醒 {node_id} ({dev['ip']})")
+                    await self.night_mode.wake_all(target_ids=[node_id])
+                    woke_by_job = True
+                    self.training_status["woke_node"] = True
+                    # 最多等待 90 秒讓 Jetson Xavier 從 S3/關機完全啟動
+                    for _ in range(18):
+                        await asyncio.sleep(5.0)
+                        if await self.night_mode.is_host_awake(dev["ip"], int(dev.get("port") or 9100)):
+                            break
+                    # 額外緩衝 3 秒確保 SSH 守護服務就緒
+                    await asyncio.sleep(3.0)
+
+            self.training_status["message"] = f"🧠 正在 {node_id} 同步 OKX 歷史 K 線並執行 Purged Walk-Forward 自我學習..."
             symbols_csv = ",".join(self.firewall.config.get("symbols") or DEFAULT_SYMBOL_WHITELIST)
             trainer_dir = os.path.join(self.repo_root, "agents", "quant_trainer") if self.repo_root else ""
 
@@ -937,7 +1060,7 @@ class QuantTradingEngine:
             })
             self._push_alert(
                 "🧠 量化自我學習完成 (新 Challenger 上場)",
-                f"節點: {result.get('trained_on', node_id)} | 模型: {reg['model_id']}\n樣本外回測: 報酬 {metrics.get('oos_return_pct', 0):+.2f}% / Sharpe {metrics.get('oos_sharpe', 0):.2f} / 回撤 {metrics.get('oos_max_dd_pct', 0):.2f}%\n已自動進入影子考場，絕不直接影響現役倉位。",
+                f"觸發來源: {triggered_by} | 節點: {result.get('trained_on', node_id)} | 模型: {reg['model_id']}\n樣本外回測: 報酬 {metrics.get('oos_return_pct', 0):+.2f}% / Sharpe {metrics.get('oos_sharpe', 0):.2f} / 回撤 {metrics.get('oos_max_dd_pct', 0):.2f}%\n已自動進入影子考場，絕不直接影響現役倉位。",
             )
         except Exception as e:
             logger.error(f"[QuantTrainer] 自我學習任務失敗: {e}")
@@ -947,6 +1070,232 @@ class QuantTradingEngine:
                 "status": "failed",
                 "message": f"自我學習任務失敗: {e}",
             })
+        finally:
+            # 2. 若本次是從休眠中自動喚醒 (或目前處於夜間省電模式) 且勾選訓完自動休眠 -> 安全送回休眠省電
+            if sleep_after and self.night_mode and dev and (woke_by_job or self.night_mode.active):
+                try:
+                    await self.night_mode.sleep_all(target_ids=[node_id])
+                    self.training_status["slept_node_after"] = True
+                    self.training_status["message"] += f"（已自動讓 {node_id} 恢復夜間休眠省電）"
+                    self._record_risk_event("info", "xavier_auto_sleep", "", f"自我學習結束，已自動將 {node_id} 送回夜間休眠省電")
+                except Exception as se:
+                    logger.warning(f"[QuantTrainer] 訓完自動休眠 {node_id} 失敗: {se}")
+
+    # ------------------------------------------------------------------
+    # OpenClaw / Ollama Daily AI Quant Review Digest (Strictly Read-Only!)
+    # ------------------------------------------------------------------
+    def _build_digest_context(self) -> Dict[str, Any]:
+        """組裝唯讀覆盤快照 (絕不含 API Key，亦不賦予 AI 任何下單或風控修改權限)"""
+        champ_pf = self._get_portfolio_state("champion")
+        arena = self._compute_arena_comparison()
+        day_start = float(self.public_cfg.get("champion_day_start_equity", champ_pf["equity_usdt"]) or 1.0)
+        daily_pnl = round(champ_pf["equity_usdt"] - day_start, 2)
+        daily_pnl_pct = round((daily_pnl / day_start) * 100.0, 2) if day_start > 0 else 0.0
+
+        since_24h = time.time() - 86400.0
+        with self.db._lock, self.db._connect() as conn:
+            orders_24h = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT inst_id, side, price, notional_usdt, status, pnl_usdt, reason FROM quant_orders WHERE ts >= ? AND role = 'champion' ORDER BY ts DESC LIMIT 15",
+                    (since_24h,),
+                ).fetchall()
+            ]
+            risk_24h = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT severity, event_type, inst_id, detail FROM quant_risk_events WHERE ts >= ? ORDER BY ts DESC LIMIT 10",
+                    (since_24h,),
+                ).fetchall()
+            ]
+
+        return {
+            "date": datetime.date.today().isoformat(),
+            "execution_mode": self.public_cfg.get("execution_mode", "paper"),
+            "equity_usdt": champ_pf["equity_usdt"],
+            "cash_usdt": champ_pf["cash_usdt"],
+            "daily_pnl_usdt": daily_pnl,
+            "daily_pnl_pct": daily_pnl_pct,
+            "total_return_pct": champ_pf["total_return_pct"],
+            "drawdown_pct": champ_pf["drawdown_pct"],
+            "exposure_pct": champ_pf["exposure_pct"],
+            "win_rate_pct": champ_pf["win_rate_pct"],
+            "closed_trades": champ_pf["closed_trades"],
+            "positions": [
+                {
+                    "inst_id": p["inst_id"],
+                    "qty": round(p["qty"], 6),
+                    "entry": p["avg_entry_px"],
+                    "mark": p["mark_px"],
+                    "stop_loss": p["stop_loss_px"],
+                    "take_profit": p["take_profit_px"],
+                    "unrealized_pnl": p["unrealized_pnl"],
+                    "unrealized_pnl_pct": p["unrealized_pnl_pct"],
+                }
+                for p in champ_pf["positions"].values()
+            ],
+            "markets": [
+                {
+                    "inst_id": m.get("inst_id"),
+                    "last": m.get("last"),
+                    "change_24h_pct": m.get("change_24h_pct"),
+                    "regime": (self.signal_cache.get(m.get("inst_id", "")) or {}).get("regime", "range"),
+                }
+                for m in self.market_cache.values()
+            ],
+            "orders_24h_count": len(orders_24h),
+            "rejected_24h_count": sum(1 for o in orders_24h if o.get("status") == "rejected"),
+            "recent_orders": orders_24h[:6],
+            "risk_events_24h": risk_24h[:5],
+            "champion_model": (arena.get("champion") or {}).get("model_id", "baseline_v1_0_0"),
+            "challenger_model": (arena.get("challenger") or {}).get("model_id", ""),
+            "challenger_note": arena.get("promotion_note", ""),
+            "kill_switch_active": self.firewall.kill_switch_active,
+        }
+
+    @staticmethod
+    def _build_rule_fallback_digest(ctx: Dict[str, Any]) -> str:
+        """當 Jetson Xavier 處於夜間休眠無法推論時，自動產出結構化繁體中文覆盤日報 (零失敗保底)"""
+        pos_lines = []
+        for p in ctx.get("positions") or []:
+            dist_sl = round(((p["mark"] - p["stop_loss"]) / p["mark"]) * 100.0, 2) if p["mark"] > 0 else 0.0
+            pos_lines.append(
+                f"- **{p['inst_id']}**：成本 `${p['entry']}` → 現價 `${p['mark']}`（浮動 `{p['unrealized_pnl']:+.2f} USDT / {p['unrealized_pnl_pct']:+.2f}%`），硬止損 `${p['stop_loss']}`（距止損安全緩衝 `{dist_sl}%`）"
+            )
+        pos_block = "\n".join(pos_lines) if pos_lines else "- 目前 100% 持有 USDT 安全空倉，無曝險持倉。"
+
+        mkt_lines = [
+            f"- {m['inst_id']}：`${m['last']}`（24h `{m['change_24h_pct']:+.2f}%` · 狀態 `{m['regime']}`）"
+            for m in (ctx.get("markets") or [])
+        ]
+        mkt_block = "\n".join(mkt_lines) if mkt_lines else "- 尚待下一輪行情同步。"
+
+        return (
+            f"### 📊 1. 今日模擬績效總結 ({ctx['date']})\n"
+            f"- 執行隔離模式：`{ctx['execution_mode'].upper()}`（實盤物理鎖定中，零真實資金風險）\n"
+            f"- 模擬總淨值：**{ctx['equity_usdt']:,.2f} USDT**（今日 `{ctx['daily_pnl_usdt']:+.2f} USDT / {ctx['daily_pnl_pct']:+.2f}%`，累計 `{ctx['total_return_pct']:+.2f}%`）\n"
+            f"- 當前倉位水位：`{ctx['exposure_pct']}%`（保留現金 `{ctx['cash_usdt']:,.2f} USDT`），目前最大回撤 `-{ctx['drawdown_pct']}%`。\n\n"
+            f"### 🛡️ 2. 持倉、止損安全距離與風控防火牆檢視\n"
+            f"{pos_block}\n"
+            f"- 近 24 小時委託：`{ctx['orders_24h_count']}` 筆（風控攔截拒單 `{ctx['rejected_24h_count']}` 筆），緊急急停：`{'已啟動' if ctx['kill_switch_active'] else '正常待命'}`。\n\n"
+            f"### 🧠 3. 自我學習模型擂台觀察\n"
+            f"- 現役 Champion：`{ctx['champion_model']}`\n"
+            f"- 影子考場 Challenger：`{ctx['challenger_model'] or '尚未部署'}`（{ctx['challenger_note']}）\n\n"
+            f"### 📌 4. 明日市場節奏與安全提醒\n"
+            f"{mkt_block}\n"
+            f"- 提醒：持續維持 1x 現貨與強制硬止損紀律，待模擬盤滿 14 天且回撤穩定低於 8% 再評估下一步。"
+        )
+
+    async def generate_daily_digest(
+        self,
+        push_alert: bool = True,
+        model_override: Optional[str] = None,
+        force_fallback: bool = False,
+    ) -> Dict[str, Any]:
+        """串接 OpenClaw / Jetson Xavier Ollama 生成唯讀每日量化覆盤日報並寫入 SQLite 歷史"""
+        import httpx
+
+        ctx = self._build_digest_context()
+        model_name = (model_override or self.public_cfg.get("digest_model") or "qwen2.5:1.5b").strip()
+        xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
+        xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
+
+        prompt = (
+            "你是 Rack Master 機櫃內的【唯讀量化風控覆盤助理】(無任何下單權限)。"
+            "請根據以下 OKX 模擬盤真實數據，用精煉、專業、客觀的**繁體中文 Markdown**撰寫今日量化覆盤日報（約 250~380 字），"
+            "必須包含四個小節標題：\n"
+            "### 📊 1. 今日模擬績效總結\n"
+            "### 🛡️ 2. 持倉止損與風控檢視\n"
+            "### 🧠 3. 自我學習影子擂台觀察\n"
+            "### 📌 4. 明日關注重點與風險提醒\n\n"
+            "不可編造不存在的數字，若表現平平或虧損請客觀指出原因。\n"
+            f"今日唯讀數據 JSON：\n{json.dumps(ctx, ensure_ascii=False)}"
+        )
+
+        summary_md = ""
+        engine_used = "rule_fallback"
+        used_model = "deterministic-summary"
+
+        if not force_fallback:
+            # 優先透過 Jetson AGX Xavier 上的 Ollama (與 OpenClaw 共用 Qwen2.5 模型算力) 生成自然語言覆盤
+            try:
+                async with httpx.AsyncClient(timeout=45.0) as client:
+                    # 確認模型清單，若指定模型不在則自動選第一個可用模型
+                    tags_r = await client.get(f"http://{xavier_ip}:11435/api/tags", timeout=3.0)
+                    if tags_r.status_code == 200:
+                        avail = [m.get("name") for m in (tags_r.json().get("models") or []) if m.get("name")]
+                        if avail and model_name not in avail:
+                            model_name = avail[0]
+
+                    gen_r = await client.post(
+                        f"http://{xavier_ip}:11435/api/generate",
+                        json={
+                            "model": model_name,
+                            "prompt": prompt,
+                            "stream": False,
+                            "options": {"temperature": 0.3, "num_predict": 650},
+                        },
+                    )
+                    if gen_r.status_code == 200:
+                        text = (gen_r.json().get("response") or "").strip()
+                        if len(text) >= 40:
+                            summary_md = text
+                            engine_used = "openclaw_ollama"
+                            used_model = model_name
+            except Exception as e:
+                logger.info(f"[QuantDigest] Xavier Ollama 未回應 (可能夜間休眠中)，自動啟用保底覆盤模板: {e}")
+
+        if not summary_md:
+            summary_md = self._build_rule_fallback_digest(ctx)
+
+        now = time.time()
+        date_str = ctx["date"]
+        title = f"📝 {date_str} OKX 量化模擬覆盤日報 ({ctx['daily_pnl_pct']:+.2f}%)"
+        pushed = 0
+
+        if push_alert:
+            preview = summary_md[:700] + ("\n...(詳見 Rack Master 儀表板)" if len(summary_md) > 700 else "")
+            self._push_alert(title, f"引擎: {engine_used} ({used_model})\n\n{preview}")
+            pushed = 1
+
+        with self.db._lock, self.db._connect() as conn:
+            cur = conn.execute(
+                """INSERT INTO quant_daily_digests (date_str, ts, engine, model_name, title, summary_md, metrics_json, pushed)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (date_str, now, engine_used, used_model, title, summary_md, json.dumps(ctx, ensure_ascii=False), pushed),
+            )
+            digest_id = cur.lastrowid
+            # 僅保留最近 30 篇覆盤日報
+            conn.execute(
+                "DELETE FROM quant_daily_digests WHERE id NOT IN (SELECT id FROM quant_daily_digests ORDER BY ts DESC LIMIT 30)"
+            )
+
+        return {
+            "id": digest_id,
+            "date_str": date_str,
+            "ts": now,
+            "engine": engine_used,
+            "model_name": used_model,
+            "title": title,
+            "summary_md": summary_md,
+            "metrics": ctx,
+            "pushed": bool(pushed),
+            "openclaw_url": self.public_cfg.get("openclaw_url", "http://192.168.50.229:18789"),
+        }
+
+    def list_daily_digests(self, limit: int = 10) -> List[Dict[str, Any]]:
+        with self.db._lock, self.db._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM quant_daily_digests ORDER BY ts DESC LIMIT ?",
+                (max(1, min(30, int(limit))),),
+            ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["metrics"] = json.loads(d.pop("metrics_json", "{}") or "{}")
+                d["pushed"] = bool(d.get("pushed"))
+                out.append(d)
+            return out
 
     def _execute_remote_xavier_trainer(self, dev: Dict[str, Any], local_trainer_dir: str, symbols_csv: str, lookback_bars: int) -> Dict[str, Any]:
         ssh = paramiko.SSHClient()
@@ -1110,6 +1459,21 @@ class QuantTradingEngine:
             "arena": self._compute_arena_comparison(),
             "models": self.list_models(),
             "training": self.training_status,
+            "schedules": {
+                "weekly_train_enabled": bool(self.public_cfg.get("weekly_train_enabled", True)),
+                "weekly_train_weekday": int(self.public_cfg.get("weekly_train_weekday", 6)),
+                "weekly_train_time": str(self.public_cfg.get("weekly_train_time", "03:00")),
+                "weekly_train_bars": int(self.public_cfg.get("weekly_train_bars", 400)),
+                "auto_wake_xavier": bool(self.public_cfg.get("auto_wake_xavier", True)),
+                "auto_sleep_xavier_after": bool(self.public_cfg.get("auto_sleep_xavier_after", True)),
+                "last_scheduled_train_date": str(self.public_cfg.get("last_scheduled_train_date", "")),
+                "daily_digest_enabled": bool(self.public_cfg.get("daily_digest_enabled", True)),
+                "daily_digest_time": str(self.public_cfg.get("daily_digest_time", "21:30")),
+                "digest_model": str(self.public_cfg.get("digest_model", "qwen2.5:1.5b")),
+                "openclaw_url": str(self.public_cfg.get("openclaw_url", "http://192.168.50.229:18789")),
+                "last_scheduled_digest_date": str(self.public_cfg.get("last_scheduled_digest_date", "")),
+            },
+            "digests": self.list_daily_digests(8),
             "equity_curve": eq_rows,
             "orders": orders,
             "risk_events": risk_events,

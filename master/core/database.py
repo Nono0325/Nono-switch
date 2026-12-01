@@ -243,6 +243,19 @@ class DatabaseManager:
                     detail TEXT NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_quant_risk_ts ON quant_risk_events(ts DESC);
+
+                CREATE TABLE IF NOT EXISTS quant_daily_digests (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    date_str TEXT NOT NULL,
+                    ts REAL NOT NULL,
+                    engine TEXT NOT NULL DEFAULT 'ollama',
+                    model_name TEXT DEFAULT '',
+                    title TEXT NOT NULL,
+                    summary_md TEXT NOT NULL,
+                    metrics_json TEXT DEFAULT '{}',
+                    pushed INTEGER DEFAULT 0
+                );
+                CREATE INDEX IF NOT EXISTS idx_quant_digest_ts ON quant_daily_digests(ts DESC);
                 """
             )
             # Ensure default rack exists

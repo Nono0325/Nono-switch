@@ -64,7 +64,12 @@ class RackListener:
         self.energy = EnergyAnalyticsService(self.db)
         self.alerts = AlertService(self.db, ha_service=self.ha)
         self.ota = OTAManager(self.db, repo_root=REPO_ROOT)
-        self.quant = QuantTradingEngine(self.db, alert_service=self.alerts, repo_root=REPO_ROOT)
+        self.quant = QuantTradingEngine(
+            self.db,
+            alert_service=self.alerts,
+            night_mode_service=self.night_mode,
+            repo_root=REPO_ROOT,
+        )
 
         self._running = False
         self._tasks = []

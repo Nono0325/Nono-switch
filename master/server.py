@@ -671,7 +671,38 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         payload = payload or {}
         bars = int(payload.get("lookback_bars", 400))
         node_id = str(payload.get("node_id", "jetson_agx"))
-        return await listener.quant.trigger_xavier_training(lookback_bars=bars, node_id=node_id)
+        auto_wake = payload.get("auto_wake")
+        sleep_after = payload.get("sleep_after")
+        return await listener.quant.trigger_xavier_training(
+            lookback_bars=bars,
+            node_id=node_id,
+            auto_wake=auto_wake,
+            sleep_after=sleep_after,
+            triggered_by="manual",
+        )
+
+    @app.post("/api/quant/schedules")
+    async def update_quant_schedules(payload: dict):
+        try:
+            ov = await listener.quant.update_settings(payload or {})
+            return {"status": "saved", "schedules": ov.get("schedules"), "overview": ov}
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"儲存量化排程失敗: {e}")
+
+    @app.post("/api/quant/digest/generate")
+    async def generate_quant_daily_digest(payload: dict = None):
+        payload = payload or {}
+        push_alert = bool(payload.get("push_alert", True))
+        model_override = payload.get("model")
+        try:
+            digest = await listener.quant.generate_daily_digest(push_alert=push_alert, model_override=model_override)
+            return {"status": "ok", "digest": digest, "overview": listener.quant.get_overview()}
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"生成量化覆盤日報失敗: {e}")
+
+    @app.get("/api/quant/digests")
+    def list_quant_daily_digests(limit: int = Query(10)):
+        return {"digests": listener.quant.list_daily_digests(limit=limit)}
 
     @app.post("/api/quant/models/register")
     def register_quant_challenger(payload: dict):
