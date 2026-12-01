@@ -204,7 +204,13 @@
             <!-- 核心硬體遙測列 (極簡等寬數字) -->
             <div class="grid gap-2.5" :class="node.gpu_util !== undefined ? 'grid-cols-4' : 'grid-cols-3'">
               <div v-if="node.gpu_util !== undefined" class="rm-inset px-3 py-2.5">
-                <div class="text-[10px] rm-text-muted">GPU</div>
+                <div class="flex items-center justify-between gap-1">
+                  <span class="text-[10px] rm-text-muted">GPU</span>
+                  <span v-if="node.gpu_vram_gb > 0" class="text-[10px] font-mono tabular-nums text-emerald-500 truncate"
+                    :title="(node.gpu_models || []).join(', ')">
+                    VRAM {{ node.gpu_vram_gb }}G
+                  </span>
+                </div>
                 <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ node.gpu_util }}%</div>
               </div>
               <div class="rm-inset px-3 py-2.5">

@@ -587,6 +587,90 @@ def read_sysfs_fan_percent():
                 pass
     return 0
 
+def read_sysfs_power_watts():
+    """直接從 Jetson INA3221 電源監測晶片 (hwmon / i2c) 讀取即時整板硬體功耗 (Watts)"""
+    total_mw = 0.0
+    # 1. JetPack 5 / L4T R35 標準 hwmon ina3221 (in{1,2,3}_input mV * curr{1,2,3}_input mA / 1000)
+    hwmon_base = "/sys/class/hwmon"
+    if os.path.isdir(hwmon_base):
+        try:
+            for entry in sorted(os.listdir(hwmon_base)):
+                hdir = os.path.join(hwmon_base, entry)
+                name_p = os.path.join(hdir, "name")
+                if not os.path.exists(name_p):
+                    continue
+                try:
+                    with open(name_p, "r", encoding="utf-8", errors="ignore") as f:
+                        hname = f.read().strip().lower()
+                except Exception:
+                    continue
+                if "ina3221" not in hname:
+                    continue
+                for ch in (1, 2, 3):
+                    vp = os.path.join(hdir, f"in{ch}_input")
+                    cp = os.path.join(hdir, f"curr{ch}_input")
+                    if os.path.exists(vp) and os.path.exists(cp):
+                        try:
+                            with open(vp, "r") as fv, open(cp, "r") as fc:
+                                mv = float(fv.read().strip())
+                                ma = float(fc.read().strip())
+                                if mv > 0 and ma >= 0:
+                                    total_mw += (mv * ma) / 1000.0
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+    if total_mw > 0:
+        return round(total_mw / 1000.0, 1)
+
+    # 2. JetPack 4 / L4T R32 傳統 in_power*_input (直接以 mW 表示)
+    for base in ("/sys/bus/i2c/drivers/ina3221x", "/sys/devices/3160000.i2c/i2c-0"):
+        if not os.path.isdir(base):
+            continue
+        try:
+            for root_dir, _, files in os.walk(base):
+                for fn in files:
+                    if fn.startswith("in_power") and fn.endswith("_input"):
+                        try:
+                            with open(os.path.join(root_dir, fn), "r") as f:
+                                total_mw += float(f.read().strip())
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+    return round(total_mw / 1000.0, 1) if total_mw > 0 else 0.0
+
+
+_ollama_vram_cache = {"gb": 0.0, "models": [], "ts": 0.0}
+
+def read_ollama_vram_metrics():
+    """輕量查詢本機 Ollama /api/ps (3 秒快取)，回報常駐 GPU 顯存大小 (GB) 與模型清單"""
+    now = time.time()
+    if now - _ollama_vram_cache["ts"] < 3.0:
+        return _ollama_vram_cache["gb"], list(_ollama_vram_cache["models"])
+    import urllib.request
+    vram_bytes = 0
+    models = []
+    for port in (11435, 11434):
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/api/ps", headers={"User-Agent": "RackAgent/3.0"})
+            with urllib.request.urlopen(req, timeout=0.6) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+                for m in (payload.get("models") or []):
+                    sv = int(m.get("size_vram") or 0)
+                    vram_bytes += sv
+                    if sv > 0 and m.get("name"):
+                        models.append(m["name"])
+                break
+        except Exception:
+            continue
+    gb = round(vram_bytes / (1024 ** 3), 2) if vram_bytes > 0 else 0.0
+    _ollama_vram_cache["gb"] = gb
+    _ollama_vram_cache["models"] = models
+    _ollama_vram_cache["ts"] = now
+    return gb, models
+
+
 def read_sysfs_fallback_metrics():
     """不依賴 jtop 的快速 sysfs 硬體狀態讀取 (< 1ms)"""
     temp_c = 0.0
@@ -609,24 +693,29 @@ def read_sysfs_fallback_metrics():
             except Exception:
                 pass
 
-    return temp_c, gpu_util, read_sysfs_fan_percent()
+    power_w = read_sysfs_power_watts()
+    return temp_c, gpu_util, read_sysfs_fan_percent(), power_w
 
 # -------------------------------------------------------------
 # 背景常駐硬體遙測快取 (消除每次 HTTP 請求開啟 jtop 造成的 2 秒延遲！)
 # -------------------------------------------------------------
-_init_temp, _init_gpu, _init_fan = read_sysfs_fallback_metrics()
+_init_temp, _init_gpu, _init_fan, _init_power = read_sysfs_fallback_metrics()
+_init_vram_gb, _init_gpu_models = read_ollama_vram_metrics()
 _hw_state = {
     "gpu_util": _init_gpu,
+    "gpu_vram_gb": _init_vram_gb,
+    "gpu_models": _init_gpu_models,
     "temp_c": _init_temp,
-    "power_w": 0.0,
+    "power_w": _init_power,
     "fan_speed": _init_fan,
     "nvpmodel": query_nvpmodel_cli(),
     "cpu_from_jtop": None
 }
+_gpu_peak_window = collections.deque([_init_gpu], maxlen=3)
 _cached_nvpmodel_modes = parse_nvpmodel_conf()
 
 def jetson_telemetry_loop():
-    """維持單一長連線 jtop 會話或輕量 sysfs 輪詢，讓 /api/status 在 < 2ms 內極速回應"""
+    """維持單一長連線 jtop 會話或輕量 0.5s sysfs 輪詢 (含 INA3221 即時瓦數與 Ollama GPU VRAM)"""
     last_cli_nvp = time.time()
     while True:
         if HAS_JTOP:
@@ -634,7 +723,9 @@ def jetson_telemetry_loop():
                 with jtop() as jetson:
                     while jetson.ok():
                         try:
-                            _hw_state["gpu_util"] = jetson.stats.get("GPU", 0)
+                            g_val = jetson.stats.get("GPU", 0)
+                            _gpu_peak_window.append(float(g_val or 0))
+                            _hw_state["gpu_util"] = round(max(_gpu_peak_window), 1)
                             temps = jetson.temperature
                             raw_temp = temps.get("GPU", temps.get("CPU", 0))
                             _hw_state["temp_c"] = round(parse_temp_val(raw_temp), 1)
@@ -647,6 +738,12 @@ def jetson_telemetry_loop():
                                 tot_p = jetson.power["tot"]
                                 raw_mw = tot_p.get("power", tot_p.get("cur", 0)) if isinstance(tot_p, dict) else 0
                                 _hw_state["power_w"] = round(float(raw_mw) / 1000.0, 1)
+                            if not _hw_state["power_w"]:
+                                _hw_state["power_w"] = read_sysfs_power_watts()
+
+                            vram_gb, g_models = read_ollama_vram_metrics()
+                            _hw_state["gpu_vram_gb"] = vram_gb
+                            _hw_state["gpu_models"] = g_models
 
                             fan_val = 0
                             if hasattr(jetson, "fan") and isinstance(jetson.fan, dict):
@@ -662,19 +759,24 @@ def jetson_telemetry_loop():
                                     _hw_state["nvpmodel"] = name.replace("MODE_", "").replace("_", " ")
                         except Exception:
                             pass
-                        time.sleep(1.0)
+                        time.sleep(0.5)
             except Exception:
                 pass
 
-        # Fallback: sysfs 快速取樣
-        t_c, g_u, f_s = read_sysfs_fallback_metrics()
+        # Fallback: 0.5s sysfs 快速取樣 (含 1.5s 峰值保持，捕捉短促 GPU 推論爆發 + INA3221 瓦數 + VRAM)
+        t_c, g_u, f_s, p_w = read_sysfs_fallback_metrics()
+        _gpu_peak_window.append(float(g_u or 0))
         _hw_state["temp_c"] = t_c
-        _hw_state["gpu_util"] = g_u
+        _hw_state["gpu_util"] = round(max(_gpu_peak_window), 1)
         _hw_state["fan_speed"] = f_s
+        _hw_state["power_w"] = p_w
+        vram_gb, g_models = read_ollama_vram_metrics()
+        _hw_state["gpu_vram_gb"] = vram_gb
+        _hw_state["gpu_models"] = g_models
         if time.time() - last_cli_nvp > 10.0:
             _hw_state["nvpmodel"] = query_nvpmodel_cli()
             last_cli_nvp = time.time()
-        time.sleep(1.5)
+        time.sleep(0.5)
 
 threading.Thread(target=jetson_telemetry_loop, daemon=True).start()
 
@@ -692,6 +794,8 @@ def get_status():
         "capabilities": ["gpu", "power_modes", "pcie_nas", "smart"],
         "available_power_modes": _cached_nvpmodel_modes or AVAILABLE_POWER_MODES,
         "gpu_util": _hw_state["gpu_util"],
+        "gpu_vram_gb": _hw_state["gpu_vram_gb"],
+        "gpu_models": _hw_state["gpu_models"],
         "temp_c": _hw_state["temp_c"],
         "power_w": _hw_state["power_w"],
         "fan_speed": _hw_state["fan_speed"],

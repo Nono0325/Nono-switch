@@ -258,9 +258,15 @@ class ClusterWorkloadTracker:
         ollama = (self._ai_cache or {}).get("ollama") or {}
         ollama_on = bool(ollama.get("online"))
         models = [m.get("name") for m in (ollama.get("models") or []) if m.get("name")]
-        running_m = [m.get("name") for m in (ollama.get("running") or []) if m.get("name")]
+        running_objs = [m for m in (ollama.get("running") or []) if m.get("name")]
+        running_m = [m.get("name") for m in running_objs]
+        vram_bytes = sum(int(m.get("size_vram") or 0) for m in running_objs)
         if ollama_on:
-            m_desc = f"常駐 {', '.join(running_m)}" if running_m else f"就緒 {len(models)} 模型 ({', '.join(models[:2])})"
+            if running_m:
+                vram_tag = f" · GPU VRAM {vram_bytes / (1024 ** 3):.1f}G" if vram_bytes > 0 else " · CPU"
+                m_desc = f"常駐 {', '.join(running_m)}{vram_tag}"
+            else:
+                m_desc = f"就緒 {len(models)} 模型 ({', '.join(models[:2])})"
             projects.append({
                 "id": "xavier_ollama",
                 "name": "Ollama 本地推論引擎",
