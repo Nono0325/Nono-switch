@@ -30,13 +30,15 @@ class HomeAssistantService:
                     states_res = await client.get(f"{self.ha_url}/api/states", headers=headers)
                     entities = states_res.json() if states_res.status_code == 200 else []
 
-                    # 篩選機架常用的實體 (智慧插座、風扇、溫濕度)
-                    smart_plugs = []
+                    # 篩選機架與 Google Home 常用的實體 (智慧開關、腳本、感測器)
                     sensors = []
                     switches = []
+                    scripts = []
 
                     for ent in entities:
                         eid = ent.get("entity_id", "")
+                        if "pre_release" in eid:
+                            continue
                         domain = eid.split(".")[0]
                         friendly_name = ent.get("attributes", {}).get("friendly_name", eid)
                         state = ent.get("state", "off")
@@ -45,8 +47,16 @@ class HomeAssistantService:
                             switches.append({
                                 "entity_id": eid,
                                 "name": friendly_name,
+                                "friendly_name": friendly_name,
                                 "state": state,
                                 "power_w": ent.get("attributes", {}).get("current_power_w", None)
+                            })
+                        elif domain == "script":
+                            scripts.append({
+                                "entity_id": eid,
+                                "name": friendly_name,
+                                "friendly_name": friendly_name,
+                                "state": state,
                             })
                         elif domain == "sensor" and any(k in eid for k in ("temp", "power", "energy", "humidity")):
                             sensors.append({
@@ -56,14 +66,47 @@ class HomeAssistantService:
                                 "unit": ent.get("attributes", {}).get("unit_of_measurement", "")
                             })
 
+                    # 探測同主機的 Google Home Matter Bridge (home-assistant-matter-hub :8482)
+                    matter_info = {"online": False, "url": "", "bridges": []}
+                    try:
+                        from urllib.parse import urlparse
+                        ha_host = urlparse(self.ha_url).hostname or "192.168.50.12"
+                        matter_url = f"http://{ha_host}:8482"
+                        mr = await client.get(f"{matter_url}/api/matter/bridges", timeout=1.2)
+                        if mr.status_code == 200:
+                            b_list = mr.json() if isinstance(mr.json(), list) else []
+                            matter_info = {
+                                "online": True,
+                                "url": matter_url,
+                                "bridges": [
+                                    {
+                                        "id": b.get("id", ""),
+                                        "name": b.get("name", "Matter Bridge"),
+                                        "status": b.get("status", "unknown"),
+                                        "port": b.get("port", 5540),
+                                        "device_count": b.get("deviceCount", 0),
+                                        "commissioned": bool((b.get("commissioning") or {}).get("isCommissioned")),
+                                        "fabrics_count": len((b.get("commissioning") or {}).get("fabrics") or []),
+                                        "manual_pairing_code": (b.get("commissioning") or {}).get("manualPairingCode", ""),
+                                        "qr_pairing_code": (b.get("commissioning") or {}).get("qrPairingCode", ""),
+                                    }
+                                    for b in b_list
+                                ],
+                            }
+                    except Exception:
+                        pass
+
                     return {
                         "installed": True,
                         "online": True,
+                        "url": self.ha_url,
                         "ha_url": self.ha_url,
                         "version": api_test.json().get("version", "Home Assistant"),
                         "entity_count": len(entities),
                         "switches": switches,
-                        "sensors": sensors[:10]
+                        "scripts": scripts,
+                        "sensors": sensors[:10],
+                        "matter_hub": matter_info,
                     }
         except Exception:
             pass
@@ -106,24 +149,31 @@ class HomeAssistantService:
             "note": "尚未偵測到 HA API 響應，可在 config.yaml 填入 Home Assistant 長期存取權杖"
         }
 
-    async def toggle_entity(self, entity_id: str, state: str) -> dict:
-        """控制 Home Assistant 實體開關 (如開關機架排風扇或智慧插座)"""
+    async def toggle_entity(self, entity_id: str, state: str = "toggle") -> dict:
+        """控制 Home Assistant 實體開關或執行腳本 (支援 on / off / toggle / script)"""
         headers = {}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
 
         domain = entity_id.split(".")[0]
-        service = "turn_on" if state == "on" else "turn_off"
+        if domain == "script":
+            service = "turn_on"
+        elif state == "toggle":
+            service = "toggle"
+        elif state == "on":
+            service = "turn_on"
+        else:
+            service = "turn_off"
 
         try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
+            async with httpx.AsyncClient(timeout=4.0) as client:
                 res = await client.post(
                     f"{self.ha_url}/api/services/{domain}/{service}",
                     headers=headers,
                     json={"entity_id": entity_id}
                 )
                 if res.status_code == 200:
-                    return {"status": "success", "entity_id": entity_id, "state": state}
+                    return {"status": "success", "entity_id": entity_id, "service": f"{domain}.{service}"}
         except Exception as e:
             return {"status": "error", "message": str(e)}
 

@@ -335,16 +335,28 @@ class ClusterWorkloadTracker:
 
     def _build_ha_projects(self, node: Dict[str, Any]) -> List[Dict[str, Any]]:
         online = bool(node.get("online"))
-        return [{
-            "id": "ha_core",
-            "name": "Home Assistant 智慧家庭中樞",
-            "category": "Infrastructure",
-            "status": "running" if online else "offline",
-            "progress_pct": 100 if online else 0,
-            "detail": "排風扇與智慧插座聯動就緒 (:8123)" if online else "節點離線",
-            "target_tab": "ha",
-            "active_work": False,
-        }]
+        return [
+            {
+                "id": "ha_core",
+                "name": "Home Assistant 智慧家庭中樞",
+                "category": "Infrastructure",
+                "status": "running" if online else "offline",
+                "progress_pct": 100 if online else 0,
+                "detail": "智慧開關與機櫃雙向聯動就緒 (:8123)" if online else "節點離線",
+                "target_tab": "ha",
+                "active_work": False,
+            },
+            {
+                "id": "google_home_matter",
+                "name": "Google Home Matter 橋接器",
+                "category": "Infrastructure",
+                "status": "running" if online else "offline",
+                "progress_pct": 100 if online else 0,
+                "detail": "區網 Matter Bridge 直連 Google Nest Mini (:8482)" if online else "節點離線",
+                "target_tab": "ha",
+                "active_work": False,
+            },
+        ]
 
     def _build_generic_projects(self, node: Dict[str, Any]) -> List[Dict[str, Any]]:
         online = bool(node.get("online"))
