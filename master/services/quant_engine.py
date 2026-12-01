@@ -1219,7 +1219,7 @@ class QuantTradingEngine:
         if not force_fallback:
             # 優先透過 Jetson AGX Xavier 上的 Ollama (與 OpenClaw 共用 Qwen2.5 模型算力) 生成自然語言覆盤
             try:
-                async with httpx.AsyncClient(timeout=45.0) as client:
+                async with httpx.AsyncClient(timeout=90.0) as client:
                     # 確認模型清單，若指定模型不在則自動選第一個可用模型
                     tags_r = await client.get(f"http://{xavier_ip}:11435/api/tags", timeout=3.0)
                     if tags_r.status_code == 200:
