@@ -186,7 +186,7 @@ def _draw_top_bar(d: ImageDraw.ImageDraw, pal: dict, m: dict):
     d.line([0, 25, WIDTH, 25], fill=pal["border"], width=1)
     now_str = datetime.datetime.now().strftime("%H:%M")
     d.text((8, 5), f"RACK MASTER v{m['version'][:3]}", fill=pal["text"], font=_get_font(12))
-    dot_col = pal["rose"] if (m["alerts_cnt"] > 0 or m["lan_unknown"] > 0 or m["ups_on_bat"]) else pal["green"]
+    dot_col = pal["rose"] if (m["alerts_cnt"] > 0 or m["ups_on_bat"]) else (pal["amber"] if m["lan_unknown"] > 0 else pal["green"])
     d.ellipse([162, 8, 170, 16], fill=dot_col)
     d.text((175, 5), f"{m['watts']:.0f}W  {m['max_temp']:.0f}°C", fill=pal["sub"], font=_get_font(12))
     d.text((274, 5), now_str, fill=pal["text"], font=_get_font(12))
@@ -258,12 +258,12 @@ def render_screen(
         d.rounded_rectangle([12, 178, 308, 228], radius=8, fill=pal["surface2"], outline=pal["border"])
         ret_col = pal["green"] if m["ret_pct"] >= 0 else pal["rose"]
         d.text((22, 186), f"量化模擬 {m['equity']:,.0f} U ({m['ret_pct']:+.2f}%)", fill=ret_col, font=_get_font(13))
-        d.text((22, 206), "輕觸螢幕任一處進入操控面板 ▸", fill=pal["sub"], font=_get_font(11))
+        d.text((22, 206), "輕觸螢幕任一處進入操控面板 >>", fill=pal["sub"], font=_get_font(11))
         return img
 
     if screen == "confirm":
         d.rounded_rectangle([10, 22, 310, 222], radius=10, fill=pal["surface"], outline=pal["amber"], width=2)
-        d.text((26, 38), "⚠️ 危險操作二次確認", fill=pal["amber"], font=_get_font(16))
+        d.text((26, 38), "[!] 危險操作二次確認", fill=pal["amber"], font=_get_font(16))
         d.text((26, 76), confirm_msg or "確定要執行此項機櫃控制指令？", fill=pal["text"], font=_get_font(13))
         d.text((26, 110), "為防止誤觸，請點擊下方確認鍵執行。", fill=pal["sub"], font=_get_font(12))
         d.rounded_rectangle([18, 166, 152, 214], radius=8, fill=pal["surface2"], outline=pal["border"])
