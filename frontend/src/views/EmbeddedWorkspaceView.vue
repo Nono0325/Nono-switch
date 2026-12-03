@@ -79,6 +79,7 @@ const manualProxyOverride = ref(null)
 const loading = ref(true)
 const fullscreen = ref(false)
 const frameKey = ref(0)
+const cacheBust = ref(Date.now())
 
 const appMeta = computed(() => {
   const cfg = props.embedConfig || {}
@@ -96,7 +97,11 @@ const useProxy = computed(() => {
 })
 
 const frameSrc = computed(() => {
-  return useProxy.value ? appMeta.value.proxy_url : appMeta.value.direct_url
+  if (!useProxy.value) return appMeta.value.direct_url
+  const raw = appMeta.value.proxy_url || (props.appId === 'openclaw' ? '/embed/openclaw/#token=50915133' : '/embed/openwebui/')
+  const [basePart, hashPart] = raw.split('#')
+  const sep = basePart.includes('?') ? '&' : '?'
+  return `${basePart}${sep}_rm_v=${cacheBust.value}${hashPart ? '#' + hashPart : ''}`
 })
 
 const titleLabel = computed(() => {
@@ -106,11 +111,13 @@ const titleLabel = computed(() => {
 function toggleProxyMode() {
   manualProxyOverride.value = !useProxy.value
   loading.value = true
+  cacheBust.value = Date.now()
   frameKey.value += 1
 }
 
 function reloadFrame() {
   loading.value = true
+  cacheBust.value = Date.now()
   frameKey.value += 1
 }
 

@@ -75,14 +75,23 @@ def _build_embed_shim_js(app_id: str, prefix: str) -> str:
         )
     elif app_id == "openwebui":
         # Open WebUI 為 SvelteKit SPA (base="")：啟動前先將 iframe 路徑從 /embed/openwebui/...
-        # 正規化為 /...，避免 SvelteKit 找不到 /embed/openwebui 路由而顯示 404: Not Found；
+        # 正規化為 /...（同時移除防快取參數 _rm_v），避免 SvelteKit 找不到 /embed/openwebui 路由而顯示 404: Not Found；
         # 同時避免 Open WebUI 註冊根目錄 Service Worker 覆蓋 Rack Master 的 /sw.js。
         extra = (
             "try {"
             " var p = window.location.pathname || '/';"
+            " var qs = window.location.search || '';"
+            " if (qs) {"
+            "   var usp = new URLSearchParams(qs);"
+            "   usp.delete('_rm_v');"
+            "   var rest = usp.toString();"
+            "   qs = rest ? ('?' + rest) : '';"
+            " }"
             " if (p === PREFIX || p.indexOf(PREFIX + '/') === 0) {"
             "   var stripped = p.slice(PREFIX.length) || '/';"
-            "   window.history.replaceState(window.history.state, '', stripped + window.location.search + window.location.hash);"
+            "   window.history.replaceState(window.history.state, '', stripped + qs + window.location.hash);"
+            " } else if (qs !== (window.location.search || '')) {"
+            "   window.history.replaceState(window.history.state, '', p + qs + window.location.hash);"
             " }"
             "} catch (e) {}"
             "try {"
@@ -234,7 +243,12 @@ def rewrite_embedded_html(html_text: str, app_id: str, prefix: str) -> str:
         out,
     )
 
-    shim_tag = f'<script data-cfasync="false" src="{prefix}/__rm_embed_shim.js"></script>'
+    if app_id == "openwebui":
+        # Open WebUI 採 <head> 內聯同步腳本注入：100% 杜絕瀏覽器或 Cloudflare 快取舊版外部 shim 造成 404
+        inline_shim = _build_embed_shim_js(app_id, prefix).replace("</script>", "<\\/script>")
+        shim_tag = f'<script data-cfasync="false">{inline_shim}</script>'
+    else:
+        shim_tag = f'<script data-cfasync="false" src="{prefix}/__rm_embed_shim.js"></script>'
     if "<head>" in out:
         out = out.replace("<head>", f"<head>{shim_tag}", 1)
     elif "<head " in out:
@@ -312,7 +326,11 @@ def create_embed_proxy_router(listener) -> APIRouter:
             return Response(
                 content=_build_embed_shim_js(app_id, prefix),
                 media_type="application/javascript; charset=utf-8",
-                headers={"Cache-Control": "no-cache"},
+                headers={
+                    "Cache-Control": "no-store, no-cache, must-revalidate, max-age=0",
+                    "CDN-Cache-Control": "no-store",
+                    "Pragma": "no-cache",
+                },
             )
 
         target_ip, target_port = _resolve_target(app_id)
@@ -378,12 +396,16 @@ def create_embed_proxy_router(listener) -> APIRouter:
         if clean_sub.startswith("_app/immutable/") or (clean_sub.startswith("assets/") and "-" in clean_sub):
             resp_headers["Cache-Control"] = "public, max-age=31536000, immutable"
 
-        # HTML 內容：完整讀取並進行同源路徑改寫
+        # HTML 內容：完整讀取、同源路徑改寫，並強制禁用瀏覽器與 Cloudflare Edge 快取
         if "text/html" in ctype.lower():
             try:
                 raw_bytes = await upstream_resp.aread()
                 html_text = raw_bytes.decode("utf-8", errors="replace")
                 rewritten = rewrite_embedded_html(html_text, app_id, prefix)
+                resp_headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+                resp_headers["CDN-Cache-Control"] = "no-store"
+                resp_headers["Pragma"] = "no-cache"
+                resp_headers["Expires"] = "0"
                 return Response(
                     content=rewritten.encode("utf-8"),
                     status_code=upstream_resp.status_code,
