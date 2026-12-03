@@ -402,6 +402,8 @@ def create_embed_proxy_router(listener) -> APIRouter:
                 raw_bytes = await upstream_resp.aread()
                 html_text = raw_bytes.decode("utf-8", errors="replace")
                 rewritten = rewrite_embedded_html(html_text, app_id, prefix)
+                for ck in [k for k in resp_headers if k.lower() in ("cache-control", "cdn-cache-control", "pragma", "expires", "etag")]:
+                    resp_headers.pop(ck, None)
                 resp_headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
                 resp_headers["CDN-Cache-Control"] = "no-store"
                 resp_headers["Pragma"] = "no-cache"
