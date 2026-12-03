@@ -66,16 +66,24 @@ def _is_https_request(request: Request) -> bool:
     return request.url.scheme == "https"
 
 
-def _extract_jwt_from_request(request: Request) -> Optional[str]:
+def _verify_request_jwt(request: Request, security) -> Optional[dict]:
+    """驗證請求 JWT：優先驗證顯式 Bearer（若非本系統 JWT 則回退驗證 rm_session Cookie，支援 /embed/openwebui 內部 Bearer）"""
     auth_hdr = request.headers.get("Authorization", "")
     if auth_hdr.lower().startswith("bearer "):
         tok = auth_hdr[7:].strip()
         if tok:
-            return tok
+            claims = security.verify_jwt(tok)
+            if claims:
+                return claims
     cookie_tok = request.cookies.get(SESSION_COOKIE)
     if cookie_tok:
-        return cookie_tok
-    return request.query_params.get("token")
+        claims = security.verify_jwt(cookie_tok)
+        if claims:
+            return claims
+    q_tok = request.query_params.get("token")
+    if q_tok:
+        return security.verify_jwt(q_tok)
+    return None
 
 
 def _extract_jwt_from_ws(websocket: WebSocket) -> Optional[str]:
@@ -201,8 +209,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             if path in ("/api/setup/scan-lan", "/api/setup/complete") and not listener.db.is_setup_completed():
                 pass
             else:
-                jwt_tok = _extract_jwt_from_request(request)
-                claims = listener.db.security.verify_jwt(jwt_tok)
+                claims = _verify_request_jwt(request, listener.db.security)
                 if not claims:
                     return JSONResponse(
                         status_code=401,

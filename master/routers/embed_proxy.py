@@ -324,6 +324,23 @@ def create_embed_proxy_router(listener) -> APIRouter:
         fwd_headers: Dict[str, str] = {}
         for k, v in request.headers.items():
             lk = k.lower()
+            if lk == "authorization":
+                # 僅透傳上游應用自帶的授權標頭（如 Open WebUI 內部 JWT），絕不外洩 Rack Master 本身 JWT
+                if app_id == "openwebui":
+                    bearer_val = v[7:].strip() if v.lower().startswith("bearer ") else ""
+                    if bearer_val and not listener.db.security.verify_jwt(bearer_val):
+                        fwd_headers[k] = v
+                continue
+            if lk == "cookie":
+                # 過濾掉 Rack Master 專用 rm_session，保留上游應用自有 Cookie (如 Open WebUI token)
+                kept = [
+                    part.strip()
+                    for part in v.split(";")
+                    if part.strip() and not part.strip().startswith("rm_session=")
+                ]
+                if kept:
+                    fwd_headers[k] = "; ".join(kept)
+                continue
             if lk in STRIP_REQUEST_HEADERS or lk.startswith("x-forwarded-") or lk.startswith("cf-"):
                 continue
             fwd_headers[k] = v
