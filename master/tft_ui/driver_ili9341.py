@@ -46,16 +46,25 @@ HEIGHT = 240
 def pil_to_rgb565_bytes(img) -> bytes:
     """將 320×240 Pillow RGB 影像轉為 ILI9341 大端序 RGB565 位元組流"""
     rgb = img.convert("RGB")
-    raw = rgb.tobytes()
-    out = bytearray(len(raw) // 3 * 2)
-    j = 0
-    for i in range(0, len(raw), 3):
-        r, g, b = raw[i], raw[i + 1], raw[i + 2]
-        val = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
-        out[j] = (val >> 8) & 0xFF
-        out[j + 1] = val & 0xFF
-        j += 2
-    return bytes(out)
+    try:
+        import numpy as np
+        arr = np.asarray(rgb, dtype=np.uint16)
+        r = (arr[:, :, 0] & 0xF8) << 8
+        g = (arr[:, :, 1] & 0xFC) << 3
+        b = arr[:, :, 2] >> 3
+        rgb565 = (r | g | b).astype(">u2")
+        return rgb565.tobytes()
+    except Exception:
+        raw = rgb.tobytes()
+        out = bytearray(len(raw) // 3 * 2)
+        j = 0
+        for i in range(0, len(raw), 3):
+            r, g, b = raw[i], raw[i + 1], raw[i + 2]
+            val = ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+            out[j] = (val >> 8) & 0xFF
+            out[j + 1] = val & 0xFF
+            j += 2
+        return bytes(out)
 
 
 class ILI9341TouchDriver:

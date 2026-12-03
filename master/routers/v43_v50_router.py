@@ -151,6 +151,7 @@ def create_v43_v50_router(listener, extract_ip_fn: Callable[[Request], str]) -> 
             "snapshot": snap,
             "ups": listener.ups.get_status(force_refresh=False),
             "lan": listener.lan_scanner.scan(force_refresh=False),
+            "quant": listener.quant.get_overview(),
             "version": listener.ota.get_local_version(),
         }
 

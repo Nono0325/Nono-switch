@@ -13,6 +13,7 @@ import json
 import argparse
 import logging
 import urllib.request
+import urllib.error
 from typing import Dict, Any, Optional
 
 CURRENT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -76,14 +77,21 @@ class RackTouchApp:
         except Exception as e:
             logger.debug(f"TFT login skipped: {e}")
 
-    def _api(self, method: str, path: str, body=None) -> Dict[str, Any]:
+    def _api(self, method: str, path: str, body=None, _retry: bool = True) -> Dict[str, Any]:
         if not self._jwt:
             self._login()
         headers = {"Authorization": f"Bearer {self._jwt}", "Content-Type": "application/json"}
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(f"{self.api_base}{path}", data=data, headers=headers, method=method)
-        with urllib.request.urlopen(req, timeout=8) as r:
-            return json.loads(r.read().decode("utf-8"))
+        try:
+            with urllib.request.urlopen(req, timeout=8) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code == 401 and _retry:
+                self._jwt = ""
+                self._login()
+                return self._api(method, path, body=body, _retry=False)
+            raise
 
     def refresh_state(self):
         try:
@@ -193,15 +201,21 @@ class RackTouchApp:
         drv = ILI9341TouchDriver()
         last_refresh = 0.0
         try:
+            self.refresh_state()
+            drv.display_image(self.current_image())
+            last_refresh = time.time()
+            logger.info("✓ 首張 320×240 待機看板已推送至 ILI9341 (hw_ready=%s)", drv.hw_ready)
             while True:
                 now = time.time()
                 pt = drv.read_touch()
                 if pt:
+                    logger.info("Touch detected at (%d, %d) on screen=%s", pt[0], pt[1], self.screen)
                     if drv.brightness == 0:
                         drv.set_backlight(100)
                         self.last_touch_ts = now
                     else:
-                        self.handle_touch(pt[0], pt[1])
+                        act = self.handle_touch(pt[0], pt[1])
+                        logger.info("Touch action=%s -> screen=%s", act, self.screen)
                     drv.display_image(self.current_image())
                     time.sleep(0.22)
                     continue
@@ -258,6 +272,7 @@ class RackTouchApp:
 
 
 def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     parser = argparse.ArgumentParser(description="Rack Master 2.8-inch ILI9341 Touch UI")
     parser.add_argument("--api", default="http://127.0.0.1:8080")
     parser.add_argument("--theme", default="dark", choices=["dark", "light"])
