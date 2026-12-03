@@ -3,10 +3,12 @@
 # ==============================================================================
 
 import os
+import time
 import subprocess
 import platform
 import logging
 import asyncio
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from typing import Optional
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query, Request, Response
@@ -24,6 +26,7 @@ from routers.quant_router import create_quant_router
 from routers.devstudio_router import create_devstudio_router
 from routers.firewall_news_router import create_firewall_news_router
 from routers.system_admin_router import create_system_admin_router
+from routers.v43_v50_router import create_v43_v50_router
 from core.licensing import LicenseManager
 from services.ssh_bridge import SSHWebBridge
 from services.homeassistant_service import HomeAssistantService
@@ -66,23 +69,34 @@ def _is_https_request(request: Request) -> bool:
     return request.url.scheme == "https"
 
 
-def _verify_request_jwt(request: Request, security) -> Optional[dict]:
-    """驗證請求 JWT：優先驗證顯式 Bearer（若非本系統 JWT 則回退驗證 rm_session Cookie，支援 /embed/openwebui 內部 Bearer）"""
+def _verify_request_jwt(request: Request, db) -> Optional[dict]:
+    """驗證請求 JWT（含 token_version 即時撤銷檢核，並支援 /embed/openwebui 內部 Bearer 回退 Cookie）"""
+    security = db.security
+
+    def _check_tv(claims: Optional[dict]) -> Optional[dict]:
+        if not claims:
+            return None
+        if "tv" in claims:
+            cur_tv = db.get_user_token_version(claims.get("sub", ""))
+            if cur_tv is not None and int(claims["tv"]) != int(cur_tv):
+                return None
+        return claims
+
     auth_hdr = request.headers.get("Authorization", "")
     if auth_hdr.lower().startswith("bearer "):
         tok = auth_hdr[7:].strip()
         if tok:
-            claims = security.verify_jwt(tok)
+            claims = _check_tv(security.verify_jwt(tok))
             if claims:
                 return claims
     cookie_tok = request.cookies.get(SESSION_COOKIE)
     if cookie_tok:
-        claims = security.verify_jwt(cookie_tok)
+        claims = _check_tv(security.verify_jwt(cookie_tok))
         if claims:
             return claims
     q_tok = request.query_params.get("token")
     if q_tok:
-        return security.verify_jwt(q_tok)
+        return _check_tv(security.verify_jwt(q_tok))
     return None
 
 
@@ -159,9 +173,9 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             await listener.stop()
 
     app = FastAPI(
-        title="Rack Master v4.0 | Minimalist Edge AI, Quant & Rack OS",
-        description="極簡主義軟硬整合機架中控、量化回測、AI 開發工廠、多角色 RBAC 與智慧家庭平台",
-        version="4.0.0",
+        title="Rack Master v5.0 | Edge AI, Quant, Touch OS & Home Cloud",
+        description="極簡主義軟硬整合機架中控、AI 雙向總管、2.8 吋實體觸控介面、加密災難復原與智慧家庭平台",
+        version="5.0.0",
         lifespan=lifespan,
     )
 
@@ -187,6 +201,15 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 
     app.add_middleware(_SmartGZipMiddleware)
 
+    # v4.1 輕量滑動視窗 API 速率限制器（保護高耗能 AI / 翻譯 / 登入端點免遭濫用）
+    _rate_buckets: dict = defaultdict(deque)
+    _RATE_LIMITS = (
+        ("/api/ai/generate", 20, 60),
+        ("/api/news/briefing/generate", 10, 60),
+        ("/api/quant/backtest", 30, 60),
+        ("/api/auth/login", 25, 60),
+    )
+
     @app.middleware("http")
     async def security_and_cache_middleware(request: Request, call_next):
         path = request.url.path
@@ -203,13 +226,30 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
                 },
             )
 
+        # v4.1 速率限制保護 (429 Too Many Requests)
+        if request.method == "POST":
+            for prefix, max_req, win_s in _RATE_LIMITS:
+                if path == prefix or path.startswith(prefix):
+                    bkey = f"{client_ip}:{prefix}"
+                    now_ts = time.time()
+                    dq = _rate_buckets[bkey]
+                    while dq and (now_ts - dq[0]) > win_s:
+                        dq.popleft()
+                    if len(dq) >= max_req:
+                        return JSONResponse(
+                            status_code=429,
+                            content={"detail": f"請求頻率過高，請於 {win_s} 秒後再試", "rate_limited": True},
+                        )
+                    dq.append(now_ts)
+                    break
+
         # API 與工作台內嵌代理資安閘道：保護所有非公開 /api/* 與 /embed/* 端點
         if (path.startswith("/api/") or path.startswith("/embed/")) and path not in PUBLIC_API_PATHS:
             # 僅當尚未完成首次開機設定時，開放 setup 掃描與完成端點
             if path in ("/api/setup/scan-lan", "/api/setup/complete") and not listener.db.is_setup_completed():
                 pass
             else:
-                claims = _verify_request_jwt(request, listener.db.security)
+                claims = _verify_request_jwt(request, listener.db)
                 if not claims:
                     return JSONResponse(
                         status_code=401,
@@ -244,6 +284,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     app.include_router(create_devstudio_router(listener))
     app.include_router(create_firewall_news_router(listener, _extract_client_ip))
     app.include_router(create_system_admin_router(listener, _extract_client_ip))
+    app.include_router(create_v43_v50_router(listener, _extract_client_ip))
 
     # ==========================================================================
     # 1. 健康檢查、首次開機設定精靈 (Onboarding Wizard) 與登入驗證 API
@@ -394,7 +435,9 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 
         listener.firewall.record_login_success(client_ip)
         listener.audit_2fa.record(user["username"], "login_success", user["username"], "success", "管理員登入成功", ip=client_ip)
-        token = listener.db.security.issue_jwt(user["username"], role=user["role"])
+        token = listener.db.security.issue_jwt(
+            user["username"], role=user["role"], token_version=user.get("token_version", 1)
+        )
         response.set_cookie(
             key=SESSION_COOKIE,
             value=token,
@@ -415,6 +458,16 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     def auth_logout(response: Response):
         response.delete_cookie(SESSION_COOKIE)
         return {"status": "logged_out"}
+
+    @app.post("/api/auth/logout-all")
+    def auth_logout_all(request: Request, response: Response):
+        claims = getattr(request.state, "user", None) or {}
+        uname = claims.get("sub", "")
+        if uname:
+            new_tv = listener.db.bump_user_token_version(uname)
+            listener.audit_2fa.record(uname, "logout_all_devices", uname, "success", f"token_version={new_tv}", ip=_extract_client_ip(request))
+        response.delete_cookie(SESSION_COOKIE)
+        return {"status": "revoked_all", "message": "已撤銷此帳號所有裝置的登入憑證，請重新登入"}
 
     @app.get("/api/auth/me")
     def auth_me(request: Request):

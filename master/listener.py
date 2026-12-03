@@ -33,6 +33,9 @@ from services.uptime_service import UptimeMonitorService
 from services.backup_service import DisasterBackupService
 from services.docker_service import ClusterDockerService
 from services.audit_2fa_service import AuditAnd2FAService
+from services.lan_scanner_service import LanScannerService
+from services.ups_service import UpsService
+from services.nas_file_service import NasFileService
 
 logger = logging.getLogger("RackMaster.Listener")
 
@@ -99,6 +102,9 @@ class RackListener:
         self.backup = DisasterBackupService(self.db, alert_service=self.alerts)
         self.docker_fleet = ClusterDockerService(self.db)
         self.audit_2fa = AuditAnd2FAService(self.db)
+        self.lan_scanner = LanScannerService(self.db, alert_service=self.alerts)
+        self.ups = UpsService(self.db, alert_service=self.alerts)
+        self.nas_files = NasFileService(self.db)
 
         self._running = False
         self._tasks = []

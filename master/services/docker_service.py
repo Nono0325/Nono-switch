@@ -91,6 +91,29 @@ class ClusterDockerService:
                 node_info["error"] = (err or out).strip()[:120]
                 return node_info
             node_info["docker_available"] = True
+            stats_map: Dict[str, Dict[str, str]] = {}
+            try:
+                rc_s, out_s, _ = self._exec_docker(dev, "stats --no-stream --format '{{json .}}'", timeout=6)
+                if rc_s == 0:
+                    for sline in out_s.splitlines():
+                        sline = sline.strip()
+                        if not sline:
+                            continue
+                        try:
+                            sobj = json.loads(sline)
+                            sname = str(sobj.get("Name") or "")
+                            if sname:
+                                stats_map[sname] = {
+                                    "cpu_pct": str(sobj.get("CPUPerc") or "0.0%"),
+                                    "mem_usage": str(sobj.get("MemUsage") or "--"),
+                                    "mem_pct": str(sobj.get("MemPerc") or "0.0%"),
+                                    "net_io": str(sobj.get("NetIO") or "--"),
+                                }
+                        except Exception:
+                            continue
+            except Exception:
+                pass
+
             containers = []
             for line in out.splitlines():
                 line = line.strip()
@@ -102,14 +125,20 @@ class ClusterDockerService:
                     status_str = str(obj.get("Status") or "")
                     if not state:
                         state = "running" if status_str.lower().startswith("up") else "exited"
+                    cname_item = str(obj.get("Names") or "")
+                    st_m = stats_map.get(cname_item) or {}
                     containers.append({
                         "id": str(obj.get("ID") or "")[:12],
-                        "name": str(obj.get("Names") or ""),
+                        "name": cname_item,
                         "image": str(obj.get("Image") or ""),
                         "state": state,
                         "status": status_str,
                         "ports": str(obj.get("Ports") or ""),
                         "running_for": str(obj.get("RunningFor") or ""),
+                        "cpu_pct": st_m.get("cpu_pct", "--"),
+                        "mem_usage": st_m.get("mem_usage", "--"),
+                        "mem_pct": st_m.get("mem_pct", "--"),
+                        "net_io": st_m.get("net_io", "--"),
                         "device_id": nid,
                         "device_name": node_info["device_name"],
                         "ip": node_info["ip"],
@@ -201,4 +230,27 @@ class ClusterDockerService:
             "container": cname,
             "tail": tail_n,
             "logs": combined[-12000:],
+        }
+
+    def pull_container_image(self, device_id: str, container_name: str) -> Dict[str, Any]:
+        """v4.3 拉取容器最新映像檔（安全檢查映像名稱防注入）"""
+        cname = validate_container_name(container_name)
+        dev = self.db.get_device(device_id, include_secrets=True)
+        if not dev:
+            raise KeyError(f"找不到節點：{device_id}")
+        rc, img_out, err = self._exec_docker(dev, f"inspect --format '{{{{.Config.Image}}}}' {cname}", timeout=10)
+        if rc != 0 or not img_out.strip():
+            raise RuntimeError(f"無法查詢容器 {cname} 映像檔：{(err or img_out).strip()[:160]}")
+        image = img_out.strip().splitlines()[0].strip()
+        if not re.match(r"^[a-zA-Z0-9._/:@-]{2,180}$", image):
+            raise ValueError(f"映像檔名稱不合法：{image}")
+        rc2, out2, err2 = self._exec_docker(dev, f"pull {image}", timeout=120)
+        if rc2 != 0:
+            raise RuntimeError(f"拉取映像檔 {image} 失敗：{(err2 or out2).strip()[:200]}")
+        return {
+            "status": "pulled",
+            "device_id": device_id,
+            "container": cname,
+            "image": image,
+            "message": f"已完成拉取最新映像檔 {image}",
         }

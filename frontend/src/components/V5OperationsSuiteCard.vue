@@ -1,0 +1,272 @@
+<template>
+  <section class="rm-card p-6 space-y-6">
+    <div class="flex flex-wrap items-start justify-between gap-3">
+      <div class="space-y-1">
+        <p class="text-[11px] font-mono uppercase tracking-[0.16em] rm-text-muted">Rack Master v5.0 · Security · LAN · UPS · NAS · 2.8" TFT</p>
+        <h3 class="text-base font-semibold rm-text">{{ $t('v5.0 進階資安防災、區網入侵偵測、UPS、NAS 檔案與 2.8 吋螢幕預覽') }}</h3>
+      </div>
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <button @click="runMorningBriefing" :disabled="busy" class="px-3 py-1.5 rounded-lg rm-btn-ghost transition">
+          {{ $t('發送每日綜合晨報') }}
+        </button>
+        <button @click="runDbPrune" :disabled="busy" class="px-3 py-1.5 rounded-lg rm-btn-ghost transition">
+          {{ $t('SQLite SD 卡瘦身清理') }}
+        </button>
+        <button @click="logoutAllDevices" :disabled="busy" class="px-3 py-1.5 rounded-lg border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 transition">
+          {{ $t('登出全部裝置') }}
+        </button>
+      </div>
+    </div>
+
+    <!-- 2.8 吋 ILI9341 方案 D 雙態觸控螢幕即時預覽 (320×240) -->
+    <div class="rm-inset p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-semibold rm-text">{{ $t('2.8 吋 320×240 SPI 觸控螢幕即時預覽（方案 D 雙態旗艦版）') }}</div>
+          <div class="text-[11px] rm-text-muted">{{ $t('零衝突 SPI0 接線 (避開 BCM 17/27/22) · 未接螢幕亦可直接預覽 5 大畫面') }}</div>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <button v-for="s in tftScreens" :key="s.id" @click="selectTftScreen(s.id)"
+            class="px-2.5 py-1 rounded-md border transition"
+            :class="tftScreen === s.id ? 'rm-btn-primary border-transparent' : 'rm-btn-ghost border-rack-border'">
+            {{ s.label }}
+          </button>
+        </div>
+      </div>
+      <div class="flex flex-col sm:flex-row items-start sm:items-center gap-4">
+        <img :src="tftPreviewUrl" alt="TFT 320x240 Preview"
+          class="w-[320px] h-[240px] rounded-xl border-2 border-rack-border bg-black object-contain shrink-0" />
+        <div class="text-xs rm-text-secondary space-y-2 leading-relaxed">
+          <p>{{ $t('待機 30 秒自動切回沉浸式大字鐘／天氣／功耗波形看板；輕觸任一處即可進入 4 頁籤與 3×2 防誤觸巨型快控鍵。') }}</p>
+          <p class="font-mono text-[11px] rm-text-muted">SPI0: MOSI=10 MISO=9 SCLK=11 CE0=8 T_CS=7 DC=24 RST=25 IRQ=23 BL_PWM=18</p>
+          <button @click="refreshTft" class="px-3 py-1 rounded-lg rm-btn-ghost text-xs">{{ $t('刷新螢幕預覽') }}</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+      <!-- v4.3 區網裝置盤點與陌生裝置偵測 -->
+      <div class="rm-inset p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <div class="font-semibold rm-text">{{ $t('區網裝置盤點與陌生裝置偵測') }}</div>
+            <div class="text-[11px] rm-text-muted">
+              {{ $t('總裝置 {total} 台 · 陌生未登記 {unk} 台', { total: lan.total || 0, unk: lan.unknown_count || 0 }) }}
+            </div>
+          </div>
+          <button @click="loadLan(true)" class="px-2.5 py-1 rounded-md rm-btn-ghost text-[11px]">{{ $t('立即掃描') }}</button>
+        </div>
+        <div class="space-y-1.5 max-h-48 overflow-y-auto">
+          <div v-for="d in (lan.devices || []).slice(0, 12)" :key="d.mac + d.ip"
+            class="px-3 py-2 rounded-lg bg-rack-panel border border-rack-border flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <div class="font-mono rm-text truncate">{{ d.ip }} · {{ d.label }}</div>
+              <div class="text-[10px] font-mono rm-text-muted">{{ d.mac }} · {{ d.vendor }}</div>
+            </div>
+            <button v-if="!d.trusted" @click="trustDevice(d.mac)"
+              class="px-2 py-0.5 rounded border border-amber-500/40 text-amber-400 text-[10px] shrink-0">
+              {{ $t('設為信任') }}
+            </button>
+            <span v-else class="text-[10px] text-emerald-400 font-mono shrink-0">{{ $t('已信任') }}</span>
+          </div>
+          <div v-if="!(lan.devices || []).length" class="text-center py-4 rm-text-muted">{{ $t('尚無區網裝置紀錄') }}</div>
+        </div>
+      </div>
+
+      <!-- v4.3 UPS 不斷電監控與停電安全關機 -->
+      <div class="rm-inset p-4 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <div class="font-semibold rm-text">{{ $t('UPS 不斷電系統與停電安全關機') }}</div>
+            <div class="text-[11px] rm-text-muted">{{ ups.note || '--' }}</div>
+          </div>
+          <button @click="testUpsPlan" class="px-2.5 py-1 rounded-md rm-btn-ghost text-[11px]">{{ $t('乾跑關機演練') }}</button>
+        </div>
+        <div class="grid grid-cols-3 gap-2">
+          <div class="p-2.5 rounded-lg bg-rack-panel border border-rack-border">
+            <div class="text-[10px] rm-text-muted">{{ $t('電量') }}</div>
+            <div class="text-sm font-semibold font-mono rm-text mt-0.5">{{ ups.battery_pct ?? 100 }}%</div>
+          </div>
+          <div class="p-2.5 rounded-lg bg-rack-panel border border-rack-border">
+            <div class="text-[10px] rm-text-muted">{{ $t('負載 / 電壓') }}</div>
+            <div class="text-sm font-semibold font-mono rm-text mt-0.5">{{ ups.load_pct ?? 0 }}% · {{ ups.input_voltage ?? 110 }}V</div>
+          </div>
+          <div class="p-2.5 rounded-lg bg-rack-panel border border-rack-border">
+            <div class="text-[10px] rm-text-muted">{{ $t('自動關機門檻') }}</div>
+            <div class="text-sm font-semibold font-mono text-amber-400 mt-0.5">{{ ups.config?.shutdown_battery_pct ?? 25 }}%</div>
+          </div>
+        </div>
+        <!-- v5.0 沙盒 NAS 網頁檔案總管 -->
+        <div class="pt-2 border-t border-rack-border space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="font-semibold rm-text">{{ $t('NAS 共享檔案總管') }} ({{ nasFiles.current_path || '/' }})</span>
+            <div class="flex items-center gap-1.5">
+              <input v-model="newFolderName" type="text" :placeholder="$t('新資料夾名稱')"
+                class="w-28 rounded border border-rack-border bg-rack-panel px-2 py-0.5 text-[11px]" />
+              <button @click="mkdirNas" :disabled="!newFolderName" class="px-2 py-0.5 rounded rm-btn-primary text-[11px]">{{ $t('建立') }}</button>
+            </div>
+          </div>
+          <div class="space-y-1 max-h-28 overflow-y-auto">
+            <div v-for="f in (nasFiles.entries || [])" :key="f.path"
+              class="px-2.5 py-1.5 rounded bg-rack-panel border border-rack-border flex items-center justify-between gap-2 text-[11px]">
+              <button @click="f.is_dir ? loadNasFiles(f.path) : null" class="font-mono rm-text truncate text-left">
+                {{ f.is_dir ? '📁' : '📄' }} {{ f.name }}
+              </button>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <a v-if="!f.is_dir" :href="nasDownloadUrl(f.path)" class="text-sky-400">{{ $t('下載') }}</a>
+                <button @click="deleteNasItem(f.path)" class="text-rose-400">{{ $t('刪除') }}</button>
+              </div>
+            </div>
+            <div v-if="!(nasFiles.entries || []).length" class="text-center py-2 rm-text-muted text-[11px]">{{ $t('共享目錄目前為空') }}</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</template>
+
+<script setup>
+import { ref, computed, onMounted } from 'vue'
+import { apiFetch, getAuthToken } from '../api'
+import { useI18n } from '../i18n'
+
+const { t } = useI18n()
+const emit = defineEmits(['toast'])
+
+const busy = ref(false)
+const lan = ref({ devices: [], total: 0, unknown_count: 0 })
+const ups = ref({ battery_pct: 100, load_pct: 0, input_voltage: 110, config: {} })
+const nasFiles = ref({ current_path: '', entries: [] })
+const newFolderName = ref('')
+const tftScreen = ref('standby')
+const tftNonce = ref(Date.now())
+
+const tftScreens = computed(() => [
+  { id: 'standby', label: t('待機看板') },
+  { id: 'overview', label: t('總覽') },
+  { id: 'nodes', label: t('節點') },
+  { id: 'quant', label: t('量化') },
+  { id: 'quick', label: t('巨型快控') }
+])
+
+const tftPreviewUrl = computed(() => {
+  const tok = encodeURIComponent(getAuthToken() || '')
+  return `/api/tft/preview.png?screen=${tftScreen.value}&token=${tok}&_t=${tftNonce.value}`
+})
+
+function selectTftScreen(id) {
+  tftScreen.value = id
+  tftNonce.value = Date.now()
+}
+function refreshTft() {
+  tftNonce.value = Date.now()
+}
+
+async function loadLan(refresh = false) {
+  try {
+    lan.value = await apiFetch(`/api/lan/devices?refresh=${refresh ? 'true' : 'false'}`)
+  } catch {}
+}
+
+async function trustDevice(mac) {
+  try {
+    const res = await apiFetch('/api/lan/trust', { method: 'POST', body: { mac, label: '已信任區網裝置', trusted: true } })
+    lan.value = res.overview || lan.value
+    emit('toast', t('已將 {mac} 加入區網信任名單', { mac }))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
+async function loadUps() {
+  try {
+    ups.value = await apiFetch('/api/ups/status')
+  } catch {}
+}
+
+async function testUpsPlan() {
+  try {
+    const res = await apiFetch('/api/ups/test-sequence', { method: 'POST' })
+    emit('toast', t('UPS 停電安全關機乾跑演練通過（共 {n} 道步驟）', { n: (res.steps || []).length }))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
+async function loadNasFiles(path = '') {
+  try {
+    nasFiles.value = await apiFetch(`/api/nas/files?path=${encodeURIComponent(path)}`)
+  } catch {}
+}
+
+async function mkdirNas() {
+  const base = nasFiles.value.current_path ? `${nasFiles.value.current_path}/` : ''
+  try {
+    const res = await apiFetch('/api/nas/files/mkdir', { method: 'POST', body: { path: base + newFolderName.value } })
+    nasFiles.value = res.listing || nasFiles.value
+    newFolderName.value = ''
+    emit('toast', t('已建立共享資料夾'))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
+async function deleteNasItem(p) {
+  try {
+    await apiFetch(`/api/nas/files?path=${encodeURIComponent(p)}`, { method: 'DELETE' })
+    await loadNasFiles(nasFiles.value.current_path || '')
+    emit('toast', t('已刪除指定項目'))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
+function nasDownloadUrl(p) {
+  const tok = encodeURIComponent(getAuthToken() || '')
+  return `/api/nas/files/download?path=${encodeURIComponent(p)}&token=${tok}`
+}
+
+async function runMorningBriefing() {
+  busy.value = true
+  try {
+    const res = await apiFetch('/api/system/morning-briefing?push_alert=true', { method: 'POST' })
+    emit('toast', t('綜合晨報已生成（同步推播 {n} 個通道）', { n: res.pushed_channels || 0 }))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function runDbPrune() {
+  busy.value = true
+  try {
+    const res = await apiFetch('/api/system/maintenance/prune', { method: 'POST', body: {} })
+    emit('toast', t('SQLite SD 卡瘦身完成（清理 {n} 筆舊紀錄）', { n: res.total_removed || 0 }))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function logoutAllDevices() {
+  if (!window.confirm(t('確定撤銷此帳號所有裝置的登入狀態？本機亦須重新登入。'))) return
+  busy.value = true
+  try {
+    await apiFetch('/api/auth/logout-all', { method: 'POST' })
+    emit('toast', t('已撤銷所有裝置憑證'))
+    setTimeout(() => window.location.reload(), 800)
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    busy.value = false
+  }
+}
+
+onMounted(() => {
+  loadLan(false)
+  loadUps()
+  loadNasFiles('')
+})
+</script>
