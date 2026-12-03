@@ -169,7 +169,9 @@ def ensure_ollama_running() -> bool:
     port = int(_COMPUTE_PREFS.get("ollama_port") or OLLAMA_PORT)
     env = os.environ.copy()
     env["OLLAMA_HOST"] = f"0.0.0.0:{port}"
-    env["OLLAMA_CONTEXT_LENGTH"] = "32768"
+    env["OLLAMA_CONTEXT_LENGTH"] = "16384"
+    env["OLLAMA_FLASH_ATTENTION"] = "1"
+    env["OLLAMA_KV_CACHE_TYPE"] = "q8_0"
     env["OLLAMA_KEEP_ALIVE"] = "5m"
     try:
         subprocess.Popen(
