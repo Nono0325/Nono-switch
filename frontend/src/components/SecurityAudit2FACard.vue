@@ -65,13 +65,17 @@
         <div class="flex items-center gap-2">
           <input v-model="auditFilter" @keyup.enter="loadAudit" :placeholder="$t('篩選動作...')"
             class="w-36 rm-inset px-2.5 py-1 text-xs rm-text outline-none" />
+          <button @click="auditExpanded = !auditExpanded" class="px-3 py-1 rounded-lg text-xs rm-btn-ghost">
+            {{ auditExpanded ? $t('折疊為 5 行') : $t('展開檢視 ({count})', { count: auditLogs.length }) }}
+          </button>
           <button @click="loadAudit" class="px-3 py-1 rounded-lg text-xs rm-btn-ghost">{{ $t('重新整理') }}</button>
         </div>
       </div>
 
-      <div class="overflow-x-auto border border-rack-border rounded-lg">
+      <div class="overflow-x-auto overflow-y-auto border border-rack-border rounded-lg transition-all"
+        :class="auditExpanded ? 'max-h-[560px]' : 'max-h-[212px]'">
         <table class="w-full text-left text-xs">
-          <thead class="bg-rack-elevated/60 text-[11px] rm-text-muted border-b border-rack-border">
+          <thead class="sticky top-0 z-10 bg-rack-panel text-[11px] rm-text-muted border-b border-rack-border">
             <tr>
               <th class="py-2 px-3">{{ $t('時間') }}</th>
               <th class="py-2 px-3">{{ $t('操作者 / IP') }}</th>
@@ -118,6 +122,7 @@ const verifyCode = ref('')
 const disableCode = ref('')
 const auditLogs = ref([])
 const auditFilter = ref('')
+const auditExpanded = ref(false)
 const busy = ref(false)
 
 function formatTs(ts) {

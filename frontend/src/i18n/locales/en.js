@@ -945,5 +945,7 @@ export default {
   '綜合晨報已生成（同步推播 {n} 個通道）': 'Morning briefing generated (pushed to {n} channels)',
   'SQLite SD 卡瘦身完成（清理 {n} 筆舊紀錄）': 'SQLite SD maintenance done ({n} aged rows pruned)',
   '確定撤銷此帳號所有裝置的登入狀態？本機亦須重新登入。': 'Revoke all active sessions for this account? You will need to sign in again.',
-  '已撤銷所有裝置憑證': 'Revoked all device sessions'
+  '已撤銷所有裝置憑證': 'Revoked all device sessions',
+  '折疊為 5 行': 'Collapse to 5 rows',
+  '展開檢視 ({count})': 'Expand ({count})'
 }
