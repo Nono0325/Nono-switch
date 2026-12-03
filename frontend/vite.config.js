@@ -9,6 +9,18 @@ export default defineConfig({
     outDir: path.resolve(__dirname, '../master/static'),
     emptyOutDir: true,
     assetsDir: 'assets',
-    sourcemap: false
+    sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/@xterm')) {
+            return 'vendor-xterm'
+          }
+          if (id.includes('node_modules/vue') || id.includes('node_modules/@vue')) {
+            return 'vendor-vue'
+          }
+        }
+      }
+    }
   }
 })

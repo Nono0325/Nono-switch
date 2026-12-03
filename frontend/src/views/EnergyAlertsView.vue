@@ -55,9 +55,21 @@
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
       <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-4">
-        <h3 class="text-base font-bold text-white">{{ $t('🛡️ 自動化告警閾值 & Home Assistant 排風扇聯動') }}</h3>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-base font-bold text-white">{{ $t('🛡️ 自動化告警閾值 & Home Assistant 排風扇聯動') }}</h3>
+          <div class="flex items-center gap-1.5">
+            <button v-if="alerts.silence?.active" @click="setSilence(0)"
+              class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+              {{ $t('🔇 靜音中 ({mins} 分) · 點此解除', { mins: alerts.silence.remaining_mins }) }}
+            </button>
+            <button v-else @click="setSilence(60)"
+              class="px-2.5 py-1 rounded-lg text-[11px] font-medium rm-btn-ghost transition">
+              {{ $t('🔇 維護靜音 1 小時') }}
+            </button>
+          </div>
+        </div>
         <div class="space-y-2.5">
-          <div v-for="r in alerts.rules || []" :key="r.id" class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-2">
+          <div v-for="r in alerts.rules || []" :key="r.id" class="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
             <div>
               <div class="text-xs font-semibold text-white">{{ $td(r.name) }}</div>
               <div class="text-[11px] text-slate-400">
@@ -66,7 +78,14 @@
               </div>
             </div>
             <div class="flex items-center gap-2">
-              <input type="number" v-model.number="r.threshold" @change="updateRule(r)" class="w-16 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono" />
+              <label class="flex items-center gap-1 text-[10px] text-slate-400">
+                <span>{{ $t('閾值') }}</span>
+                <input type="number" v-model.number="r.threshold" @change="updateRule(r)" class="w-16 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono" />
+              </label>
+              <label class="flex items-center gap-1 text-[10px] text-slate-400">
+                <span>{{ $t('冷卻(分)') }}</span>
+                <input type="number" :value="Math.round((r.cooldown_secs || 900) / 60)" @change="r.cooldown_secs = Math.max(60, Number($event.target.value || 15) * 60); updateRule(r)" class="w-14 bg-slate-950 border border-slate-700 rounded px-2 py-1 text-xs font-mono" />
+              </label>
               <input type="checkbox" :checked="!!r.enabled" @change="r.enabled = $event.target.checked ? 1 : 0; updateRule(r)" class="accent-sky-500 w-4 h-4" />
             </div>
           </div>
@@ -74,9 +93,15 @@
       </div>
 
       <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-4">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-base font-bold text-white">{{ $t('📲 主動推播通知通道 (Telegram / LINE / Discord)') }}</h3>
-          <span class="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">PRO</span>
+          <div class="flex items-center gap-2">
+            <button @click="toggleBrowserNotify"
+              class="px-2.5 py-1 rounded-lg text-[11px] font-medium rm-btn-ghost transition">
+              {{ browserNotifyEnabled ? $t('🔔 PWA 瀏覽器推播：開') : $t('🔕 開啟 PWA 瀏覽器推播') }}
+            </button>
+            <span class="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold">PRO</span>
+          </div>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -143,8 +168,13 @@ import { useI18n } from '../i18n'
 const { t, locale } = useI18n()
 const emit = defineEmits(['toast'])
 const energy = ref({ series: [] })
-const alerts = ref({ rules: [], channels: [], events: [] })
+const alerts = ref({ rules: [], channels: [], events: [], silence: { active: false, remaining_mins: 0 } })
 const rateInput = ref(3.5)
+const browserNotifyEnabled = ref(
+  typeof Notification !== 'undefined' &&
+  Notification.permission === 'granted' &&
+  localStorage.getItem('rm_browser_notify') !== '0'
+)
 const newCh = reactive({ kind: 'discord', name: '', webhook_url: '', bot_token: '', chat_id: '', token: '' })
 
 async function loadAll() {
@@ -178,9 +208,40 @@ async function saveRate() {
 async function updateRule(r) {
   await apiFetch(`/api/alerts/rules/${r.id}`, {
     method: 'POST',
-    body: { threshold: r.threshold, enabled: !!r.enabled }
+    body: { threshold: r.threshold, enabled: !!r.enabled, cooldown_secs: r.cooldown_secs || 900 }
   })
   emit('toast', t('已更新規則：{name}', { name: r.name }))
+}
+
+async function setSilence(minutes) {
+  try {
+    const res = await apiFetch('/api/alerts/silence', { method: 'POST', body: { minutes } })
+    alerts.value.silence = res
+    emit('toast', minutes > 0 ? t('已啟用告警維護靜音 {mins} 分鐘', { mins: minutes }) : t('已解除告警維護靜音'))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
+async function toggleBrowserNotify() {
+  if (typeof Notification === 'undefined') {
+    emit('toast', t('此瀏覽器不支援系統推播通知 API'), 'error')
+    return
+  }
+  if (browserNotifyEnabled.value) {
+    localStorage.setItem('rm_browser_notify', '0')
+    browserNotifyEnabled.value = false
+    emit('toast', t('已暫停本機瀏覽器 PWA 推播通知'))
+    return
+  }
+  const perm = await Notification.requestPermission()
+  if (perm === 'granted') {
+    localStorage.setItem('rm_browser_notify', '1')
+    browserNotifyEnabled.value = true
+    emit('toast', t('已啟用 PWA 瀏覽器即時告警推播通知'))
+  } else {
+    emit('toast', t('瀏覽器未授與通知權限，請在網址列設定允許通知'), 'error')
+  }
 }
 
 async function addChannel() {

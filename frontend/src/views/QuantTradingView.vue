@@ -120,6 +120,8 @@
       </a>
     </div>
 
+    <QuantBacktestCard @toast="(m, tp) => emit('toast', m, tp)" />
+
     <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -575,6 +577,7 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch, getAuthToken } from '../api'
 import { useI18n } from '../i18n'
+import QuantBacktestCard from '../components/QuantBacktestCard.vue'
 
 const { t, locale } = useI18n()
 const emit = defineEmits(['toast', 'navigate'])

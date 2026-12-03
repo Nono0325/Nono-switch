@@ -219,6 +219,91 @@ class DisasterBackupService:
         full = os.path.join(self.backup_dir, safe)
         return full if os.path.isfile(full) else None
 
+    def restore_from_bytes(self, archive_bytes: bytes, source_label: str = "upload") -> Dict[str, Any]:
+        """從 .tar.gz 備份檔安全校驗並原子還原資料庫與主金鑰（先自動建立還原前快照）"""
+        if not archive_bytes or len(archive_bytes) > 100 * 1024 * 1024:
+            raise ValueError("備份檔案無效或超過 100 MB 安全上限")
+
+        with tempfile.TemporaryDirectory(prefix="rm_restore_") as tmpd:
+            try:
+                with tarfile.open(fileobj=io.BytesIO(archive_bytes), mode="r:gz") as tf:
+                    members = tf.getmembers()
+                    allowed = {"rackmaster.db", "master.key", "backup_meta.json"}
+                    extracted_db = None
+                    extracted_key = None
+                    for m in members:
+                        # 嚴格防範 Path Traversal 與非預期檔案
+                        norm = os.path.normpath(m.name).replace("\\", "/")
+                        if norm.startswith("/") or ".." in norm.split("/") or norm not in allowed or not m.isfile():
+                            raise ValueError(f"備份壓縮包包含不允許的路徑或項目: {m.name}")
+                        data_f = tf.extractfile(m)
+                        if not data_f:
+                            continue
+                        dest = os.path.join(tmpd, os.path.basename(norm))
+                        with open(dest, "wb") as wf:
+                            wf.write(data_f.read())
+                        if norm == "rackmaster.db":
+                            extracted_db = dest
+                        elif norm == "master.key":
+                            extracted_key = dest
+            except ValueError:
+                raise
+            except Exception as e:
+                raise ValueError(f"無法解析 .tar.gz 備份檔: {e}")
+
+            if not extracted_db or not os.path.isfile(extracted_db):
+                raise ValueError("備份檔缺少核心資料庫 rackmaster.db")
+
+            # 校驗 SQLite 完整性與必要資料表
+            chk_conn = sqlite3.connect(extracted_db)
+            try:
+                res = chk_conn.execute("PRAGMA integrity_check").fetchone()
+                if not res or str(res[0]).lower() != "ok":
+                    raise ValueError(f"SQLite 資料庫完整性校驗失敗: {res}")
+                tables = {r[0] for r in chk_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+                if "users" not in tables or "system_meta" not in tables:
+                    raise ValueError("資料庫結構不完整（缺少 users 或 system_meta 資料表）")
+            finally:
+                chk_conn.close()
+
+            # 還原前先建立一次安全本機快照
+            pre_bkp = self.create_backup(sync_remote=False, triggered_by="pre_restore")
+
+            # 原子熱還原資料庫 + 金鑰
+            with self.db._lock:
+                src_conn = sqlite3.connect(extracted_db)
+                dst_conn = sqlite3.connect(self.db.db_path)
+                try:
+                    src_conn.backup(dst_conn)
+                finally:
+                    dst_conn.close()
+                    src_conn.close()
+                if extracted_key and os.path.isfile(extracted_key):
+                    with open(extracted_key, "rb") as rf:
+                        key_bytes = rf.read()
+                    if len(key_bytes) >= 16:
+                        with open(self.db.security.key_path, "wb") as wf:
+                            wf.write(key_bytes)
+                        try:
+                            os.chmod(self.db.security.key_path, 0o600)
+                        except Exception:
+                            pass
+
+        self._record_history(source_label, len(archive_bytes), "restore", "success", f"還原完成（已留存還原前快照 {pre_bkp['filename']}）")
+        return {
+            "status": "restored",
+            "source": source_label,
+            "pre_restore_snapshot": pre_bkp["filename"],
+            "integrity": "ok",
+        }
+
+    def restore_from_local(self, filename: str) -> Dict[str, Any]:
+        path = self.get_backup_path(filename)
+        if not path:
+            raise FileNotFoundError("找不到指定的本機備份檔")
+        with open(path, "rb") as f:
+            return self.restore_from_bytes(f.read(), source_label=os.path.basename(path))
+
     def get_overview(self) -> Dict[str, Any]:
         local_files = []
         for fn in sorted(os.listdir(self.backup_dir), reverse=True):

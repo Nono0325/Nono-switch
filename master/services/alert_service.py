@@ -134,22 +134,45 @@ class AlertService:
             return [dict(r) for r in conn.execute("SELECT * FROM alert_rules ORDER BY id").fetchall()]
 
     def update_rule(self, rule_id: str, payload: Dict[str, Any]):
+        cooldown_val = None
+        if "cooldown_secs" in payload and payload["cooldown_secs"] is not None:
+            cooldown_val = max(30, min(86400, int(payload["cooldown_secs"])))
+        elif "cooldown_mins" in payload and payload["cooldown_mins"] is not None:
+            cooldown_val = max(30, min(86400, int(payload["cooldown_mins"]) * 60))
         with self.db._lock, self.db._connect() as conn:
             conn.execute(
                 """UPDATE alert_rules SET
                     threshold = COALESCE(?, threshold),
+                    cooldown_secs = COALESCE(?, cooldown_secs),
                     enabled = COALESCE(?, enabled),
                     trigger_ha_fan = COALESCE(?, trigger_ha_fan),
                     ha_fan_entity = COALESCE(?, ha_fan_entity)
                    WHERE id = ?""",
                 (
                     payload.get("threshold"),
+                    cooldown_val,
                     (1 if payload["enabled"] else 0) if "enabled" in payload else None,
                     (1 if payload["trigger_ha_fan"] else 0) if "trigger_ha_fan" in payload else None,
                     payload.get("ha_fan_entity"),
                     rule_id,
                 ),
             )
+
+    def get_silence_status(self) -> Dict[str, Any]:
+        until = float(self.db.get_meta("alerts_silence_until", "0") or 0.0)
+        rem = max(0, int(until - time.time()))
+        return {
+            "active": rem > 0,
+            "silence_until": until,
+            "remaining_secs": rem,
+            "remaining_mins": (rem + 59) // 60 if rem > 0 else 0,
+        }
+
+    def set_silence(self, minutes: int = 60) -> Dict[str, Any]:
+        mins = max(0, min(1440, int(minutes)))
+        until = (time.time() + mins * 60.0) if mins > 0 else 0.0
+        self.db.set_meta("alerts_silence_until", str(until))
+        return self.get_silence_status()
 
     def list_events(self, limit: int = 40) -> List[Dict[str, Any]]:
         with self.db._lock, self.db._connect() as conn:
@@ -237,7 +260,8 @@ class AlertService:
         self._last_fired[dedup_key] = now
 
         notified = 0
-        if allow_push:
+        silenced = self.get_silence_status()["active"]
+        if allow_push and not silenced:
             for ch in self.list_channels(include_secrets=True):
                 if ch.get("enabled"):
                     try:

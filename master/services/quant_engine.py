@@ -1545,6 +1545,187 @@ class QuantTradingEngine:
             ])
         return "\ufeff" + buf.getvalue()
 
+    async def run_historical_backtest(
+        self,
+        inst_id: str = "BTC-USDT",
+        days: int = 90,
+        stop_loss_pct: float = 0.03,
+        take_profit_pct: float = 0.07,
+        position_pct: float = 0.35,
+        initial_capital: float = 10000.0,
+        mock_candles: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """90 天歷史 K 線策略回測沙盒（含 0.1% 手續費 + 5bps 滑點 + Buy&Hold 基準對比）"""
+        import math
+
+        sym = str(inst_id or "BTC-USDT").upper().strip()
+        fw_cfg = getattr(self.firewall, "config", None) or {}
+        allowed = set(fw_cfg.get("symbols") or ["BTC-USDT", "ETH-USDT", "SOL-USDT"])
+        if sym not in allowed:
+            sym = "BTC-USDT"
+
+        days = max(14, min(180, int(days)))
+        sl_pct = max(0.005, min(0.15, float(stop_loss_pct)))
+        tp_pct = max(0.01, min(0.40, float(take_profit_pct)))
+        pos_pct = max(0.05, min(0.60, float(position_pct)))
+        cap0 = max(100.0, float(initial_capital))
+
+        candles: List[Dict[str, Any]] = []
+        data_source = "okx_live_4h"
+        if mock_candles:
+            candles = list(mock_candles)
+            data_source = "mock"
+        else:
+            try:
+                bar_limit = min(300, max(60, days * 6))
+                candles = await self.okx.get_candles(sym, bar="4H", limit=bar_limit)
+            except Exception as e:
+                logger.info(f"[Backtest] OKX 歷史 K 線抓取失敗，改用離線基準序列: {e}")
+                candles = []
+
+        if len(candles) < 30:
+            # 離線或 API 限流時產出確定性基準模擬序列
+            data_source = "offline_synthetic"
+            base_px = 65000.0 if sym.startswith("BTC") else (3200.0 if sym.startswith("ETH") else 150.0)
+            now_ts = time.time()
+            n_bars = min(240, max(60, days * 4))
+            candles = []
+            px = base_px
+            for i in range(n_bars):
+                drift = 0.0012 * math.sin(i / 11.0) + 0.0005 * math.cos(i / 4.5) + 0.00025
+                px = max(1.0, px * (1.0 + drift))
+                candles.append({
+                    "ts": now_ts - (n_bars - i) * 14400,
+                    "open": px * 0.998,
+                    "high": px * 1.006,
+                    "low": px * 0.994,
+                    "close": px,
+                    "vol": 100.0,
+                })
+
+        closes = [float(c["close"]) for c in candles]
+        times = [float(c.get("ts") or 0) for c in candles]
+        fee_rate = 0.001  # 0.10% taker
+        slip = 0.0005     # 5 bps slippage
+
+        # 預計算 EMA12 / EMA26 / RSI14
+        ema12, ema26 = [closes[0]], [closes[0]]
+        a12, a26 = 2.0 / 13.0, 2.0 / 27.0
+        for px in closes[1:]:
+            ema12.append(px * a12 + ema12[-1] * (1.0 - a12))
+            ema26.append(px * a26 + ema26[-1] * (1.0 - a26))
+
+        rsi = [50.0] * len(closes)
+        gains, losses = [], []
+        for i in range(1, len(closes)):
+            d = closes[i] - closes[i - 1]
+            gains.append(max(0.0, d))
+            losses.append(max(0.0, -d))
+            if i >= 14:
+                ag = sum(gains[-14:]) / 14.0
+                al = sum(losses[-14:]) / 14.0
+                rsi[i] = 100.0 if al == 0 else (100.0 - 100.0 / (1.0 + ag / al))
+
+        cash = cap0
+        qty = 0.0
+        entry_px = 0.0
+        wins = 0
+        closed_trades = 0
+        peak_eq = cap0
+        max_dd = 0.0
+        eq_series: List[float] = []
+        bm_series: List[float] = []
+        bar_returns: List[float] = []
+        prev_eq = cap0
+        p0 = closes[26] if len(closes) > 26 else closes[0]
+
+        for i in range(26, len(closes)):
+            px = closes[i]
+            hi = float(candles[i].get("high", px))
+            lo = float(candles[i].get("low", px))
+
+            # 檢查持倉硬止損 / 止盈 / 轉空訊號
+            if qty > 0:
+                exit_px = None
+                if lo <= entry_px * (1.0 - sl_pct):
+                    exit_px = entry_px * (1.0 - sl_pct) * (1.0 - slip)
+                elif hi >= entry_px * (1.0 + tp_pct):
+                    exit_px = entry_px * (1.0 + tp_pct) * (1.0 - slip)
+                elif ema12[i] < ema26[i] and rsi[i] < 45.0:
+                    exit_px = px * (1.0 - slip)
+
+                if exit_px is not None:
+                    proceeds = qty * exit_px * (1.0 - fee_rate)
+                    pnl = proceeds - (qty * entry_px)
+                    cash += proceeds
+                    closed_trades += 1
+                    if pnl > 0:
+                        wins += 1
+                    qty = 0.0
+                    entry_px = 0.0
+            else:
+                # 順勢多頭或超賣反彈進場
+                if (ema12[i] > ema26[i] and 35.0 <= rsi[i] <= 68.0) or (rsi[i] < 30.0 and closes[i] > closes[i - 1]):
+                    alloc = cash * pos_pct
+                    if alloc >= 20.0:
+                        buy_px = px * (1.0 + slip)
+                        net = alloc * (1.0 - fee_rate)
+                        qty = net / buy_px
+                        entry_px = buy_px
+                        cash -= alloc
+
+            cur_eq = cash + qty * px
+            if cur_eq > peak_eq:
+                peak_eq = cur_eq
+            dd = ((peak_eq - cur_eq) / peak_eq) * 100.0 if peak_eq > 0 else 0.0
+            if dd > max_dd:
+                max_dd = dd
+            if prev_eq > 0:
+                bar_returns.append((cur_eq - prev_eq) / prev_eq)
+            prev_eq = cur_eq
+            eq_series.append(round(cur_eq, 2))
+            bm_series.append(round(cap0 * (px / p0), 2))
+
+        final_eq = eq_series[-1] if eq_series else cap0
+        final_bm = bm_series[-1] if bm_series else cap0
+        tot_ret = round(((final_eq - cap0) / cap0) * 100.0, 2)
+        bm_ret = round(((final_bm - cap0) / cap0) * 100.0, 2)
+        win_rate = round((wins / closed_trades) * 100.0, 1) if closed_trades > 0 else 0.0
+
+        sharpe = 0.0
+        if len(bar_returns) >= 5:
+            mean_r = sum(bar_returns) / len(bar_returns)
+            var_r = sum((r - mean_r) ** 2 for r in bar_returns) / max(1, len(bar_returns) - 1)
+            std_r = math.sqrt(var_r)
+            if std_r > 1e-9:
+                sharpe = round((mean_r / std_r) * math.sqrt(365 * 6), 2)
+
+        # 下採樣至最多 60 點供前端繪圖
+        step = max(1, len(eq_series) // 60)
+        sampled_eq = eq_series[::step]
+        sampled_bm = bm_series[::step]
+        if eq_series and sampled_eq[-1] != eq_series[-1]:
+            sampled_eq.append(eq_series[-1])
+            sampled_bm.append(bm_series[-1])
+
+        return {
+            "inst_id": sym,
+            "days": days,
+            "data_source": data_source,
+            "candles_used": len(candles),
+            "initial_capital": cap0,
+            "final_equity_usdt": round(final_eq, 2),
+            "total_return_pct": tot_ret,
+            "benchmark_return_pct": bm_ret,
+            "alpha_pct": round(tot_ret - bm_ret, 2),
+            "max_drawdown_pct": round(max_dd, 2),
+            "sharpe_ratio": sharpe,
+            "win_rate_pct": win_rate,
+            "trades_count": closed_trades,
+            "equity_curve": sampled_eq,
+            "benchmark_curve": sampled_bm,
+        }
+
     def get_overview(self) -> Dict[str, Any]:
         champ_pf = self._get_portfolio_state("champion")
         demo_stats = self._get_demo_stats()
