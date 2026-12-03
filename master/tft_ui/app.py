@@ -200,6 +200,8 @@ class RackTouchApp:
     def run_hardware_loop(self):
         drv = ILI9341TouchDriver()
         last_refresh = 0.0
+        was_pressed = False
+        release_count = 0
         try:
             self.refresh_state()
             drv.display_image(self.current_image())
@@ -209,16 +211,25 @@ class RackTouchApp:
                 now = time.time()
                 pt = drv.read_touch()
                 if pt:
-                    logger.info("Touch detected at (%d, %d) on screen=%s", pt[0], pt[1], self.screen)
-                    if drv.brightness == 0:
-                        drv.set_backlight(100)
-                        self.last_touch_ts = now
-                    else:
-                        act = self.handle_touch(pt[0], pt[1])
-                        logger.info("Touch action=%s -> screen=%s", act, self.screen)
-                    drv.display_image(self.current_image())
-                    time.sleep(0.22)
+                    release_count = 0
+                    if not was_pressed:
+                        was_pressed = True
+                        logger.info("Touch detected at (%d, %d) on screen=%s", pt[0], pt[1], self.screen)
+                        if drv.brightness == 0:
+                            drv.set_backlight(100)
+                            self.last_touch_ts = now
+                        else:
+                            act = self.handle_touch(pt[0], pt[1])
+                            logger.info("Touch action=%s -> screen=%s", act, self.screen)
+                        drv.display_image(self.current_image())
+                    time.sleep(0.05)
                     continue
+                else:
+                    if was_pressed:
+                        release_count += 1
+                        if release_count >= 3:
+                            was_pressed = False
+                            release_count = 0
 
                 idle = now - self.last_touch_ts
                 night = bool(((self.state.get("snapshot") or {}).get("night_mode") or {}).get("active"))

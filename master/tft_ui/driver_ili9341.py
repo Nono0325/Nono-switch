@@ -98,9 +98,13 @@ class ILI9341TouchDriver:
         self._pwm = None
         self.brightness = 100
 
-        # XPT2046 校準邊界（可在實體安裝後微調）
-        self.cal_x_min, self.cal_x_max = 260, 3850
-        self.cal_y_min, self.cal_y_max = 260, 3850
+        # XPT2046 橫向 (MADCTL=0x28, 320×240 Landscape) 座標映射與校準邊界
+        # 紅板 2.8" ILI9341 轉橫向 90° 後：0x90 為橫向 X (左→右)、0xD0 為縱向 Y (下→上，需反轉)
+        self.swap_xy = True
+        self.invert_x = False
+        self.invert_y = True
+        self.cal_x_min, self.cal_x_max = 240, 3880
+        self.cal_y_min, self.cal_y_max = 240, 3880
 
         self._try_init_hardware()
 
@@ -210,8 +214,18 @@ class ILI9341TouchDriver:
         xs.sort()
         ys.sort()
         mx, my = xs[len(xs) // 2], ys[len(ys) // 2]
-        px = int((mx - self.cal_x_min) / max(1, self.cal_x_max - self.cal_x_min) * WIDTH)
-        py = int((my - self.cal_y_min) / max(1, self.cal_y_max - self.cal_y_min) * HEIGHT)
+        if self.swap_xy:
+            ux, uy = my, mx
+        else:
+            ux, uy = mx, my
+        nx = (ux - self.cal_x_min) / max(1, self.cal_x_max - self.cal_x_min)
+        ny = (uy - self.cal_y_min) / max(1, self.cal_y_max - self.cal_y_min)
+        if self.invert_x:
+            nx = 1.0 - nx
+        if self.invert_y:
+            ny = 1.0 - ny
+        px = int(nx * WIDTH)
+        py = int(ny * HEIGHT)
         return max(0, min(WIDTH - 1, px)), max(0, min(HEIGHT - 1, py))
 
     def close(self):
