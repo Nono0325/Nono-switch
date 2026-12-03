@@ -27,6 +27,8 @@
 
     <RbacUsersCard v-if="!currentUser || currentUser.role === 'admin'" :current-username="currentUser?.username || ''" @toast="(m, tp) => $emit('toast', m, tp)" />
 
+    <ElasticComputePoolCard @toast="(m, tp) => $emit('toast', m, tp)" />
+
     <V5OperationsSuiteCard @toast="(m, tp) => $emit('toast', m, tp)" />
 
     <SystemLogsCard @toast="(m, tp) => $emit('toast', m, tp)" />
@@ -148,6 +150,12 @@
             <label class="block text-slate-400 mb-1">{{ $t('SSH / 插件密碼或 SNMP Community (AES 加密)') }}</label>
             <input v-model="editingDev.ssh_pass" type="password" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5" :placeholder="$t('不修改請留空或保持 ********')" />
           </div>
+          <div class="flex items-end pb-1.5">
+            <label class="inline-flex items-center gap-2 text-slate-300 cursor-pointer">
+              <input v-model="editingDev.ephemeral" type="checkbox" />
+              <span>{{ $t('彈性電腦節點（關機不發離線告警）') }}</span>
+            </label>
+          </div>
         </div>
         <div class="flex justify-end gap-2">
           <button v-if="editingDev.driver !== 'agent'" @click="testDriver" class="px-3 py-1.5 rounded-lg bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs">{{ $t('⚡ 測試驅動連線') }}</button>
@@ -210,6 +218,7 @@ import SecurityAudit2FACard from '../components/SecurityAudit2FACard.vue'
 import RbacUsersCard from '../components/RbacUsersCard.vue'
 import SystemLogsCard from '../components/SystemLogsCard.vue'
 import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
+import ElasticComputePoolCard from '../components/ElasticComputePoolCard.vue'
 
 const { t, locale, locales, setLocale } = useI18n()
 

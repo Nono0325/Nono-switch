@@ -261,10 +261,14 @@ class MetricsCollector:
                 data = resp.json()
                 preserved_name = dev.get("name")
                 preserved_rack = dev.get("rack_id", "default")
+                preserved_ephemeral = bool(dev.get("ephemeral") or (dev.get("extra_config") or {}).get("ephemeral"))
+                preserved_suppress = bool(dev.get("suppress_offline_alert") or preserved_ephemeral)
                 result.update(data)
                 if preserved_name:
                     result["name"] = preserved_name
                 result["rack_id"] = preserved_rack
+                result["ephemeral"] = preserved_ephemeral
+                result["suppress_offline_alert"] = preserved_suppress
                 result["online"] = True
 
                 if "pcie_nas" in result.get("capabilities", []):
@@ -321,6 +325,10 @@ class MetricsCollector:
             pass
 
         result["online"] = False
+        result["ephemeral"] = bool(dev.get("ephemeral") or (dev.get("extra_config") or {}).get("ephemeral"))
+        result["suppress_offline_alert"] = bool(dev.get("suppress_offline_alert") or result["ephemeral"])
+        if result["ephemeral"]:
+            result["status_label"] = "待命／關機中（彈性節點）"
         caps = result.get("capabilities", [])
         result["category"] = dev.get("category") or self.assign_category(caps, result.get("type", ""))
         result["rack_id"] = dev.get("rack_id", "default")

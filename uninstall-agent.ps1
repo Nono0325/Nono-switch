@@ -1,4 +1,4 @@
-﻿# ==============================================================================
+# ==============================================================================
 #  Rack Master (Universal Agent) - Windows 移除開機自啟動與背景服務
 # ==============================================================================
 
@@ -15,12 +15,14 @@ if ($existingTask) {
     Write-Host "✓ 成功停止並刪除 Windows 工作排程: $taskName" -ForegroundColor Green
 }
 
-# 2. 清理 Startup 資料夾捷徑與 VBS
+# 2. 清理 Startup 資料夾捷徑與舊版 VBS
 $startupFolder = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::Startup)
-$vbsPath = Join-Path $startupFolder "RackMasterAgent.vbs"
-if (Test-Path $vbsPath) {
-    Remove-Item $vbsPath -Force -ErrorAction SilentlyContinue
-    Write-Host "✓ 成功移除 Windows Startup 開機自啟動腳本: $vbsPath" -ForegroundColor Green
+foreach ($fname in @("RackMasterAgent.vbs", "RackMasterAgent.lnk")) {
+    $p = Join-Path $startupFolder $fname
+    if (Test-Path $p) {
+        Remove-Item $p -Force -ErrorAction SilentlyContinue
+        Write-Host "✓ 成功移除 Windows Startup 開機自啟動項目: $p" -ForegroundColor Green
+    }
 }
 
 # 3. 停止正在運行的 Agent 進程

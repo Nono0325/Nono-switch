@@ -200,9 +200,9 @@ class AlertService:
             name = node.get("name", nid)
             online = bool(node.get("online"))
 
-            # 1. 節點離線偵測 (排除夜間模式合法休眠中之節點！)
+            # 1. 節點離線偵測 (排除夜間模式合法休眠中，以及彈性個人電腦節點 ephemeral！)
             if not online:
-                if night_active and nid in night_targets:
+                if (night_active and nid in night_targets) or node.get("ephemeral") or node.get("suppress_offline_alert"):
                     self._offline_since.pop(nid, None)
                 else:
                     since = self._offline_since.setdefault(nid, now)

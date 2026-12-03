@@ -27,6 +27,7 @@ from routers.devstudio_router import create_devstudio_router
 from routers.firewall_news_router import create_firewall_news_router
 from routers.system_admin_router import create_system_admin_router
 from routers.v43_v50_router import create_v43_v50_router
+from routers.compute_pool_router import create_compute_pool_router
 from core.licensing import LicenseManager
 from services.ssh_bridge import SSHWebBridge
 from services.homeassistant_service import HomeAssistantService
@@ -173,9 +174,9 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             await listener.stop()
 
     app = FastAPI(
-        title="Rack Master v5.0 | Edge AI, Quant, Touch OS & Home Cloud",
-        description="極簡主義軟硬整合機架中控、AI 雙向總管、2.8 吋實體觸控介面、加密災難復原與智慧家庭平台",
-        version="5.0.0",
+        title="Rack Master v5.1 | Elastic GPU Pool, Touch OS & Home Cloud",
+        description="極簡主義軟硬整合機架中控、彈性 RTX 算力池、AI 雙向總管、2.8 吋實體觸控介面與加密災難復原平台",
+        version="5.1.0",
         lifespan=lifespan,
     )
 
@@ -194,7 +195,8 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             self.gzip_app = GZipMiddleware(asgi_app, minimum_size=500, compresslevel=5)
 
         async def __call__(self, scope, receive, send):
-            if scope["type"] == "http" and not (scope.get("path") or "").startswith("/embed/"):
+            p = scope.get("path") or ""
+            if scope["type"] == "http" and not p.startswith(("/embed/", "/api/ollama-pool/")):
                 await self.gzip_app(scope, receive, send)
             else:
                 await self.raw_app(scope, receive, send)
@@ -244,7 +246,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
                     break
 
         # API 與工作台內嵌代理資安閘道：保護所有非公開 /api/* 與 /embed/* 端點
-        if (path.startswith("/api/") or path.startswith("/embed/")) and path not in PUBLIC_API_PATHS:
+        if (path.startswith("/api/") or path.startswith("/embed/")) and path not in PUBLIC_API_PATHS and not path.startswith("/api/ollama-pool/"):
             # 僅當尚未完成首次開機設定時，開放 setup 掃描與完成端點
             if path in ("/api/setup/scan-lan", "/api/setup/complete") and not listener.db.is_setup_completed():
                 pass
@@ -285,6 +287,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     app.include_router(create_firewall_news_router(listener, _extract_client_ip))
     app.include_router(create_system_admin_router(listener, _extract_client_ip))
     app.include_router(create_v43_v50_router(listener, _extract_client_ip))
+    app.include_router(create_compute_pool_router(listener))
 
     # ==========================================================================
     # 1. 健康檢查、首次開機設定精靈 (Onboarding Wizard) 與登入驗證 API

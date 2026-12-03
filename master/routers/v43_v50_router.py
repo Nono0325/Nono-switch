@@ -142,30 +142,59 @@ def create_v43_v50_router(listener, extract_ip_fn: Callable[[Request], str]) -> 
             raise HTTPException(status_code=404, detail=str(e))
 
     # ------------------------------------------------------------------
-    # 5. 2.8" ILI9341 (320×240) 方案 D 雙態觸控畫面即時渲染預覽
+    # 5. 2.8" ILI9341 (320×240) 方案 D v5.1 雙態觸控畫面即時狀態與渲染預覽
     # ------------------------------------------------------------------
-    @router.get("/api/tft/state")
-    async def get_tft_state_payload():
+    _weather_cache = {"ts": 0.0, "text": "台北 26°C 晴"}
+
+    def _get_live_weather_text() -> str:
+        import time as _t
+        import urllib.request as _ur
+        import json as _js
+        now = _t.time()
+        if (now - _weather_cache["ts"]) < 1800 and _weather_cache["ts"] > 0:
+            return _weather_cache["text"]
+        _weather_cache["ts"] = now
+        try:
+            url = "https://api.open-meteo.com/v1/forecast?latitude=25.033&longitude=121.565&current=temperature_2m,weather_code&hourly=precipitation_probability&forecast_days=1&timezone=Asia%2FTaipei"
+            req = _ur.Request(url, headers={"User-Agent": "RackMaster/5.1"})
+            with _ur.urlopen(req, timeout=2.5) as r:
+                d = _js.loads(r.read().decode("utf-8"))
+                cur = d.get("current") or {}
+                temp = cur.get("temperature_2m")
+                wcode = int(cur.get("weather_code") or 0)
+                wmap = {0: "晴", 1: "晴時多雲", 2: "多雲", 3: "陰", 45: "霧", 51: "毛雨", 61: "小雨", 63: "中雨", 65: "大雨", 80: "陣雨", 95: "雷雨"}
+                desc = wmap.get(wcode, "多雲" if wcode < 50 else "有雨")
+                probs = (d.get("hourly") or {}).get("precipitation_probability") or []
+                pop = int(probs[0]) if probs else 0
+                if isinstance(temp, (int, float)):
+                    _weather_cache["text"] = f"台北 {temp:.0f}°C {desc}" + (f" · 雨{pop}%" if pop >= 20 else "")
+        except Exception:
+            pass
+        return _weather_cache["text"]
+
+    async def _build_tft_state() -> dict:
         snap = await listener.get_latest_snapshot()
         return {
             "snapshot": snap,
             "ups": listener.ups.get_status(force_refresh=False),
             "lan": listener.lan_scanner.scan(force_refresh=False),
             "quant": listener.quant.get_overview(),
+            "compute_pool": listener.compute_pool.get_pool_overview(snapshot=snap),
+            "compute_queue": listener.compute_queue.get_status(),
+            "alerts_recent": listener.alerts.list_events(limit=5),
+            "weather_text": _get_live_weather_text(),
             "version": listener.ota.get_local_version(),
         }
 
+    @router.get("/api/tft/state")
+    async def get_tft_state_payload():
+        return await _build_tft_state()
+
     @router.get("/api/tft/preview.png")
-    async def render_tft_preview_png(screen: str = Query("standby"), theme: str = Query("dark")):
+    async def render_tft_preview_png(screen: str = Query("standby"), theme: str = Query("dark"), style: int = Query(0)):
         from tft_ui.renderer import render_screen_png_bytes
-        snap = await listener.get_latest_snapshot()
-        state = {
-            "snapshot": snap,
-            "ups": listener.ups.get_status(force_refresh=False),
-            "lan": listener.lan_scanner.scan(force_refresh=False),
-            "quant": listener.quant.get_overview(),
-            "version": listener.ota.get_local_version(),
-        }
+        state = await _build_tft_state()
+        state["standby_style"] = style
         png = render_screen_png_bytes(state, screen=screen, theme=theme)
         return Response(content=png, media_type="image/png", headers={"Cache-Control": "no-cache"})
 

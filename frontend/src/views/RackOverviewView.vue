@@ -190,7 +190,7 @@
 
               <span class="px-2.5 py-1 rounded-md border border-rack-border text-[11px] font-medium shrink-0"
                 :class="node.online ? 'rm-text' : 'rm-text-muted'">
-                {{ node.online ? $t('在線') : $t('離線') }}
+                {{ node.online ? (node.compute_pool?.compute_pool_active ? $t('算力已併入') : $t('在線')) : (node.ephemeral ? $t('休眠待命') : $t('離線')) }}
               </span>
             </div>
 
