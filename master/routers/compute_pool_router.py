@@ -50,8 +50,8 @@ def create_compute_pool_router(listener) -> APIRouter:
                 "auto_join_on_boot": body.get("auto_join_on_boot"),
                 "auto_yield_for_games": body.get("auto_yield_for_games"),
             })
-            listener.audit_2fa.log_event(
-                "compute_pool_toggle",
+            listener.audit_2fa.record(
+                action="compute_pool_toggle",
                 actor=getattr(request.state, "user", {}).get("username", "admin"),
                 ip=request.client.host if request.client else "",
                 target=device_id,
