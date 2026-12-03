@@ -98,6 +98,26 @@ def _build_embed_shim_js(app_id: str, prefix: str) -> str:
         "    window.WebSocket.CLOSING = OrigWS.CLOSING;\n"
         "    window.WebSocket.CLOSED = OrigWS.CLOSED;\n"
         "  }\n"
+        "  var origSetAttr = Element.prototype.setAttribute;\n"
+        "  Element.prototype.setAttribute = function(name, value) {\n"
+        "    if ((name === 'href' || name === 'src') && typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') && !value.startsWith(PREFIX + '/')) {\n"
+        "      value = PREFIX + value;\n"
+        "    }\n"
+        "    return origSetAttr.call(this, name, value);\n"
+        "  };\n"
+        "  ['href', 'src'].forEach(function(prop) {\n"
+        "    var protos = prop === 'href' ? [HTMLLinkElement.prototype, HTMLAnchorElement.prototype] : [HTMLScriptElement.prototype, HTMLImageElement.prototype];\n"
+        "    protos.forEach(function(proto) {\n"
+        "      var desc = Object.getOwnPropertyDescriptor(proto, prop);\n"
+        "      if (desc && desc.set) {\n"
+        "        Object.defineProperty(proto, prop, {\n"
+        "          configurable: true,\n"
+        "          get: desc.get,\n"
+        "          set: function(v) { return desc.set.call(this, rewriteUrl(v)); }\n"
+        "        });\n"
+        "      }\n"
+        "    });\n"
+        "  });\n"
         "})();\n"
     )
 
@@ -107,15 +127,40 @@ def rewrite_embedded_html(html_text: str, app_id: str, prefix: str) -> str:
     out = html_text
     if app_id == "openclaw":
         out = out.replace('data-openclaw-control-ui-base-path=""', f'data-openclaw-control-ui-base-path="{prefix}"')
-        out = out.replace('"/assets/', f'"{prefix}/assets/')
-        out = out.replace("'/assets/", f"'{prefix}/assets/")
+        # 針對 <script type="importmap">：保留原本 key ("/assets/...") 並僅改寫對應 value (:"/embed/openclaw/assets/...")，
+        # 同時額外複製一份帶前綴的 key，確保任何相對或根相對 import 都能精準命中！
+        def _rewrite_importmap(m):
+            import json as _json
+            raw_json = m.group(2)
+            try:
+                data = _json.loads(raw_json)
+                imps = data.get("imports")
+                if isinstance(imps, dict):
+                    new_imps = {}
+                    for k, v in imps.items():
+                        nv = (prefix + v) if isinstance(v, str) and v.startswith("/") and not v.startswith(prefix + "/") else v
+                        new_imps[k] = nv
+                        if isinstance(k, str) and k.startswith("/") and not k.startswith(prefix + "/"):
+                            new_imps[prefix + k] = nv
+                    data["imports"] = new_imps
+                    return m.group(1) + _json.dumps(data, separators=(",", ":")) + m.group(3)
+            except Exception:
+                pass
+            return m.group(0)
+
+        out = re.sub(
+            r'(<script\b[^>]*type=["\']importmap["\'][^>]*>)([\s\S]*?)(</script>)',
+            _rewrite_importmap,
+            out,
+            flags=re.IGNORECASE,
+        )
     else:
         out = out.replace('"/_app/', f'"{prefix}/_app/')
         out = out.replace("'/_app/", f"'{prefix}/_app/")
         out = out.replace('"/static/', f'"{prefix}/static/')
         out = out.replace("'/static/", f"'{prefix}/static/")
 
-    # 改寫剩餘根相對 src="/..." / href="/..."（避免重複前綴或 protocol-relative //）
+    # 改寫根相對 src="/..." / href="/..."（避免重複前綴或 protocol-relative //）
     out = re.sub(
         r'(\b(?:src|href)=["\'])/(?!/' + r"|" + re.escape(prefix.lstrip("/")) + r"/)",
         rf"\1{prefix}/",
@@ -136,6 +181,13 @@ def _relax_csp_for_iframe(csp: str) -> str:
     if not csp:
         return ""
     out = re.sub(r"frame-ancestors\s+'none'", "frame-ancestors 'self'", csp, flags=re.IGNORECASE)
+    # 改寫 importmap 後內聯腳本 sha256 雜湊會改變，故將 script-src 改為同源安全規則
+    out = re.sub(
+        r"script-src\s+[^;]+",
+        "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
+        out,
+        flags=re.IGNORECASE,
+    )
     return out
 
 
