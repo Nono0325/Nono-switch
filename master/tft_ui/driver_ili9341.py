@@ -101,7 +101,7 @@ class ILI9341TouchDriver:
         # XPT2046 橫向 (MADCTL=0x28, 320×240 Landscape) 座標映射與校準邊界
         # 紅板 2.8" ILI9341 轉橫向 90° 後：0x90 為橫向 X (左→右)、0xD0 為縱向 Y (下→上，需反轉)
         self.swap_xy = True
-        self.invert_x = False
+        self.invert_x = True
         self.invert_y = True
         self.cal_x_min, self.cal_x_max = 240, 3880
         self.cal_y_min, self.cal_y_max = 240, 3880
