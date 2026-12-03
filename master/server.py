@@ -989,7 +989,12 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             "driver": payload.get("driver", "agent"),
             "ssh_user": payload.get("ssh_user", "root"),
             "ssh_pass": payload.get("ssh_pass"),
+            "agent_token": payload.get("agent_token"),
             "extra_config": payload.get("extra_config"),
+            "ephemeral": payload.get("ephemeral"),
+            "suppress_offline_alert": payload.get("suppress_offline_alert"),
+            "compute_pool_enabled": payload.get("compute_pool_enabled"),
+            "ollama_port": payload.get("ollama_port"),
             "paired": 1,
         }
         listener.db.upsert_device(dev_record)
