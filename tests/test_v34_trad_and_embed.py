@@ -55,7 +55,7 @@ class TestV34TradAndEmbed(unittest.TestCase):
               </item>
             </channel></rss>"""
             asyncio.run(ns.sync_all_sources(mock_xml_by_source={"bbc_world": sample_xml}))
-            arts = ns.list_articles(limit=10)
+            arts = ns.list_articles(query="美國科技巨頭", limit=10)
             self.assertTrue(any("美國科技巨頭" in a["title"] and "人工智慧晶片與軟體更新" in a["title"] for a in arts))
             self.assertTrue(any("網路安全專家" in a["summary"] and "伺服器" in a["summary"] for a in arts))
 

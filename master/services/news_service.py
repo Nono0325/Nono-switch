@@ -40,6 +40,9 @@ BUILTIN_NEWS_SOURCES = [
     ("bbc_world", "BBC World News", "world", "https://feeds.bbci.co.uk/news/world/rss.xml", "en"),
     ("npr_world", "NPR World News", "world", "https://feeds.npr.org/1004/rss.xml", "en"),
     ("cna_world", "中央社 CNA 國際", "taiwan", "https://feeds.feedburner.com/rsscna/intworld", "zh-TW"),
+    ("cna_finance", "中央社 CNA 財經", "finance", "https://feeds.feedburner.com/rsscna/finance", "zh-TW"),
+    ("cna_tech", "中央社 CNA 科技", "tech", "https://feeds.feedburner.com/rsscna/technology", "zh-TW"),
+    ("ithome_sec", "iThome 資安與科技", "security", "https://www.ithome.com.tw/rss", "zh-TW"),
     ("cnbc_finance", "CNBC Top Markets", "finance", "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664", "en"),
     ("coindesk", "CoinDesk Crypto", "finance", "https://www.coindesk.com/arc/outboundfeeds/rss/", "en"),
     ("hn_front", "Hacker News Top", "tech", "https://hnrss.org/frontpage", "en"),
@@ -335,6 +338,8 @@ class NewsService:
                 d = dict(r)
                 d["title"] = to_traditional_tw(d.get("title", ""))
                 d["summary"] = to_traditional_tw(d.get("summary", ""))
+                d["title_zh"] = to_traditional_tw(d.get("title_zh", "") or "")
+                d["summary_zh"] = to_traditional_tw(d.get("summary_zh", "") or "")
                 d["bookmarked"] = bool(d["bookmarked"])
                 out.append(d)
             return out
@@ -347,6 +352,69 @@ class NewsService:
             new_val = 0 if int(row["bookmarked"]) else 1
             conn.execute("UPDATE news_articles SET bookmarked = ? WHERE id = ?", (new_val, article_id))
         return {"id": article_id, "bookmarked": bool(new_val)}
+
+    async def translate_article(self, article_id: str, model_override: Optional[str] = None, force_mock: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        """將單篇英文國際新聞透過 Jetson AGX Xavier GPU 翻譯為台灣繁體中文並快取於 SQLite"""
+        with self.db._lock, self.db._connect() as conn:
+            row = conn.execute("SELECT * FROM news_articles WHERE id = ?", (article_id,)).fetchone()
+            if not row:
+                raise KeyError("找不到該篇新聞")
+            art = dict(row)
+
+        if art.get("title_zh") and not force_mock:
+            return {
+                "id": article_id,
+                "title_zh": to_traditional_tw(art["title_zh"]),
+                "summary_zh": to_traditional_tw(art.get("summary_zh") or ""),
+                "cached": True,
+            }
+
+        title_zh = ""
+        summary_zh = ""
+        if force_mock:
+            title_zh = to_traditional_tw(force_mock.get("title_zh", ""))
+            summary_zh = to_traditional_tw(force_mock.get("summary_zh", ""))
+        else:
+            xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
+            xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
+            model_name = (model_override or self.cfg.get("briefing_model") or "qwen2.5:1.5b").strip()
+            prompt = (
+                "你是專業台灣新聞編譯。請將以下英文新聞標題與摘要精準翻譯為【台灣繁體中文】，嚴禁任何簡體字。\n"
+                "請嚴格依以下兩行格式輸出，不要加任何多餘說明：\n"
+                "TITLE: <繁中標題>\n"
+                "SUMMARY: <繁中摘要>\n\n"
+                f"Original Title: {art.get('title', '')}\n"
+                f"Original Summary: {art.get('summary', '')}"
+            )
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                r = await client.post(
+                    f"http://{xavier_ip}:11435/api/generate",
+                    json={
+                        "model": model_name,
+                        "prompt": prompt,
+                        "stream": False,
+                        "options": {"temperature": 0.2, "num_predict": 240, "num_ctx": 1024},
+                    },
+                )
+                r.raise_for_status()
+                raw_txt = (r.json().get("response") or "").strip()
+            for line in raw_txt.splitlines():
+                s = line.strip()
+                if s.upper().startswith("TITLE:"):
+                    title_zh = s.split(":", 1)[1].strip()
+                elif s.upper().startswith("SUMMARY:"):
+                    summary_zh = s.split(":", 1)[1].strip()
+            if not title_zh:
+                title_zh = raw_txt.splitlines()[0].strip()[:200] if raw_txt else art.get("title", "")
+            title_zh = to_traditional_tw(title_zh)
+            summary_zh = to_traditional_tw(summary_zh)
+
+        with self.db._lock, self.db._connect() as conn:
+            conn.execute(
+                "UPDATE news_articles SET title_zh = ?, summary_zh = ? WHERE id = ?",
+                (title_zh, summary_zh, article_id),
+            )
+        return {"id": article_id, "title_zh": title_zh, "summary_zh": summary_zh, "cached": False}
 
     # ------------------------------------------------------------------
     # Daily AI Morning Briefing (Jetson Xavier Qwen2.5 + Graceful Fallback)

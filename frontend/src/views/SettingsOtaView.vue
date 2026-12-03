@@ -21,9 +21,13 @@
       </div>
     </section>
 
-    <BackupVaultCard @toast="$emit('toast', $event)" />
+    <BackupVaultCard @toast="(m, tp) => $emit('toast', m, tp)" />
 
-    <SecurityAudit2FACard @toast="$emit('toast', $event)" />
+    <SecurityAudit2FACard @toast="(m, tp) => $emit('toast', m, tp)" />
+
+    <RbacUsersCard v-if="!currentUser || currentUser.role === 'admin'" :current-username="currentUser?.username || ''" @toast="(m, tp) => $emit('toast', m, tp)" />
+
+    <SystemLogsCard @toast="(m, tp) => $emit('toast', m, tp)" />
 
     <div class="bg-gradient-to-r from-amber-950/50 via-rack-panel to-slate-900 border border-amber-500/30 rounded-2xl p-5 space-y-4">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -58,7 +62,7 @@
     <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 class="text-base font-bold text-white">{{ $t('🚀 全機櫃節點 Agent 批量 OTA 升級中心 (主控版本 v{ver})', { ver: ota.master_version || '3.3.0' }) }}</h3>
+          <h3 class="text-base font-bold text-white">{{ $t('🚀 全機櫃節點 Agent 批量 OTA 升級中心 (主控版本 v{ver})', { ver: ota.master_version || '4.0.0' }) }}</h3>
           <p class="text-xs text-slate-400">{{ $t('內建 SHA256 校驗、自動派發安全配對 Token 與 15 秒健康檢查失敗自動回滾保護') }}</p>
         </div>
         <button @click="runBatchOta()" :disabled="otaRunning" class="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow">
@@ -201,11 +205,14 @@ import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import BackupVaultCard from '../components/BackupVaultCard.vue'
 import SecurityAudit2FACard from '../components/SecurityAudit2FACard.vue'
+import RbacUsersCard from '../components/RbacUsersCard.vue'
+import SystemLogsCard from '../components/SystemLogsCard.vue'
 
 const { t, locale, locales, setLocale } = useI18n()
 
 defineProps({
-  license: { type: Object, default: () => ({}) }
+  license: { type: Object, default: () => ({}) },
+  currentUser: { type: Object, default: null }
 })
 const emit = defineEmits(['refresh', 'toast'])
 

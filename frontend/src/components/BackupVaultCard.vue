@@ -15,6 +15,10 @@
           class="px-3 py-2 rounded-lg text-xs font-medium rm-btn-ghost transition">
           {{ $t('每日 {time} 自動備份：{state}', { time: cfg.auto_backup_time || '04:00', state: cfg.auto_backup_enabled ? $t('已開啟') : $t('已關閉') }) }}
         </button>
+        <label class="px-3 py-2 rounded-lg text-xs font-medium rm-btn-ghost transition cursor-pointer">
+          {{ $t('上傳 .tar.gz 還原') }}
+          <input type="file" accept=".tar.gz,.tgz,application/gzip" class="hidden" :disabled="busy" @change="uploadAndRestore" />
+        </label>
       </div>
     </div>
 
@@ -46,9 +50,15 @@
               {{ (b.size_bytes / 1024).toFixed(1) }} KB · {{ formatTime(b.created_at) }}
             </div>
           </div>
-          <a :href="downloadUrl(b.filename)" class="px-3 py-1 rounded-md text-xs rm-btn-ghost shrink-0 transition">
-            {{ $t('下載') }}
-          </a>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <a :href="downloadUrl(b.filename)" class="px-3 py-1 rounded-md text-xs rm-btn-ghost transition">
+              {{ $t('下載') }}
+            </a>
+            <button @click="restoreLocal(b.filename)" :disabled="busy"
+              class="px-3 py-1 rounded-md text-xs text-amber-400 border border-amber-500/40 hover:bg-amber-500/10 disabled:opacity-40 transition">
+              {{ $t('一鍵還原') }}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -107,6 +117,50 @@ async function toggleAutoBackup() {
     })
     overview.value = res.overview || overview.value
     emit('toast', cfg.value.auto_backup_enabled ? t('每日自動備份已啟用') : t('每日自動備份已暫停'))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function restoreLocal(filename) {
+  if (!window.confirm(t('確定從 {file} 還原資料庫？系統會先自動建立還原前安全快照。', { file: filename }))) return
+  busy.value = true
+  try {
+    const res = await apiFetch(`/api/backups/restore/${encodeURIComponent(filename)}`, { method: 'POST' })
+    overview.value = res.overview || overview.value
+    emit('toast', t('備份還原完成！已自動留存快照：{snap}', { snap: res.pre_restore_snapshot }))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function uploadAndRestore(ev) {
+  const file = ev.target?.files?.[0]
+  if (!file) return
+  ev.target.value = ''
+  if (!window.confirm(t('確定上傳 {file} 進行資料庫還原？系統將先校驗完整性並建立還原前快照。', { file: file.name }))) return
+  busy.value = true
+  try {
+    const headers = {
+      'Content-Type': 'application/octet-stream',
+      'X-Backup-Filename': file.name
+    }
+    const tok = getAuthToken()
+    if (tok) headers.Authorization = `Bearer ${tok}`
+    const resp = await fetch('/api/backups/restore', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: file
+    })
+    const data = await resp.json()
+    if (!resp.ok) throw new Error(data.detail || `HTTP ${resp.status}`)
+    overview.value = data.overview || overview.value
+    emit('toast', t('備份還原完成！已自動留存快照：{snap}', { snap: data.pre_restore_snapshot }))
   } catch (e) {
     emit('toast', e.message, 'error')
   } finally {

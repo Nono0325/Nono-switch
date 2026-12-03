@@ -19,12 +19,14 @@ from listener import RackListener
 from plugins.registry import PluginRegistry
 from routers.v3_ops import create_v3_ops_router
 from routers.embed_proxy import create_embed_proxy_router
+from routers.quant_router import create_quant_router
+from routers.devstudio_router import create_devstudio_router
+from routers.firewall_news_router import create_firewall_news_router
+from routers.system_admin_router import create_system_admin_router
 from core.licensing import LicenseManager
 from services.ssh_bridge import SSHWebBridge
 from services.homeassistant_service import HomeAssistantService
 from services.pihole_service import PiHoleService
-from services.okx_client import LiveTradingLockedError, DangerousApiKeyError
-from services.github_publisher import GitHubSecurityBlockError
 
 logger = logging.getLogger("RackMaster.Server")
 
@@ -64,12 +66,14 @@ def _is_https_request(request: Request) -> bool:
 
 
 def _extract_jwt_from_request(request: Request) -> Optional[str]:
+    auth_hdr = request.headers.get("Authorization", "")
+    if auth_hdr.lower().startswith("bearer "):
+        tok = auth_hdr[7:].strip()
+        if tok:
+            return tok
     cookie_tok = request.cookies.get(SESSION_COOKIE)
     if cookie_tok:
         return cookie_tok
-    auth_hdr = request.headers.get("Authorization", "")
-    if auth_hdr.lower().startswith("bearer "):
-        return auth_hdr[7:].strip()
     return request.query_params.get("token")
 
 
@@ -80,8 +84,60 @@ def _extract_jwt_from_ws(websocket: WebSocket) -> Optional[str]:
     return websocket.query_params.get("token")
 
 
+def _check_rbac_permission(role: str, method: str, path: str) -> Optional[str]:
+    """多角色 RBAC 權限閘道 (admin / operator / viewer)"""
+    r = (role or "admin").strip().lower()
+    m = (method or "GET").upper()
+    if r == "admin":
+        return None
+
+    # 系統使用者管理僅限 admin (含 GET)
+    if path.startswith("/api/system/users"):
+        return "帳號與 RBAC 權限管理僅限管理員 (admin) 存取"
+
+    if r == "viewer":
+        if m in ("GET", "HEAD", "OPTIONS"):
+            if path.startswith("/api/backups/download/"):
+                return "備份檔下載僅限管理員 (admin) 存取"
+            return None
+        # viewer 允許的個人操作與唯讀模擬端點
+        allowed_prefixes = (
+            "/api/auth/logout",
+            "/api/auth/change-password",
+            "/api/auth/2fa/",
+            "/api/legal/accept",
+            "/api/news/articles/",
+            "/api/quant/backtest",
+            "/embed/",
+        )
+        if any(path == p or path.startswith(p) for p in allowed_prefixes):
+            return None
+        return "唯讀檢視者 (viewer) 權限不足，禁止執行節點控制或系統設定變更"
+
+    if r == "operator":
+        if m in ("GET", "HEAD", "OPTIONS"):
+            return None
+        admin_only_write_prefixes = (
+            "/api/firewall/",
+            "/api/settings/",
+            "/api/backups/",
+            "/api/license/",
+            "/api/racks",
+            "/api/pairing/",
+            "/api/ota/upgrade",
+            "/api/system/update",
+            "/api/alerts/channels",
+            "/api/alerts/rules",
+        )
+        if any(path == p or path.startswith(p) for p in admin_only_write_prefixes):
+            return "操作員 (operator) 權限不足，此系統安全或配置操作需管理員 (admin) 權限"
+        return None
+
+    return "未知的使用者角色權限"
+
+
 def create_app(listener: Optional[RackListener] = None) -> FastAPI:
-    """工廠函數：建立並裝配 Rack Master v3.2 伺服器應用實例 (現代 FastAPI lifespan + APIRouter)"""
+    """工廠函數：建立並裝配 Rack Master v4.0 伺服器應用實例 (現代 FastAPI lifespan + 模組化領域路由)"""
     if listener is None:
         listener = RackListener()
 
@@ -94,9 +150,9 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             await listener.stop()
 
     app = FastAPI(
-        title="Rack Master v3.4 | Minimalist Edge AI, Quant & Rack OS",
-        description="極簡主義軟硬整合機架中控、量化模擬、AI 開發工廠與智慧家庭平台",
-        version="3.4.0",
+        title="Rack Master v4.0 | Minimalist Edge AI, Quant & Rack OS",
+        description="極簡主義軟硬整合機架中控、量化回測、AI 開發工廠、多角色 RBAC 與智慧家庭平台",
+        version="4.0.0",
         lifespan=lifespan,
     )
 
@@ -138,6 +194,9 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
                         content={"detail": "未登入或登入憑證已過期，請重新登入", "setup_completed": listener.db.is_setup_completed()},
                     )
                 request.state.user = claims
+                rbac_err = _check_rbac_permission(claims.get("role", "admin"), request.method, path)
+                if rbac_err:
+                    return JSONResponse(status_code=403, content={"detail": rbac_err, "rbac_denied": True})
 
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -154,10 +213,13 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     app.state.listener = listener
     app.state.config = listener.config
 
-    # 掛載模組化 v3 運維與資安路由 (Docker Fleet / Audit / 2FA / History / Uptime / Backup / Workloads)
+    # 掛載模組化領域路由 (v3 Ops / Embed Proxy / Quant / Dev Studio / Firewall & News / System Admin & RBAC)
     app.include_router(create_v3_ops_router(listener, _extract_client_ip))
-    # 掛載工作台同源內嵌代理路由 (OpenClaw / Open WebUI 免開新分頁內嵌)
     app.include_router(create_embed_proxy_router(listener))
+    app.include_router(create_quant_router(listener))
+    app.include_router(create_devstudio_router(listener))
+    app.include_router(create_firewall_news_router(listener, _extract_client_ip))
+    app.include_router(create_system_admin_router(listener, _extract_client_ip))
 
     # ==========================================================================
     # 1. 健康檢查、首次開機設定精靈 (Onboarding Wizard) 與登入驗證 API
@@ -685,6 +747,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             "rules": listener.alerts.list_rules(),
             "channels": listener.alerts.list_channels(include_secrets=False),
             "events": listener.alerts.list_events(50),
+            "silence": listener.alerts.get_silence_status(),
         }
 
     @app.post("/api/alerts/channels")
@@ -739,347 +802,13 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         return await listener.ota.batch_upgrade(target_ids=target_ids, dry_run=dry_run)
 
     # ==========================================================================
-    # 7.5 OKX 加密貨幣自我學習量化模擬交易 & 硬風控防火牆 API
-    # ==========================================================================
-    @app.get("/api/quant/overview")
-    def get_quant_overview():
-        return listener.quant.get_overview()
-
-    @app.post("/api/quant/settings")
-    async def update_quant_settings(payload: dict):
-        try:
-            return await listener.quant.update_settings(payload or {})
-        except LiveTradingLockedError as e:
-            raise HTTPException(status_code=403, detail=str(e))
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"更新量化設定失敗: {e}")
-
-    @app.post("/api/quant/test-connection")
-    async def test_quant_okx_connection():
-        try:
-            return await listener.quant.test_okx_demo_connection()
-        except DangerousApiKeyError as e:
-            raise HTTPException(status_code=403, detail=str(e))
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"OKX 模擬盤連線測試失敗: {e}")
-
-    @app.post("/api/quant/tick")
-    async def trigger_quant_tick():
-        try:
-            res = await listener.quant.run_tick()
-            return {"status": "ok", "tick": res, "overview": listener.quant.get_overview()}
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"量化行情輪詢失敗: {e}")
-
-    @app.post("/api/quant/manual-order")
-    async def place_quant_manual_order(payload: dict):
-        inst_id = (payload or {}).get("inst_id", "BTC-USDT")
-        side = (payload or {}).get("side", "buy")
-        notional = float((payload or {}).get("notional_usdt", 200.0))
-        try:
-            res = await listener.quant.place_manual_test_order(inst_id, side, notional)
-            return {"status": res.get("status"), "order": res, "overview": listener.quant.get_overview()}
-        except (LiveTradingLockedError, DangerousApiKeyError) as e:
-            raise HTTPException(status_code=403, detail=str(e))
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"模擬測試委託失敗: {e}")
-
-    @app.post("/api/quant/kill-switch")
-    async def trigger_quant_kill_switch(payload: dict = None):
-        payload = payload or {}
-        close_pos = bool(payload.get("close_positions", True))
-        reason = str(payload.get("reason") or "管理員觸發緊急急停")
-        res = await listener.quant.trigger_emergency_kill_switch(close_positions=close_pos, reason=reason)
-        return {"status": "kill_switch_active", "result": res, "overview": listener.quant.get_overview()}
-
-    @app.post("/api/quant/reset-kill-switch")
-    async def reset_quant_kill_switch():
-        res = await listener.quant.reset_kill_switch()
-        return {"status": "reset", "result": res, "overview": listener.quant.get_overview()}
-
-    @app.post("/api/quant/reset-paper")
-    async def reset_quant_paper(payload: dict = None):
-        cap = float((payload or {}).get("initial_capital_usdt", 10000.0))
-        res = await listener.quant.reset_paper_account(initial_capital_usdt=cap)
-        return {"status": "reset", "result": res, "overview": listener.quant.get_overview()}
-
-    @app.post("/api/quant/train")
-    async def trigger_quant_training(payload: dict = None):
-        payload = payload or {}
-        bars = int(payload.get("lookback_bars", 400))
-        node_id = str(payload.get("node_id", "jetson_agx"))
-        auto_wake = payload.get("auto_wake")
-        sleep_after = payload.get("sleep_after")
-        return await listener.quant.trigger_xavier_training(
-            lookback_bars=bars,
-            node_id=node_id,
-            auto_wake=auto_wake,
-            sleep_after=sleep_after,
-            triggered_by="manual",
-        )
-
-    @app.post("/api/quant/schedules")
-    async def update_quant_schedules(payload: dict):
-        try:
-            ov = await listener.quant.update_settings(payload or {})
-            return {"status": "saved", "schedules": ov.get("schedules"), "overview": ov}
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"儲存量化排程失敗: {e}")
-
-    @app.post("/api/quant/digest/generate")
-    async def generate_quant_daily_digest(payload: dict = None):
-        payload = payload or {}
-        push_alert = bool(payload.get("push_alert", True))
-        model_override = payload.get("model")
-        try:
-            digest = await listener.quant.generate_daily_digest(push_alert=push_alert, model_override=model_override)
-            return {"status": "ok", "digest": digest, "overview": listener.quant.get_overview()}
-        except Exception as e:
-            raise HTTPException(status_code=500, detail=f"生成量化覆盤日報失敗: {e}")
-
-    @app.get("/api/quant/digests")
-    def list_quant_daily_digests(limit: int = Query(10)):
-        return {"digests": listener.quant.list_daily_digests(limit=limit)}
-
-    @app.get("/api/quant/export.csv")
-    def export_quant_orders_csv():
-        csv_text = listener.quant.export_orders_csv()
-        return PlainTextResponse(
-            content=csv_text,
-            media_type="text/csv; charset=utf-8",
-            headers={"Content-Disposition": "attachment; filename=rack-quant-orders.csv"},
-        )
-
-    # ==========================================================================
-    # 7.6 🛠️ Rack Dev Studio (自然語言開發 / 靜態安檢 / 隔離沙盒 / GitHub 保存)
-    # ==========================================================================
-    @app.get("/api/dev-studio/overview")
-    def get_dev_studio_overview():
-        return listener.dev_studio.get_overview()
-
-    @app.post("/api/dev-studio/settings")
-    def save_dev_studio_settings(payload: dict):
-        try:
-            return listener.dev_studio.update_settings(payload or {})
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"儲存開發工廠設定失敗: {e}")
-
-    @app.post("/api/dev-studio/test-github")
-    async def test_dev_studio_github():
-        try:
-            return await listener.dev_studio.test_github_connection()
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"GitHub 連線驗證失敗: {e}")
-
-    @app.post("/api/dev-studio/jobs")
-    async def create_dev_studio_job(payload: dict):
-        payload = payload or {}
-        try:
-            job = await listener.dev_studio.create_and_start_job(
-                prompt=payload.get("prompt", ""),
-                project_name=payload.get("project_name", ""),
-                template=payload.get("template", "python_cli"),
-                llm_provider=payload.get("llm_provider"),
-                llm_model=payload.get("llm_model"),
-                auto_push=payload.get("auto_push"),
-                run_sync=False,
-            )
-            return {"status": "started", "job": job, "overview": listener.dev_studio.get_overview()}
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    @app.get("/api/dev-studio/jobs/{job_id}")
-    def get_dev_studio_job(job_id: str):
-        job = listener.dev_studio.get_job(job_id)
-        if not job:
-            raise HTTPException(status_code=404, detail="找不到該開發任務")
-        return job
-
-    @app.post("/api/dev-studio/jobs/{job_id}/reverify")
-    async def reverify_dev_studio_job(job_id: str, payload: dict):
-        files = (payload or {}).get("files")
-        if not isinstance(files, dict) or not files:
-            raise HTTPException(status_code=400, detail="請提供有效的專案檔案字典")
-        try:
-            job = await listener.dev_studio.update_files_and_reverify(job_id, files)
-            return {"status": job["status"], "job": job, "overview": listener.dev_studio.get_overview()}
-        except KeyError as e:
-            raise HTTPException(status_code=404, detail=str(e))
-
-    @app.post("/api/dev-studio/jobs/{job_id}/publish")
-    async def publish_dev_studio_job(job_id: str, payload: dict = None):
-        payload = payload or {}
-        try:
-            res = await listener.dev_studio.publish_job_to_github(
-                job_id,
-                repo_override=payload.get("repo_name"),
-                mode_override=payload.get("github_mode"),
-            )
-            return {**res, "overview": listener.dev_studio.get_overview()}
-        except GitHubSecurityBlockError as e:
-            raise HTTPException(status_code=403, detail=str(e))
-        except KeyError as e:
-            raise HTTPException(status_code=404, detail=str(e))
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=f"推送至 GitHub 失敗: {e}")
-
-    # ==========================================================================
-    # 7.7 🛡️ 機櫃雙層智慧防火牆 API (應用層防爆破 + 系統 UFW + 30s 防鎖死回滾)
-    # ==========================================================================
-    @app.get("/api/firewall/overview")
-    def get_firewall_overview():
-        return listener.firewall.get_overview()
-
-    @app.post("/api/firewall/settings")
-    def save_firewall_settings(payload: dict):
-        return listener.firewall.update_settings(payload or {})
-
-    @app.post("/api/firewall/rules")
-    def add_firewall_rule(payload: dict):
-        try:
-            return listener.firewall.add_rule(payload or {})
-        except PermissionError as e:
-            raise HTTPException(status_code=403, detail=str(e))
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    @app.delete("/api/firewall/rules/{rule_id}")
-    def delete_firewall_rule(rule_id: str):
-        try:
-            return listener.firewall.delete_rule(rule_id)
-        except PermissionError as e:
-            raise HTTPException(status_code=403, detail=str(e))
-        except KeyError as e:
-            raise HTTPException(status_code=404, detail=str(e))
-
-    @app.post("/api/firewall/block-ip")
-    def block_firewall_ip(payload: dict, request: Request):
-        payload = payload or {}
-        try:
-            res = listener.firewall.block_ip(
-                payload.get("ip", ""),
-                reason=payload.get("reason") or "管理員手動封鎖",
-                requester_ip=_extract_client_ip(request),
-                ban_minutes=int(payload.get("ban_minutes", 0)),
-            )
-            return {**res, "overview": listener.firewall.get_overview()}
-        except PermissionError as e:
-            raise HTTPException(status_code=403, detail=str(e))
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    @app.delete("/api/firewall/block-ip/{ip_addr:path}")
-    def unblock_firewall_ip(ip_addr: str):
-        res = listener.firewall.unblock_ip(ip_addr)
-        return {**res, "overview": listener.firewall.get_overview()}
-
-    @app.post("/api/firewall/ufw/apply")
-    async def apply_system_ufw(payload: dict = None):
-        payload = payload or {}
-        try:
-            return await listener.firewall.apply_system_ufw_with_deadman(
-                install_if_missing=bool(payload.get("install_if_missing", True)),
-                enable=bool(payload.get("enable", True)),
-                dry_run=bool(payload.get("dry_run", False)),
-            )
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    @app.post("/api/firewall/ufw/confirm")
-    def confirm_system_ufw(payload: dict):
-        try:
-            return listener.firewall.confirm_ufw_change((payload or {}).get("token", ""))
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    # ==========================================================================
-    # 7.8 🌍 每日國際新聞情報中心 API (多源免費 RSS + AI 每日繁中晨報)
-    # ==========================================================================
-    @app.get("/api/news/overview")
-    def get_news_overview(
-        category: str = Query("all"),
-        q: str = Query(""),
-        bookmarked: bool = Query(False),
-    ):
-        return listener.news.get_overview(category=category, query=q, bookmarked_only=bookmarked)
-
-    @app.post("/api/news/sync")
-    async def sync_news_feeds():
-        res = await listener.news.sync_all_sources()
-        return {"sync": res, "overview": listener.news.get_overview()}
-
-    @app.post("/api/news/briefing/generate")
-    async def generate_news_briefing(payload: dict = None):
-        payload = payload or {}
-        brief = await listener.news.generate_daily_briefing(
-            sync_first=bool(payload.get("sync_first", False)),
-            push_alert=bool(payload.get("push_alert", True)),
-            model_override=payload.get("model"),
-        )
-        return {"briefing": brief, "overview": listener.news.get_overview()}
-
-    @app.post("/api/news/settings")
-    def save_news_settings(payload: dict):
-        return listener.news.update_settings(payload or {})
-
-    @app.post("/api/news/sources")
-    def add_news_source(payload: dict):
-        try:
-            return listener.news.add_source(payload or {})
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    @app.post("/api/news/sources/{source_id}/toggle")
-    def toggle_news_source(source_id: str, payload: dict):
-        return listener.news.toggle_source(source_id, bool((payload or {}).get("enabled", True)))
-
-    @app.delete("/api/news/sources/{source_id}")
-    def delete_news_source(source_id: str):
-        return listener.news.delete_source(source_id)
-
-    @app.post("/api/news/articles/{article_id}/bookmark")
-    def bookmark_news_article(article_id: str):
-        try:
-            return listener.news.toggle_bookmark(article_id)
-        except KeyError as e:
-            raise HTTPException(status_code=404, detail=str(e))
-
-    @app.post("/api/quant/models/register")
-    def register_quant_challenger(payload: dict):
-        try:
-            artifact = payload.get("artifact") or {}
-            metrics = payload.get("backtest_metrics") or {}
-            sha = payload.get("sha256", "")
-            node = payload.get("trained_on_node", "jetson_agx")
-            return listener.quant.register_challenger_model(artifact, metrics, trained_on_node=node, expected_sha256=sha)
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    @app.post("/api/quant/models/promote")
-    def promote_quant_challenger(payload: dict = None):
-        force = bool((payload or {}).get("force", False))
-        try:
-            res = listener.quant.promote_challenger(force=force)
-            return {**res, "overview": listener.quant.get_overview()}
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    @app.post("/api/quant/models/rollback")
-    def rollback_quant_model(payload: dict = None):
-        tid = (payload or {}).get("model_id")
-        try:
-            res = listener.quant.rollback_model(target_model_id=tid)
-            return {**res, "overview": listener.quant.get_overview()}
-        except Exception as e:
-            raise HTTPException(status_code=400, detail=str(e))
-
-    # ==========================================================================
     # 8. 受保護的即時 WebSocket 串流與加密憑證庫 Web SSH 橋接
+    #    (註：Quant / Dev Studio / Firewall / News / RBAC 均已拆分為獨立領域路由)
     # ==========================================================================
     @app.websocket("/ws/rack")
     async def websocket_rack_stream(websocket: WebSocket):
         claims = listener.db.security.verify_jwt(_extract_jwt_from_ws(websocket))
-        if not claims:
+        if not claims or claims.get("role", "admin") == "viewer":
             await websocket.close(code=1008)
             return
         await websocket.accept()
@@ -1103,7 +832,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         rows: int = Query(30),
     ):
         claims = listener.db.security.verify_jwt(_extract_jwt_from_ws(websocket))
-        if not claims:
+        if not claims or claims.get("role", "admin") == "viewer":
             await websocket.close(code=1008)
             return
 

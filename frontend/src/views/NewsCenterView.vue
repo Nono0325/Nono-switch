@@ -6,7 +6,7 @@
           <div class="flex items-center gap-2 flex-wrap">
             <h2 class="text-base sm:text-lg font-bold text-white">{{ $t('🌍 每日國際新聞情報中心 & AI 繁中晨報') }}</h2>
             <span class="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold">
-              {{ $t('BBC · NPR · CNBC · CoinDesk · HackerNews · CNA · 資安快報') }}
+              {{ $t('BBC · NPR · CNBC · CoinDesk · HackerNews · CNA · iThome') }}
             </span>
           </div>
           <p class="text-xs text-slate-300 mt-1">
@@ -145,11 +145,22 @@
           <p v-if="a.summary" class="text-xs text-slate-400 line-clamp-3 leading-relaxed">
             {{ a.summary }}
           </p>
+          <div v-if="a.title_zh" class="rm-inset p-2.5 space-y-1 text-xs">
+            <div class="text-[10px] font-semibold text-sky-400">{{ $t('繁體中文 AI 快譯') }}</div>
+            <div class="font-semibold rm-text leading-snug">{{ a.title_zh }}</div>
+            <p v-if="a.summary_zh" class="rm-text-secondary leading-relaxed">{{ a.summary_zh }}</p>
+          </div>
         </div>
 
-        <div class="pt-2 border-t border-slate-800/80 flex items-center justify-between text-[11px] text-slate-500 font-mono">
+        <div class="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2 text-[11px] text-slate-500 font-mono">
           <span>{{ formatDate(a.published_ts) }}</span>
-          <a :href="a.link" target="_blank" class="text-sky-400 hover:text-sky-300 font-sans font-semibold">{{ $t('閱讀原文 ↗') }}</a>
+          <div class="flex items-center gap-2 font-sans">
+            <button v-if="needsTranslate(a) && !a.title_zh" @click="translateArticle(a)" :disabled="translatingId === a.id"
+              class="px-2 py-0.5 rounded border border-rack-border rm-btn-ghost text-[11px] font-medium transition">
+              {{ translatingId === a.id ? $t('翻譯中...') : $t('🌐 繁中快譯') }}
+            </button>
+            <a :href="a.link" target="_blank" class="text-sky-400 hover:text-sky-300 font-semibold">{{ $t('閱讀原文 ↗') }}</a>
+          </div>
         </div>
       </div>
     </div>
@@ -180,6 +191,7 @@ const showSources = ref(false)
 const syncing = ref(false)
 const briefBusy = ref(false)
 const busy = ref(false)
+const translatingId = ref('')
 const selectedBriefIdx = ref(0)
 
 const sched = reactive({
@@ -320,6 +332,27 @@ async function deleteSource(id) {
 async function toggleBookmark(art) {
   const res = await apiFetch(`/api/news/articles/${art.id}/bookmark`, { method: 'POST' })
   art.bookmarked = res.bookmarked
+}
+
+function needsTranslate(art) {
+  return !/[\u4e00-\u9fff]{3,}/.test(art.title || '')
+}
+
+async function translateArticle(art) {
+  translatingId.value = art.id
+  try {
+    const res = await apiFetch(`/api/news/articles/${art.id}/translate`, {
+      method: 'POST',
+      body: { model: sched.briefing_model }
+    })
+    art.title_zh = res.title_zh || ''
+    art.summary_zh = res.summary_zh || ''
+    emit('toast', res.cached ? t('已載入快取的繁體中文譯文') : t('已完成單篇繁體中文快譯並快取'))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    translatingId.value = ''
+  }
 }
 
 async function copyToOpenClaw() {

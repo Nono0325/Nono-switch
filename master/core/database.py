@@ -328,6 +328,8 @@ class DatabaseManager:
                     title TEXT NOT NULL,
                     link TEXT NOT NULL,
                     summary TEXT DEFAULT '',
+                    title_zh TEXT DEFAULT '',
+                    summary_zh TEXT DEFAULT '',
                     published_ts REAL NOT NULL,
                     fetched_ts REAL NOT NULL,
                     bookmarked INTEGER DEFAULT 0
@@ -395,6 +397,13 @@ class DatabaseManager:
                 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_trail(ts DESC);
                 """
             )
+            # Safe idempotent column migrations for existing databases
+            existing_news_cols = {r["name"] for r in conn.execute("PRAGMA table_info(news_articles)").fetchall()}
+            if "title_zh" not in existing_news_cols:
+                conn.execute("ALTER TABLE news_articles ADD COLUMN title_zh TEXT DEFAULT ''")
+            if "summary_zh" not in existing_news_cols:
+                conn.execute("ALTER TABLE news_articles ADD COLUMN summary_zh TEXT DEFAULT ''")
+
             # Ensure default rack exists
             cur = conn.execute("SELECT COUNT(*) AS c FROM racks")
             if cur.fetchone()["c"] == 0:
@@ -470,6 +479,31 @@ class DatabaseManager:
         with self._lock, self._connect() as conn:
             rows = conn.execute("SELECT id, username, role, created_at, last_login FROM users ORDER BY id").fetchall()
             return [dict(r) for r in rows]
+
+    def update_user_role(self, username: str, role: str):
+        role = (role or "").strip().lower()
+        if role not in ("admin", "operator", "viewer"):
+            raise ValueError("角色僅支援 admin / operator / viewer")
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT role FROM users WHERE username = ?", (username.strip(),)).fetchone()
+            if not row:
+                raise KeyError("找不到該使用者帳號")
+            if row["role"] == "admin" and role != "admin":
+                admins = conn.execute("SELECT COUNT(*) AS c FROM users WHERE role = 'admin'").fetchone()["c"]
+                if admins <= 1:
+                    raise ValueError("系統至少須保留一位 admin 管理員")
+            conn.execute("UPDATE users SET role = ? WHERE username = ?", (role, username.strip()))
+
+    def delete_user(self, username: str):
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT role FROM users WHERE username = ?", (username.strip(),)).fetchone()
+            if not row:
+                raise KeyError("找不到該使用者帳號")
+            if row["role"] == "admin":
+                admins = conn.execute("SELECT COUNT(*) AS c FROM users WHERE role = 'admin'").fetchone()["c"]
+                if admins <= 1:
+                    raise ValueError("系統至少須保留一位 admin 管理員，禁止刪除最後一位管理員")
+            conn.execute("DELETE FROM users WHERE username = ?", (username.strip(),))
 
     # ------------------------------------------------------------------
     # Racks (Multi-Rack Support)

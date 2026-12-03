@@ -3,7 +3,7 @@
     <!-- 載入中畫面 -->
     <div v-if="bootState === 'loading'" class="min-h-screen flex flex-col items-center justify-center gap-3">
       <div class="w-5 h-5 rounded-full border-2 border-zinc-500 border-t-transparent animate-spin"></div>
-      <div class="text-xs tracking-wide rm-text-muted">{{ $t('正在載入 Rack Master v3.4...') }}</div>
+      <div class="text-xs tracking-wide rm-text-muted">{{ $t('正在載入 Rack Master v4.0...') }}</div>
     </div>
 
     <!-- 首次開機設定精靈 -->
@@ -25,7 +25,11 @@
             <span class="hidden 2xl:inline-block text-xs rm-text-muted shrink-0">/</span>
             <span class="hidden 2xl:inline-block text-xs rm-text-secondary truncate max-w-[130px]">{{ rackName }}</span>
             <span class="hidden xl:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-rack-border rm-text-muted shrink-0">
-              v3.4
+              v4.0
+            </span>
+            <span v-if="currentUser?.role && currentUser.role !== 'admin'"
+              class="hidden xl:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-amber-500/40 text-amber-400 shrink-0 uppercase">
+              {{ currentUser.role }}
             </span>
           </div>
 
@@ -195,6 +199,7 @@
 
         <SettingsOtaView v-else-if="currentTab === 'settings'"
           :license="license"
+          :current-user="currentUser"
           @refresh="fetchSnapshot"
           @toast="showToast"
         />
@@ -217,7 +222,7 @@
       <!-- 極簡法律與免責頁尾 -->
       <footer class="border-t border-rack-border bg-rack-dark/80 mt-6">
         <div class="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] rm-text-muted">
-          <span>{{ $t('Rack Master v3.4 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
+          <span>{{ $t('Rack Master v4.0 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
           <div class="flex items-center gap-3">
             <span v-if="legalStatus?.accepted" class="font-mono">{{ $t('已同意條款 v{version}', { version: legalStatus.version }) }}</span>
             <button @click="legalModalOpen = true" class="underline underline-offset-4 hover:rm-text transition">
@@ -266,26 +271,28 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, watch, defineAsyncComponent, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch, setAuthToken, getAuthToken, onUnauthorized } from './api'
 import { useI18n } from './i18n'
 import LanguageSwitcher from './components/LanguageSwitcher.vue'
-import OnboardingWizard from './components/OnboardingWizard.vue'
 import LoginView from './components/LoginView.vue'
-import WebSshModal from './components/WebSshModal.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import LegalNoticeModal from './components/LegalNoticeModal.vue'
 import RackOverviewView from './views/RackOverviewView.vue'
-import AIMarketplaceView from './views/AIMarketplaceView.vue'
-import QuantTradingView from './views/QuantTradingView.vue'
-import DevStudioView from './views/DevStudioView.vue'
-import EnergyAlertsView from './views/EnergyAlertsView.vue'
-import FirewallView from './views/FirewallView.vue'
-import DockerFleetView from './views/DockerFleetView.vue'
-import NewsCenterView from './views/NewsCenterView.vue'
-import IntegrationsView from './views/IntegrationsView.vue'
-import SettingsOtaView from './views/SettingsOtaView.vue'
-import EmbeddedWorkspaceView from './views/EmbeddedWorkspaceView.vue'
+
+// P0-2: 路由與重量級元件非同步按需載入 (Vite Code-Splitting)
+const OnboardingWizard = defineAsyncComponent(() => import('./components/OnboardingWizard.vue'))
+const WebSshModal = defineAsyncComponent(() => import('./components/WebSshModal.vue'))
+const AIMarketplaceView = defineAsyncComponent(() => import('./views/AIMarketplaceView.vue'))
+const QuantTradingView = defineAsyncComponent(() => import('./views/QuantTradingView.vue'))
+const DevStudioView = defineAsyncComponent(() => import('./views/DevStudioView.vue'))
+const EnergyAlertsView = defineAsyncComponent(() => import('./views/EnergyAlertsView.vue'))
+const FirewallView = defineAsyncComponent(() => import('./views/FirewallView.vue'))
+const DockerFleetView = defineAsyncComponent(() => import('./views/DockerFleetView.vue'))
+const NewsCenterView = defineAsyncComponent(() => import('./views/NewsCenterView.vue'))
+const IntegrationsView = defineAsyncComponent(() => import('./views/IntegrationsView.vue'))
+const SettingsOtaView = defineAsyncComponent(() => import('./views/SettingsOtaView.vue'))
+const EmbeddedWorkspaceView = defineAsyncComponent(() => import('./views/EmbeddedWorkspaceView.vue'))
 
 const { t, td } = useI18n()
 const bootState = ref('loading')
@@ -346,6 +353,7 @@ const snapshot = ref({
 let ws = null
 let reconnectTimer = null
 let toastTimer = null
+let lastAlertCount = -1
 
 // 5 大精簡領域對映表
 const DOMAIN_SUBTABS = {
@@ -527,6 +535,21 @@ function connectWebSocket() {
   ws.onmessage = (ev) => {
     try {
       const data = JSON.parse(ev.data)
+      const nextAlerts = Number(data.active_alerts_count || 0)
+      if (
+        lastAlertCount >= 0 &&
+        nextAlerts > lastAlertCount &&
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted' &&
+        localStorage.getItem('rm_browser_notify') !== '0'
+      ) {
+        try {
+          new Notification('Rack Master', {
+            body: t('偵測到新機櫃告警（目前未讀 {count} 則），請前往省電與告警頁檢視。', { count: nextAlerts })
+          })
+        } catch {}
+      }
+      lastAlertCount = nextAlerts
       snapshot.value = data
       if (data.license) license.value = data.license
     } catch {}
