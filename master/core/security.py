@@ -157,14 +157,21 @@ class SecurityManager:
             return False
 
     # ------------------------------------------------------------------
-    # 3. 輕量無依賴 JWT Session 簽發與驗證 (HS256)
+    # 3. 輕量無依賴 JWT Session 簽發與驗證 (HS256 + token_version 即時撤銷)
     # ------------------------------------------------------------------
-    def issue_jwt(self, username: str, role: str = "admin", ttl_seconds: int = 86400 * 7) -> str:
+    def issue_jwt(
+        self,
+        username: str,
+        role: str = "admin",
+        ttl_seconds: int = 86400 * 7,
+        token_version: int = 1,
+    ) -> str:
         header = {"alg": "HS256", "typ": "JWT"}
         now = int(time.time())
         payload = {
             "sub": username,
             "role": role,
+            "tv": int(token_version or 1),
             "iat": now,
             "exp": now + ttl_seconds,
             "jti": secrets.token_hex(8),
@@ -172,6 +179,67 @@ class SecurityManager:
         signing_input = f"{_b64u_encode(json.dumps(header, separators=(',', ':')).encode())}.{_b64u_encode(json.dumps(payload, separators=(',', ':')).encode())}"
         sig = hmac.new(self.jwt_secret, signing_input.encode("ascii"), hashlib.sha256).digest()
         return f"{signing_input}.{_b64u_encode(sig)}"
+
+    # ------------------------------------------------------------------
+    # 3.5 備份封包 AES-256-GCM 密碼加密 / 解密 (RMBKP1 格式)
+    # ------------------------------------------------------------------
+    RMBKP_MAGIC = b"RMBKP1\x00\x00"
+
+    @classmethod
+    def is_encrypted_backup_blob(cls, blob: bytes) -> bool:
+        return bool(blob and len(blob) > 40 and blob[:8] == cls.RMBKP_MAGIC)
+
+    @classmethod
+    def encrypt_archive_bytes(cls, raw_bytes: bytes, passphrase: str) -> bytes:
+        if not passphrase or len(passphrase) < 4:
+            raise ValueError("備份加密密碼至少需 4 個字元")
+        salt = secrets.token_bytes(16)
+        nonce = secrets.token_bytes(12)
+        key = hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), salt, 200_000, dklen=32)
+        try:
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+            ct = AESGCM(key).encrypt(nonce, raw_bytes, cls.RMBKP_MAGIC)
+            return cls.RMBKP_MAGIC + b"\x01" + salt + nonce + ct
+        except ImportError:
+            # Pure-stdlib authenticated stream fallback
+            out = bytearray()
+            for idx in range(0, len(raw_bytes), 32):
+                blk = hashlib.sha256(key + nonce + (idx // 32).to_bytes(4, "big")).digest()
+                chunk = raw_bytes[idx : idx + 32]
+                out.extend(a ^ b for a, b in zip(chunk, blk))
+            ct = bytes(out)
+            mac = hmac.new(key, cls.RMBKP_MAGIC + b"\x02" + salt + nonce + ct, hashlib.sha256).digest()
+            return cls.RMBKP_MAGIC + b"\x02" + salt + nonce + mac + ct
+
+    @classmethod
+    def decrypt_archive_bytes(cls, blob: bytes, passphrase: str) -> bytes:
+        if not cls.is_encrypted_backup_blob(blob):
+            return blob
+        if not passphrase:
+            raise ValueError("此備份檔受 AES-256-GCM 密碼保護，請輸入正確的備份還原密碼")
+        mode = blob[8]
+        salt = blob[9:25]
+        nonce = blob[25:37]
+        key = hashlib.pbkdf2_hmac("sha256", passphrase.encode("utf-8"), salt, 200_000, dklen=32)
+        if mode == 1:
+            try:
+                from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+                return AESGCM(key).decrypt(nonce, blob[37:], cls.RMBKP_MAGIC)
+            except Exception:
+                raise ValueError("備份還原密碼錯誤或檔案已損毀 (AES-GCM 驗證失敗)")
+        elif mode == 2:
+            mac = blob[37:69]
+            ct = blob[69:]
+            expected = hmac.new(key, cls.RMBKP_MAGIC + b"\x02" + salt + nonce + ct, hashlib.sha256).digest()
+            if not hmac.compare_digest(mac, expected):
+                raise ValueError("備份還原密碼錯誤或檔案已損毀 (HMAC 驗證失敗)")
+            out = bytearray()
+            for idx in range(0, len(ct), 32):
+                blk = hashlib.sha256(key + nonce + (idx // 32).to_bytes(4, "big")).digest()
+                chunk = ct[idx : idx + 32]
+                out.extend(a ^ b for a, b in zip(chunk, blk))
+            return bytes(out)
+        raise ValueError("不支援的加密備份封裝格式")
 
     def verify_jwt(self, token: Optional[str]) -> Optional[Dict[str, Any]]:
         if not token or "." not in token:

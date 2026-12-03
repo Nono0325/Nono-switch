@@ -43,7 +43,7 @@
             </span>
           </div>
 
-          <div class="grid grid-cols-2 gap-2 text-[11px]">
+          <div class="grid grid-cols-3 gap-2 text-[11px]">
             <div class="rm-inset px-3 py-2">
               <div class="rm-text-muted">{{ $t('宿主節點') }}</div>
               <div class="font-mono rm-text mt-0.5 truncate">{{ c.device_name }} ({{ c.ip }})</div>
@@ -52,13 +52,23 @@
               <div class="rm-text-muted">{{ $t('運行狀態') }}</div>
               <div class="font-mono rm-text mt-0.5 truncate">{{ c.status || '--' }}</div>
             </div>
+            <div class="rm-inset px-3 py-2">
+              <div class="rm-text-muted">{{ $t('CPU / 記憶體') }}</div>
+              <div class="font-mono rm-text mt-0.5 truncate">{{ c.cpu_pct || '--' }} · {{ c.mem_usage || '--' }}</div>
+            </div>
           </div>
         </div>
 
         <div class="pt-3 border-t border-rack-border flex flex-wrap items-center justify-between gap-2">
-          <button @click="openLogs(c)" class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost transition">
-            {{ $t('檢視日誌 (tail 80)') }}
-          </button>
+          <div class="flex items-center gap-1.5">
+            <button @click="openLogs(c)" class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost transition">
+              {{ $t('檢視日誌 (tail 80)') }}
+            </button>
+            <button @click="pullImage(c)" :disabled="busyKey === c.device_id + c.name"
+              class="px-2.5 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost disabled:opacity-50 transition">
+              {{ $t('拉取映像檔') }}
+            </button>
+          </div>
           <div class="flex items-center gap-1.5">
             <button v-if="c.state !== 'running'" @click="doAction(c, 'start')" :disabled="busyKey === c.device_id + c.name"
               class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-primary disabled:opacity-50 transition">
@@ -124,6 +134,18 @@ async function doAction(c, action) {
     const res = await apiFetch(`/api/docker/${encodeURIComponent(c.device_id)}/${encodeURIComponent(c.name)}/${action}`, { method: 'POST' })
     emit('toast', res.message || t('已執行 {action}', { action }))
     await loadFleet(true)
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    busyKey.value = ''
+  }
+}
+
+async function pullImage(c) {
+  busyKey.value = c.device_id + c.name
+  try {
+    const res = await apiFetch(`/api/docker/${encodeURIComponent(c.device_id)}/${encodeURIComponent(c.name)}/pull`, { method: 'POST' })
+    emit('toast', res.message || t('已完成拉取最新映像檔'))
   } catch (e) {
     emit('toast', e.message, 'error')
   } finally {

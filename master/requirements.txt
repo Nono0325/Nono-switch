@@ -6,3 +6,5 @@ psutil>=5.9.0
 paramiko>=3.0.0
 opencc-python-reimplemented>=0.1.7
 websockets>=11.0
+cryptography>=41.0.0
+pillow>=10.0.0

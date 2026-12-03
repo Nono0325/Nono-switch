@@ -45,7 +45,10 @@ test_settings_api.py
 take_final_shot.py
 create_long_token.py
 ha_long_token.txt
-scripts/
+scripts/*
+!scripts/setup-lan-https.sh
+!scripts/restore-master.sh
+!scripts/install-tft-service.sh
 
 # Media and screenshots
 *.png

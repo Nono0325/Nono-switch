@@ -59,8 +59,9 @@ def create_v3_ops_router(listener, extract_ip_fn: Callable[[Request], str]) -> A
     async def create_disaster_backup(request: Request, payload: dict = None):
         payload = payload or {}
         sync_remote = payload.get("sync_remote")
+        passphrase = payload.get("passphrase")
         loop = asyncio.get_running_loop()
-        res = await loop.run_in_executor(None, listener.backup.create_backup, sync_remote, "manual")
+        res = await loop.run_in_executor(None, listener.backup.create_backup, sync_remote, "manual", passphrase)
         listener.audit_2fa.record(
             _actor(request), "disaster_backup", res.get("filename", ""),
             "success", res.get("note", ""), ip=extract_ip_fn(request),

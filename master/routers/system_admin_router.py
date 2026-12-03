@@ -135,11 +135,12 @@ def create_system_admin_router(listener, extract_ip_fn: Callable[[Request], str]
     # 4. 加密災難備份一鍵還原精靈 (本機快照還原 + 上傳 .tar.gz 還原)
     # ------------------------------------------------------------------
     @router.post("/api/backups/restore/{filename}")
-    async def restore_backup_from_local(filename: str, request: Request):
+    async def restore_backup_from_local(filename: str, request: Request, payload: dict = None):
         _require_admin(request)
+        passphrase = (payload or {}).get("passphrase") or request.headers.get("x-backup-passphrase")
         loop = asyncio.get_running_loop()
         try:
-            res = await loop.run_in_executor(None, listener.backup.restore_from_local, filename)
+            res = await loop.run_in_executor(None, listener.backup.restore_from_local, filename, passphrase)
             listener.reload_config()
             listener.audit_2fa.record(
                 _actor(request), "disaster_restore", filename, "success",
@@ -158,10 +159,12 @@ def create_system_admin_router(listener, extract_ip_fn: Callable[[Request], str]
         _require_admin(request)
         ctype = (request.headers.get("content-type") or "").lower()
         source_label = (request.headers.get("x-backup-filename") or "uploaded_backup.tar.gz").strip()
+        passphrase = request.headers.get("x-backup-passphrase")
         if "application/json" in ctype:
             body = await request.json()
             b64 = (body or {}).get("archive_b64") or ""
             source_label = str((body or {}).get("filename") or source_label)
+            passphrase = (body or {}).get("passphrase") or passphrase
             try:
                 raw_bytes = base64.b64decode(b64)
             except Exception:
@@ -174,7 +177,7 @@ def create_system_admin_router(listener, extract_ip_fn: Callable[[Request], str]
 
         loop = asyncio.get_running_loop()
         try:
-            res = await loop.run_in_executor(None, listener.backup.restore_from_bytes, raw_bytes, source_label)
+            res = await loop.run_in_executor(None, listener.backup.restore_from_bytes, raw_bytes, source_label, passphrase)
             listener.reload_config()
             listener.audit_2fa.record(
                 _actor(request), "disaster_restore", source_label, "success",
@@ -185,5 +188,75 @@ def create_system_admin_router(listener, extract_ip_fn: Callable[[Request], str]
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"備份還原失敗: {e}")
+
+    # ------------------------------------------------------------------
+    # 5. v4.1 SQLite 資料庫保留期瘦身與 SD 卡寫入保護
+    # ------------------------------------------------------------------
+    @router.post("/api/system/maintenance/prune")
+    async def run_db_retention_prune(request: Request, payload: dict = None):
+        _require_admin(request)
+        payload = payload or {}
+        loop = asyncio.get_running_loop()
+        res = await loop.run_in_executor(
+            None,
+            listener.db.run_retention_maintenance,
+            int(payload.get("telemetry_days", 30)),
+            int(payload.get("energy_days", 90)),
+            int(payload.get("news_days", 30)),
+            int(payload.get("audit_days", 90)),
+        )
+        listener.audit_2fa.record(
+            _actor(request), "db_retention_prune", "rackmaster.db", "success",
+            f"removed={res.get('total_removed')}", ip=extract_ip_fn(request),
+        )
+        return res
+
+    # ------------------------------------------------------------------
+    # 6. v4.2 統一晨間綜合簡報 (機櫃健康 + 量化淨值 + 國際繁中頭條 + 一鍵推播)
+    # ------------------------------------------------------------------
+    @router.post("/api/system/morning-briefing")
+    @router.get("/api/system/morning-briefing")
+    async def build_unified_morning_briefing(request: Request, push_alert: bool = Query(False)):
+        snap = await listener.get_latest_snapshot()
+        nodes = snap.get("nodes") or {}
+        online_cnt = sum(1 for n in nodes.values() if n.get("online"))
+        temps = []
+        for n in nodes.values():
+            t_val = n.get("cpu_temp") or n.get("temp_c") or (n.get("gpu") or {}).get("temp_c")
+            if isinstance(t_val, (int, float)) and t_val > 0:
+                temps.append(float(t_val))
+        max_temp = round(max(temps), 1) if temps else 0.0
+        watts = (snap.get("energy_live") or {}).get("total_watts", 0)
+        qs = snap.get("quant_summary") or {}
+        briefs = listener.news.list_briefings(limit=1)
+        top_news = listener.news.list_articles(limit=3)
+        headlines = [f"• [{a.get('source_name', '')}] {a.get('title_zh') or a.get('title', '')}" for a in top_news]
+        news_snippet = (briefs[0].get("briefing_md", "")[:260] if briefs else "\n".join(headlines)) or "尚無今日新聞資料"
+
+        summary_text = (
+            f"☀️ 【Rack Master 每日綜合晨報】\n"
+            f"🖥️ 機櫃健康：{online_cnt}/{len(nodes)} 節點在線 · 即時功耗 {watts}W · 最高溫 {max_temp}°C\n"
+            f"📈 量化模擬：淨值 {qs.get('equity_usdt', 10000):,.2f} USDT（累計 {qs.get('total_return_pct', 0):+.2f}% · 持倉 {qs.get('positions_count', 0)} 筆）\n"
+            f"🌍 今日重點新聞：\n{news_snippet}"
+        )
+        pushed = 0
+        if push_alert and request.method == "POST":
+            for ch in listener.alerts.list_channels(include_secrets=True):
+                if ch.get("enabled"):
+                    try:
+                        listener.alerts.send_via_channel(ch, "每日綜合晨報", summary_text)
+                        pushed += 1
+                    except Exception:
+                        pass
+        return {
+            "status": "ok",
+            "online_nodes": online_cnt,
+            "total_nodes": len(nodes),
+            "total_watts": watts,
+            "max_temp_c": max_temp,
+            "quant": qs,
+            "pushed_channels": pushed,
+            "summary_text": summary_text,
+        }
 
     return router

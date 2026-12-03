@@ -21,6 +21,7 @@ class DatabaseManager:
         self.db_path = os.path.join(self.data_dir, "rackmaster.db")
         self.security = security or SecurityManager(self.data_dir)
         self._lock = threading.RLock()
+        self._tv_cache: Dict[str, int] = {}
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
@@ -45,6 +46,7 @@ class DatabaseManager:
                     username TEXT UNIQUE NOT NULL,
                     password_hash TEXT NOT NULL,
                     role TEXT NOT NULL DEFAULT 'admin',
+                    token_version INTEGER NOT NULL DEFAULT 1,
                     created_at REAL NOT NULL,
                     last_login REAL
                 );
@@ -403,6 +405,9 @@ class DatabaseManager:
                 conn.execute("ALTER TABLE news_articles ADD COLUMN title_zh TEXT DEFAULT ''")
             if "summary_zh" not in existing_news_cols:
                 conn.execute("ALTER TABLE news_articles ADD COLUMN summary_zh TEXT DEFAULT ''")
+            existing_user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+            if "token_version" not in existing_user_cols:
+                conn.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1")
 
             # Ensure default rack exists
             cur = conn.execute("SELECT COUNT(*) AS c FROM racks")
@@ -457,13 +462,49 @@ class DatabaseManager:
     def upsert_user(self, username: str, password: str, role: str = "admin"):
         pw_hash = self.security.hash_password(password)
         now = time.time()
+        uname = username.strip()
         with self._lock, self._connect() as conn:
             conn.execute(
-                """INSERT INTO users (username, password_hash, role, created_at)
-                   VALUES (?, ?, ?, ?)
-                   ON CONFLICT(username) DO UPDATE SET password_hash = excluded.password_hash, role = excluded.role""",
-                (username.strip(), pw_hash, role, now),
+                """INSERT INTO users (username, password_hash, role, token_version, created_at)
+                   VALUES (?, ?, ?, 1, ?)
+                   ON CONFLICT(username) DO UPDATE SET
+                     password_hash = excluded.password_hash,
+                     role = excluded.role,
+                     token_version = users.token_version + 1""",
+                (uname, pw_hash, role, now),
             )
+            row = conn.execute("SELECT token_version FROM users WHERE username = ?", (uname,)).fetchone()
+            if row:
+                self._tv_cache[uname] = int(row["token_version"])
+
+    def get_user_token_version(self, username: str) -> Optional[int]:
+        uname = (username or "").strip()
+        if not uname:
+            return None
+        if uname in self._tv_cache:
+            return self._tv_cache[uname]
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT token_version FROM users WHERE username = ?", (uname,)).fetchone()
+            if not row:
+                return None
+            tv = int(row["token_version"] or 1)
+            self._tv_cache[uname] = tv
+            return tv
+
+    def bump_user_token_version(self, username: str) -> int:
+        uname = (username or "").strip()
+        with self._lock, self._connect() as conn:
+            conn.execute("UPDATE users SET token_version = token_version + 1 WHERE username = ?", (uname,))
+            row = conn.execute("SELECT token_version FROM users WHERE username = ?", (uname,)).fetchone()
+            tv = int(row["token_version"]) if row else 1
+            self._tv_cache[uname] = tv
+            return tv
+
+    def bump_all_token_versions(self) -> int:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("UPDATE users SET token_version = token_version + 1")
+            self._tv_cache.clear()
+            return cur.rowcount
 
     def authenticate_user(self, username: str, password: str) -> Optional[Dict[str, Any]]:
         with self._lock, self._connect() as conn:
@@ -473,37 +514,88 @@ class DatabaseManager:
             if not self.security.verify_password(password, row["password_hash"]):
                 return None
             conn.execute("UPDATE users SET last_login = ? WHERE id = ?", (time.time(), row["id"]))
-            return {"id": row["id"], "username": row["username"], "role": row["role"]}
+            tv = int(row["token_version"] or 1)
+            self._tv_cache[row["username"]] = tv
+            return {"id": row["id"], "username": row["username"], "role": row["role"], "token_version": tv}
 
     def list_users(self) -> List[Dict[str, Any]]:
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT id, username, role, created_at, last_login FROM users ORDER BY id").fetchall()
+            rows = conn.execute("SELECT id, username, role, token_version, created_at, last_login FROM users ORDER BY id").fetchall()
             return [dict(r) for r in rows]
 
     def update_user_role(self, username: str, role: str):
         role = (role or "").strip().lower()
         if role not in ("admin", "operator", "viewer"):
             raise ValueError("角色僅支援 admin / operator / viewer")
+        uname = username.strip()
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT role FROM users WHERE username = ?", (username.strip(),)).fetchone()
+            row = conn.execute("SELECT role FROM users WHERE username = ?", (uname,)).fetchone()
             if not row:
                 raise KeyError("找不到該使用者帳號")
             if row["role"] == "admin" and role != "admin":
                 admins = conn.execute("SELECT COUNT(*) AS c FROM users WHERE role = 'admin'").fetchone()["c"]
                 if admins <= 1:
                     raise ValueError("系統至少須保留一位 admin 管理員")
-            conn.execute("UPDATE users SET role = ? WHERE username = ?", (role, username.strip()))
+            conn.execute("UPDATE users SET role = ?, token_version = token_version + 1 WHERE username = ?", (role, uname))
+            self._tv_cache.pop(uname, None)
 
     def delete_user(self, username: str):
+        uname = username.strip()
         with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT role FROM users WHERE username = ?", (username.strip(),)).fetchone()
+            row = conn.execute("SELECT role FROM users WHERE username = ?", (uname,)).fetchone()
             if not row:
                 raise KeyError("找不到該使用者帳號")
             if row["role"] == "admin":
                 admins = conn.execute("SELECT COUNT(*) AS c FROM users WHERE role = 'admin'").fetchone()["c"]
                 if admins <= 1:
                     raise ValueError("系統至少須保留一位 admin 管理員，禁止刪除最後一位管理員")
-            conn.execute("DELETE FROM users WHERE username = ?", (username.strip(),))
+            conn.execute("DELETE FROM users WHERE username = ?", (uname,))
+            self._tv_cache.pop(uname, None)
+
+    def run_retention_maintenance(
+        self,
+        telemetry_days: int = 30,
+        energy_days: int = 90,
+        news_days: int = 30,
+        audit_days: int = 90,
+    ) -> Dict[str, Any]:
+        """v4.1 SD 卡壽命保護：清理超齡歷史紀錄並執行 WAL checkpoint 與統計最佳化"""
+        now = time.time()
+        removed: Dict[str, int] = {}
+        with self._lock, self._connect() as conn:
+            tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+            plan = [
+                ("telemetry_samples", "ts", telemetry_days, ""),
+                ("energy_samples", "ts", energy_days, ""),
+                ("uptime_checks", "ts", telemetry_days, ""),
+                ("news_articles", "published_ts", news_days, "AND bookmarked = 0"),
+                ("audit_trail", "ts", audit_days, ""),
+                ("firewall_audit_logs", "ts", audit_days, ""),
+                ("alert_events", "ts", audit_days, "AND acknowledged = 1"),
+            ]
+            for tbl, col, days, extra in plan:
+                if tbl not in tables:
+                    continue
+                cutoff = now - max(1, int(days)) * 86400.0
+                try:
+                    cur = conn.execute(f"DELETE FROM {tbl} WHERE {col} < ? {extra}", (cutoff,))
+                    removed[tbl] = cur.rowcount
+                except Exception:
+                    removed[tbl] = 0
+            try:
+                conn.execute("PRAGMA optimize;")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            except Exception:
+                pass
+        db_size = os.path.getsize(self.db_path) if os.path.exists(self.db_path) else 0
+        self.set_meta("last_retention_ts", str(now))
+        return {
+            "status": "ok",
+            "removed": removed,
+            "total_removed": sum(removed.values()),
+            "db_size_bytes": db_size,
+            "ran_at": now,
+        }
 
     # ------------------------------------------------------------------
     # Racks (Multi-Rack Support)
