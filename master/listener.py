@@ -36,6 +36,7 @@ from services.audit_2fa_service import AuditAnd2FAService
 from services.lan_scanner_service import LanScannerService
 from services.ups_service import UpsService
 from services.nas_file_service import NasFileService
+from services.compute_pool_service import ElasticComputePoolService
 
 logger = logging.getLogger("RackMaster.Listener")
 
@@ -105,6 +106,7 @@ class RackListener:
         self.lan_scanner = LanScannerService(self.db, alert_service=self.alerts)
         self.ups = UpsService(self.db, alert_service=self.alerts)
         self.nas_files = NasFileService(self.db)
+        self.compute_pool = ElasticComputePoolService(self.db, self)
 
         self._running = False
         self._tasks = []

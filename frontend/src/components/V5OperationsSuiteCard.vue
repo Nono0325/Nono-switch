@@ -147,7 +147,10 @@ const tftScreens = computed(() => [
   { id: 'overview', label: t('總覽') },
   { id: 'nodes', label: t('節點') },
   { id: 'quant', label: t('量化') },
-  { id: 'quick', label: t('巨型快控') }
+  { id: 'quick', label: t('巨型快控') },
+  { id: 'quick2', label: t('快控第 2 頁') },
+  { id: 'qr', label: t('掃碼直連') },
+  { id: 'settings', label: t('螢幕設定') }
 ])
 
 const tftPreviewUrl = computed(() => {

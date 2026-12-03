@@ -9,10 +9,14 @@
 #      T_CLK=BCM21(Pin40), T_IRQ=BCM23(Pin16)
 # ==============================================================================
 
+import os
+import json
 import time
 import struct
 import logging
 from typing import Optional, Tuple
+
+CAL_FILE = os.path.expanduser("~/.rack-tft-cal.json")
 
 logger = logging.getLogger("RackMaster.TFTDriver")
 
@@ -99,14 +103,67 @@ class ILI9341TouchDriver:
         self.brightness = 100
 
         # XPT2046 橫向 (MADCTL=0x28, 320×240 Landscape) 座標映射與校準邊界
-        # 紅板 2.8" ILI9341 轉橫向 90° 後：0x90 為橫向 X (左→右)、0xD0 為縱向 Y (下→上，需反轉)
+        # 紅板 2.8" ILI9341 轉橫向 90° 後：0x90 為橫向 X、0xD0 為縱向 Y
         self.swap_xy = True
         self.invert_x = True
         self.invert_y = True
         self.cal_x_min, self.cal_x_max = 240, 3880
         self.cal_y_min, self.cal_y_max = 240, 3880
+        self._load_calibration()
 
         self._try_init_hardware()
+
+    def _load_calibration(self):
+        try:
+            if os.path.isfile(CAL_FILE):
+                with open(CAL_FILE, "r", encoding="utf-8") as f:
+                    c = json.load(f)
+                self.cal_x_min = int(c.get("cal_x_min", self.cal_x_min))
+                self.cal_x_max = int(c.get("cal_x_max", self.cal_x_max))
+                self.cal_y_min = int(c.get("cal_y_min", self.cal_y_min))
+                self.cal_y_max = int(c.get("cal_y_max", self.cal_y_max))
+                self.swap_xy = bool(c.get("swap_xy", self.swap_xy))
+                self.invert_x = bool(c.get("invert_x", self.invert_x))
+                self.invert_y = bool(c.get("invert_y", self.invert_y))
+        except Exception:
+            pass
+
+    def save_calibration(self):
+        try:
+            with open(CAL_FILE, "w", encoding="utf-8") as f:
+                json.dump({
+                    "cal_x_min": self.cal_x_min,
+                    "cal_x_max": self.cal_x_max,
+                    "cal_y_min": self.cal_y_min,
+                    "cal_y_max": self.cal_y_max,
+                    "swap_xy": self.swap_xy,
+                    "invert_x": self.invert_x,
+                    "invert_y": self.invert_y,
+                }, f, indent=2)
+        except Exception:
+            pass
+
+    def apply_4point_calibration(self, pts: list):
+        """由 4 角落實測原始座標 [TL, TR, BR, BL] 精算邊界與方向並寫入檔案"""
+        if len(pts) != 4:
+            return
+        tl, tr, br, bl = pts
+        left_x = (tl[0] + bl[0]) / 2.0
+        right_x = (tr[0] + br[0]) / 2.0
+        top_y = (tl[1] + tr[1]) / 2.0
+        bot_y = (bl[1] + br[1]) / 2.0
+        self.invert_x = left_x > right_x
+        self.invert_y = top_y > bot_y
+        # 十字準星位於距邊緣 24px (約 8%~10%)，外推至完整 0..320 / 0..240 邊界
+        dx = abs(right_x - left_x)
+        dy = abs(bot_y - top_y)
+        pad_x = dx * 0.085
+        pad_y = dy * 0.115
+        self.cal_x_min = max(50, int(min(left_x, right_x) - pad_x))
+        self.cal_x_max = min(4050, int(max(left_x, right_x) + pad_x))
+        self.cal_y_min = max(50, int(min(top_y, bot_y) - pad_y))
+        self.cal_y_max = min(4050, int(max(top_y, bot_y) + pad_y))
+        self.save_calibration()
 
     def _try_init_hardware(self):
         try:
@@ -194,8 +251,8 @@ class ILI9341TouchDriver:
         for i in range(0, len(buf), chunk):
             self._spi_lcd.writebytes2(buf[i : i + chunk])
 
-    def read_touch(self) -> Optional[Tuple[int, int]]:
-        """讀取 XPT2046 觸控點並透過 3 次中位數濾波去抖動"""
+    def read_raw_touch(self) -> Optional[Tuple[int, int]]:
+        """讀取 XPT2046 經 3 次中位數濾波與 swap_xy 後的原始座標 (ux, uy)"""
         if not self.hw_ready:
             return None
         if self._gpio.input(self.irq_pin) == self._gpio.HIGH:
@@ -214,10 +271,14 @@ class ILI9341TouchDriver:
         xs.sort()
         ys.sort()
         mx, my = xs[len(xs) // 2], ys[len(ys) // 2]
-        if self.swap_xy:
-            ux, uy = my, mx
-        else:
-            ux, uy = mx, my
+        return (my, mx) if self.swap_xy else (mx, my)
+
+    def read_touch(self) -> Optional[Tuple[int, int]]:
+        """讀取 XPT2046 觸控點並映射為 320×240 畫面像素座標"""
+        raw = self.read_raw_touch()
+        if not raw:
+            return None
+        ux, uy = raw
         nx = (ux - self.cal_x_min) / max(1, self.cal_x_max - self.cal_x_min)
         ny = (uy - self.cal_y_min) / max(1, self.cal_y_max - self.cal_y_min)
         if self.invert_x:

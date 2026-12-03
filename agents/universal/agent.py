@@ -21,6 +21,7 @@ import threading
 import subprocess
 import collections
 import urllib.parse
+import urllib.request
 import http.server
 import socketserver
 
@@ -37,11 +38,320 @@ try:
 except ImportError:
     HAS_FASTAPI = False
 
-AGENT_VERSION = "2.0.0"
+AGENT_VERSION = "5.1.0"
 HOSTNAME = socket.gethostname()
 PORT = int(os.environ.get("AGENT_PORT", 9100))
 BEACON_PORT = int(os.environ.get("BEACON_PORT", 9102))
 TOKEN_FILE = os.environ.get("AGENT_TOKEN_FILE", os.path.expanduser("~/.rack-agent-token"))
+COMPUTE_STATE_FILE = os.environ.get("AGENT_COMPUTE_STATE_FILE", os.path.expanduser("~/.rack-agent-compute.json"))
+OLLAMA_PORT = int(os.environ.get("AGENT_OLLAMA_PORT", 11434))
+
+_SUBPROC_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+_gpu_cache = None
+_gpu_cache_ts = 0.0
+_pull_job = {"active": False, "model": "", "status": "idle", "percent": 0, "error": ""}
+_install_job = {"active": False, "status": "idle", "error": ""}
+_compute_lock = threading.Lock()
+
+
+def _load_compute_prefs() -> dict:
+    default = {
+        "compute_pool_enabled": False,
+        "auto_join_on_boot": True,
+        "auto_yield_for_games": True,
+        "ollama_port": OLLAMA_PORT,
+    }
+    try:
+        if os.path.exists(COMPUTE_STATE_FILE):
+            with open(COMPUTE_STATE_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    default.update(data)
+    except Exception:
+        pass
+    return default
+
+
+def _save_compute_prefs(prefs: dict):
+    try:
+        with open(COMPUTE_STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(prefs, f, ensure_ascii=False, indent=2)
+    except Exception:
+        pass
+
+
+_COMPUTE_PREFS = _load_compute_prefs()
+
+
+def _find_ollama_exe() -> str:
+    found = shutil.which("ollama")
+    if found:
+        return found
+    if sys.platform == "win32":
+        cands = [
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama", "ollama.exe"),
+            r"C:\Program Files\Ollama\ollama.exe",
+        ]
+        for c in cands:
+            if c and os.path.isfile(c):
+                return c
+    return ""
+
+
+def probe_nvidia_gpu():
+    """即時採集 NVIDIA GPU 狀態 (RTX 4070 等)：型號、負載、VRAM、溫度、功耗"""
+    global _gpu_cache, _gpu_cache_ts
+    now = time.time()
+    if _gpu_cache is not None and (now - _gpu_cache_ts < 3.0):
+        return _gpu_cache
+    smi = shutil.which("nvidia-smi")
+    if not smi and sys.platform == "win32":
+        cand = r"C:\Windows\System32\nvidia-smi.exe"
+        if os.path.isfile(cand):
+            smi = cand
+    if not smi:
+        _gpu_cache = None
+        _gpu_cache_ts = now
+        return None
+    try:
+        res = subprocess.run(
+            [smi, "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw", "--format=csv,noheader,nounits"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=2.0, creationflags=_SUBPROC_FLAGS,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            parts = [p.strip() for p in res.stdout.strip().splitlines()[0].split(",")]
+            if len(parts) >= 6:
+                def _f(s):
+                    try:
+                        return float(s)
+                    except Exception:
+                        return 0.0
+                used_mb = int(_f(parts[2]))
+                tot_mb = int(_f(parts[3]))
+                _gpu_cache = {
+                    "name": parts[0],
+                    "util_pct": round(_f(parts[1]), 1),
+                    "vram_used_mb": used_mb,
+                    "vram_total_mb": tot_mb,
+                    "vram_free_mb": max(0, tot_mb - used_mb),
+                    "vram_pct": round((used_mb / tot_mb) * 100.0, 1) if tot_mb > 0 else 0.0,
+                    "temp_c": round(_f(parts[4]), 1),
+                    "power_w": round(_f(parts[5]), 1),
+                }
+                _gpu_cache_ts = now
+                return _gpu_cache
+    except Exception:
+        pass
+    _gpu_cache_ts = now
+    return _gpu_cache
+
+
+def _ollama_req(method: str, path: str, body=None, timeout: float = 2.5):
+    port = int(_COMPUTE_PREFS.get("ollama_port") or OLLAMA_PORT)
+    url = f"http://127.0.0.1:{port}{path}"
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read().decode("utf-8", errors="replace")
+        return json.loads(raw) if raw.strip() else {}
+
+
+def ensure_ollama_running() -> bool:
+    try:
+        _ollama_req("GET", "/api/tags", timeout=1.5)
+        return True
+    except Exception:
+        pass
+    exe = _find_ollama_exe()
+    if not exe:
+        return False
+    port = int(_COMPUTE_PREFS.get("ollama_port") or OLLAMA_PORT)
+    env = os.environ.copy()
+    env["OLLAMA_HOST"] = f"0.0.0.0:{port}"
+    env["OLLAMA_CONTEXT_LENGTH"] = "32768"
+    env["OLLAMA_KEEP_ALIVE"] = "5m"
+    try:
+        subprocess.Popen(
+            [exe, "serve"],
+            env=env,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=_SUBPROC_FLAGS,
+        )
+        for _ in range(10):
+            time.sleep(0.5)
+            try:
+                _ollama_req("GET", "/api/tags", timeout=1.2)
+                return True
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return False
+
+
+def unload_ollama_models():
+    """立即卸載 VRAM 中的 Ollama 模型，將顯存完整釋放回本機遊戲／工作"""
+    try:
+        ps = _ollama_req("GET", "/api/ps", timeout=1.5)
+        for m in ps.get("models") or []:
+            name = m.get("name") or m.get("model")
+            if name:
+                try:
+                    _ollama_req("POST", "/api/generate", {"model": name, "prompt": "", "keep_alive": 0}, timeout=2.0)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+
+def get_compute_status() -> dict:
+    gpu = probe_nvidia_gpu()
+    exe = _find_ollama_exe()
+    port = int(_COMPUTE_PREFS.get("ollama_port") or OLLAMA_PORT)
+    models = []
+    running = []
+    ollama_running = False
+    try:
+        tags = _ollama_req("GET", "/api/tags", timeout=1.5)
+        ollama_running = True
+        for m in tags.get("models") or []:
+            models.append({
+                "name": m.get("name", ""),
+                "size_gb": round(float(m.get("size") or 0) / (1024**3), 2),
+                "modified_at": m.get("modified_at", ""),
+            })
+        ps = _ollama_req("GET", "/api/ps", timeout=1.2)
+        for rm in ps.get("models") or []:
+            running.append({
+                "name": rm.get("name") or rm.get("model", ""),
+                "size_vram_mb": round(float(rm.get("size_vram") or 0) / (1024**2), 1),
+            })
+    except Exception:
+        pass
+
+    enabled = bool(_COMPUTE_PREFS.get("compute_pool_enabled"))
+    auto_yield = bool(_COMPUTE_PREFS.get("auto_yield_for_games", True))
+    # 若非 Ollama 程式 (例如遊戲/渲染) 佔用 GPU > 50% 或剩餘顯存 < 2GB，自動禮讓不搶算力
+    yielding = False
+    if enabled and auto_yield and gpu and not running:
+        if gpu.get("util_pct", 0) > 50.0 or (gpu.get("vram_total_mb", 0) > 0 and gpu.get("vram_free_mb", 9999) < 2048):
+            yielding = True
+
+    return {
+        "ollama_installed": bool(exe) or ollama_running,
+        "ollama_running": ollama_running,
+        "ollama_port": port,
+        "compute_pool_enabled": enabled,
+        "compute_pool_active": bool(enabled and ollama_running and not yielding),
+        "auto_join_on_boot": bool(_COMPUTE_PREFS.get("auto_join_on_boot", True)),
+        "auto_yield_for_games": auto_yield,
+        "yielding": yielding,
+        "gpu": gpu,
+        "models": models,
+        "running_models": running,
+        "pull_job": dict(_pull_job),
+        "install_job": dict(_install_job),
+    }
+
+
+def toggle_compute_pool(enabled: bool, auto_join_on_boot=None, auto_yield_for_games=None) -> dict:
+    with _compute_lock:
+        _COMPUTE_PREFS["compute_pool_enabled"] = bool(enabled)
+        if auto_join_on_boot is not None:
+            _COMPUTE_PREFS["auto_join_on_boot"] = bool(auto_join_on_boot)
+        if auto_yield_for_games is not None:
+            _COMPUTE_PREFS["auto_yield_for_games"] = bool(auto_yield_for_games)
+        _save_compute_prefs(_COMPUTE_PREFS)
+    if enabled:
+        ensure_ollama_running()
+    else:
+        unload_ollama_models()
+    return get_compute_status()
+
+
+def start_model_pull(model_name: str) -> dict:
+    model_name = (model_name or "").strip()
+    if not model_name:
+        raise ValueError("模型名稱不可為空")
+    if _pull_job.get("active"):
+        return dict(_pull_job)
+    ensure_ollama_running()
+
+    def _worker():
+        _pull_job.update({"active": True, "model": model_name, "status": "連線下載中...", "percent": 1, "error": ""})
+        port = int(_COMPUTE_PREFS.get("ollama_port") or OLLAMA_PORT)
+        try:
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/pull",
+                data=json.dumps({"name": model_name, "stream": True}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=1800) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line:
+                        continue
+                    try:
+                        evt = json.loads(line)
+                    except Exception:
+                        continue
+                    st = evt.get("status", "")
+                    if evt.get("error"):
+                        _pull_job.update({"active": False, "status": "failed", "error": str(evt["error"])})
+                        return
+                    tot = float(evt.get("total") or 0)
+                    comp = float(evt.get("completed") or 0)
+                    pct = int(min(99, (comp / tot) * 100)) if tot > 0 else _pull_job.get("percent", 5)
+                    _pull_job.update({"status": st or "downloading", "percent": pct})
+                    if st == "success":
+                        _pull_job.update({"active": False, "status": "success", "percent": 100})
+                        return
+            _pull_job.update({"active": False, "status": "success", "percent": 100})
+        except Exception as e:
+            _pull_job.update({"active": False, "status": "failed", "error": str(e)})
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"active": True, "model": model_name, "status": "starting", "percent": 1}
+
+
+def delete_ollama_model(model_name: str) -> dict:
+    model_name = (model_name or "").strip()
+    if not model_name:
+        raise ValueError("模型名稱不可為空")
+    _ollama_req("DELETE", "/api/delete", {"name": model_name}, timeout=15.0)
+    return {"deleted": model_name, "status": get_compute_status()}
+
+
+def start_ollama_install() -> dict:
+    if _find_ollama_exe():
+        ensure_ollama_running()
+        return {"status": "already_installed", "compute": get_compute_status()}
+    if _install_job.get("active"):
+        return dict(_install_job)
+
+    def _worker():
+        _install_job.update({"active": True, "status": "installing", "error": ""})
+        try:
+            if sys.platform == "win32":
+                res = subprocess.run(
+                    ["winget", "install", "-e", "--id", "Ollama.Ollama", "--silent", "--accept-package-agreements", "--accept-source-agreements"],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=600, creationflags=_SUBPROC_FLAGS,
+                )
+                if res.returncode != 0 and not _find_ollama_exe():
+                    _install_job.update({"active": False, "status": "failed", "error": (res.stderr or res.stdout)[-200:]})
+                    return
+            else:
+                subprocess.run(["bash", "-c", "curl -fsSL https://ollama.com/install.sh | sh"], check=True, timeout=600)
+            ensure_ollama_running()
+            _install_job.update({"active": False, "status": "installed", "error": ""})
+        except Exception as e:
+            _install_job.update({"active": False, "status": "failed", "error": str(e)})
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return {"active": True, "status": "installing"}
 
 
 def detect_platform_profile():
@@ -175,6 +485,20 @@ def get_primary_mac() -> str:
                 mac = f.read().strip().upper()
                 if mac and mac != "00:00:00:00:00:00":
                     return mac
+        except Exception:
+            pass
+    if HAS_PSUTIL:
+        try:
+            af_link = getattr(psutil, "AF_LINK", -1)
+            for iface, addrs in psutil.net_if_addrs().items():
+                if any(k in iface.lower() for k in ("loopback", "vethernet", "vmware", "virtualbox", "docker", "tailscale")):
+                    continue
+                has_lan_ip = any(getattr(a, "address", "").startswith(("192.168.", "10.", "172.")) for a in addrs)
+                if not has_lan_ip:
+                    continue
+                for a in addrs:
+                    if a.family == af_link and a.address and a.address != "00-00-00-00-00-00":
+                        return a.address.replace("-", ":").upper()
         except Exception:
             pass
     return ""
@@ -370,6 +694,16 @@ def get_status():
         except Exception:
             pass
 
+    comp = get_compute_status()
+    gpu = comp.get("gpu")
+    temp_c = read_cpu_temp()
+    power_w = sample_rapl_watts(cpu_pct)
+    if gpu:
+        if sys.platform == "win32" and gpu.get("temp_c"):
+            temp_c = gpu["temp_c"]
+        if sys.platform == "win32" and gpu.get("power_w"):
+            power_w = round(power_w + float(gpu["power_w"]), 1)
+
     return {
         "id": DEVICE_ID,
         "name": DEVICE_NAME,
@@ -377,14 +711,17 @@ def get_status():
         "type": DEVICE_TYPE,
         "agent_version": AGENT_VERSION,
         "paired": bool(_PAIRED_AGENT_TOKEN),
+        "ephemeral_hint": (sys.platform == "win32"),
         "mac": get_primary_mac(),
         "online": True,
         "capabilities": CAPABILITIES,
         "cpu_percent": cpu_pct,
         "memory": mem_info,
         "disk_percent": disk_pct,
-        "temp_c": read_cpu_temp(),
-        "power_w": sample_rapl_watts(cpu_pct),
+        "temp_c": temp_c,
+        "power_w": power_w,
+        "gpu": gpu,
+        "compute_pool": comp,
         "network": get_network_metrics(),
         **extra,
     }
@@ -463,6 +800,43 @@ if HAS_FASTAPI:
         _require_token(request)
         return trigger_power("suspend")
 
+    @app.get("/api/compute/status")
+    def api_compute_status():
+        return get_compute_status()
+
+    @app.post("/api/compute/toggle")
+    async def api_compute_toggle(request: Request):
+        _require_token(request)
+        body = await request.json()
+        return toggle_compute_pool(
+            bool(body.get("enabled", False)),
+            auto_join_on_boot=body.get("auto_join_on_boot"),
+            auto_yield_for_games=body.get("auto_yield_for_games"),
+        )
+
+    @app.post("/api/compute/models/pull")
+    async def api_compute_pull(request: Request):
+        _require_token(request)
+        body = await request.json()
+        try:
+            return start_model_pull(body.get("model", ""))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.post("/api/compute/models/delete")
+    async def api_compute_delete(request: Request):
+        _require_token(request)
+        body = await request.json()
+        try:
+            return delete_ollama_model(body.get("model", ""))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.post("/api/compute/ollama/install")
+    def api_compute_install(request: Request):
+        _require_token(request)
+        return start_ollama_install()
+
 
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
@@ -486,15 +860,21 @@ class UniversalHTTPHandler(http.server.BaseHTTPRequestHandler):
             self.send_json({"agent_version": AGENT_VERSION, "id": DEVICE_ID, "type": DEVICE_TYPE, "paired": bool(_PAIRED_AGENT_TOKEN)})
         elif path == "/api/nas/storage":
             self.send_json(scan_storage_devices())
+        elif path == "/api/compute/status":
+            self.send_json(get_compute_status())
         else:
             self.send_json({"error": "Not Found"}, 404)
 
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
         hdr_tok = self.headers.get("X-Rack-Agent-Token", "")
+        ln = int(self.headers.get("Content-Length", 0) or 0)
+        raw_body = self.rfile.read(ln).decode("utf-8") if ln > 0 else "{}"
+        try:
+            payload = json.loads(raw_body) if raw_body.strip() else {}
+        except Exception:
+            payload = {}
         if path == "/api/pair":
-            ln = int(self.headers.get("Content-Length", 0) or 0)
-            payload = json.loads(self.rfile.read(ln).decode("utf-8") if ln > 0 else "{}")
             if bind_agent_token(payload.get("agent_token", ""), hdr_tok):
                 self.send_json({"status": "paired", "id": DEVICE_ID, "agent_version": AGENT_VERSION})
             else:
@@ -505,6 +885,24 @@ class UniversalHTTPHandler(http.server.BaseHTTPRequestHandler):
             return
         if path in ("/api/reboot", "/api/poweroff", "/api/suspend"):
             self.send_json(trigger_power(path.split("/")[-1]))
+        elif path == "/api/compute/toggle":
+            self.send_json(toggle_compute_pool(
+                bool(payload.get("enabled", False)),
+                auto_join_on_boot=payload.get("auto_join_on_boot"),
+                auto_yield_for_games=payload.get("auto_yield_for_games"),
+            ))
+        elif path == "/api/compute/models/pull":
+            try:
+                self.send_json(start_model_pull(payload.get("model", "")))
+            except ValueError as e:
+                self.send_json({"detail": str(e)}, 400)
+        elif path == "/api/compute/models/delete":
+            try:
+                self.send_json(delete_ollama_model(payload.get("model", "")))
+            except Exception as e:
+                self.send_json({"detail": str(e)}, 400)
+        elif path == "/api/compute/ollama/install":
+            self.send_json(start_ollama_install())
         else:
             self.send_json({"error": "Not Found"}, 404)
 
@@ -513,6 +911,9 @@ class UniversalHTTPHandler(http.server.BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    # 若使用者設定「開機自動併入運算節點」，開機啟動 Agent 時自動拉起本機 Ollama 供區網使用
+    if _COMPUTE_PREFS.get("compute_pool_enabled") and _COMPUTE_PREFS.get("auto_join_on_boot", True):
+        threading.Thread(target=ensure_ollama_running, daemon=True).start()
     if HAS_FASTAPI:
         try:
             uvicorn.run(app, host="0.0.0.0", port=PORT, reload=False)

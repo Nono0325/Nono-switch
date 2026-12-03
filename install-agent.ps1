@@ -1,4 +1,4 @@
-﻿# ==============================================================================
+# ==============================================================================
 #  Rack Master (Universal Agent) - Windows 一鍵開機自啟動安裝程式
 #  功能：
 #    1. 自動檢測本機 Python 與無黑窗後台執行器 (pythonw.exe)
@@ -68,6 +68,11 @@ Write-Host "`n[3/4] 配置 Windows 開機自動常駐服務..." -ForegroundColor
 $taskName = "RackMasterAgent"
 $installedMode = ""
 
+# 先清除舊版可能含 UTF-8 BOM 導致 WScript 報錯的 .vbs 檔
+$startupFolder = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::Startup)
+$legacyVbs = Join-Path $startupFolder "RackMasterAgent.vbs"
+if (Test-Path $legacyVbs) { Remove-Item $legacyVbs -Force -ErrorAction SilentlyContinue }
+
 # 嘗試方式 1: Windows Task Scheduler
 try {
     $action = New-ScheduledTaskAction -Execute $pythonwExe -Argument "`"$agentScript`"" -WorkingDirectory $agentDir
@@ -79,21 +84,29 @@ try {
     $installedMode = "TaskScheduler"
     Write-Host "  ✓ 成功註冊 Windows 工作排程器: $taskName" -ForegroundColor Green
 } catch {
-    # 方式 2 (降級免權限模式): Windows Startup 開機啟動目錄
-    $startupFolder = [System.Environment]::GetFolderPath([System.Environment+SpecialFolder]::Startup)
-    $vbsPath = Join-Path $startupFolder "RackMasterAgent.vbs"
-
-    $vbsContent = @"
-Set WshShell = CreateObject("WScript.Shell")
-WshShell.CurrentDirectory = "$agentDir"
-WshShell.Run """$pythonwExe"" ""$agentScript""", 0, False
-Set WshShell = Nothing
-"@
-
-    Set-Content -Path $vbsPath -Value $vbsContent -Encoding UTF8
-    $installedMode = "StartupFolder"
-    Write-Host "  ✓ 成功註冊 Windows 開機自啟動目錄 (免管理員權限): $vbsPath" -ForegroundColor Green
+    # 方式 2 (降級免權限模式): 原生 Windows Startup 捷徑 (.lnk，徹底杜絕 WScript UTF-8 BOM 報錯)
+    $lnkPath = Join-Path $startupFolder "RackMasterAgent.lnk"
+    $wsh = New-Object -ComObject WScript.Shell
+    $sc = $wsh.CreateShortcut($lnkPath)
+    $sc.TargetPath = $pythonwExe
+    $sc.Arguments = "`"$agentScript`""
+    $sc.WorkingDirectory = $agentDir
+    $sc.WindowStyle = 7
+    $sc.Description = "Rack Master Universal Elastic Compute Agent"
+    $sc.Save()
+    $installedMode = "StartupShortcut"
+    Write-Host "  ✓ 成功建立 Windows 原生開機自啟捷徑 (免管理員權限、零 VBS 報錯): $lnkPath" -ForegroundColor Green
 }
+
+# 設定本機彈性算力 Ollama 環境變數（供「併入運算節點」時自動對區網提供算力）
+[System.Environment]::SetEnvironmentVariable("OLLAMA_HOST", "0.0.0.0:11434", "User")
+[System.Environment]::SetEnvironmentVariable("OLLAMA_CONTEXT_LENGTH", "32768", "User")
+[System.Environment]::SetEnvironmentVariable("OLLAMA_KEEP_ALIVE", "5m", "User")
+# 若具備管理員權限，自動開放區網 9100 (Agent) 與 11434 (Ollama)
+try {
+    New-NetFirewallRule -DisplayName "RackMaster Agent LAN (9100)" -Direction Inbound -Protocol TCP -LocalPort 9100 -RemoteAddress LocalSubnet -Action Allow -ErrorAction SilentlyContinue | Out-Null
+    New-NetFirewallRule -DisplayName "RackMaster Ollama LAN (11434)" -Direction Inbound -Protocol TCP -LocalPort 11434 -RemoteAddress LocalSubnet -Action Allow -ErrorAction SilentlyContinue | Out-Null
+} catch {}
 
 # 4. 立即在背景啟動服務並驗證健康狀態
 Write-Host "`n[4/4] 啟動 Agent 背景常駐並驗證狀態..." -ForegroundColor Blue

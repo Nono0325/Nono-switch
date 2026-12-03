@@ -644,10 +644,15 @@ class DatabaseManager:
                 agent_token_enc = self.security.encrypt_secret(agent_token_raw or "")
 
             extra_cfg = dev.get("extra_config")
-            if extra_cfg is None and existing:
-                extra_enc = existing["extra_config_enc"]
+            base_extra = self.security.decrypt_json(existing["extra_config_enc"]) if existing else {}
+            if extra_cfg is None:
+                merged_extra = dict(base_extra)
             else:
-                extra_enc = self.security.encrypt_json(extra_cfg or {})
+                merged_extra = {**base_extra, **(extra_cfg or {})}
+            for flag_k in ("ephemeral", "suppress_offline_alert", "compute_pool_enabled", "ollama_port"):
+                if flag_k in dev and dev[flag_k] is not None:
+                    merged_extra[flag_k] = dev[flag_k]
+            extra_enc = self.security.encrypt_json(merged_extra)
 
             sort_order = dev.get("sort_order")
             if sort_order is None:
@@ -726,6 +731,10 @@ class DatabaseManager:
                     }
                     d["extra_config"] = safe_extra
                 d["paired"] = bool(d.get("paired", 1))
+                d["ephemeral"] = bool(extra_cfg.get("ephemeral", False))
+                d["suppress_offline_alert"] = bool(extra_cfg.get("suppress_offline_alert", False) or d["ephemeral"])
+                d["compute_pool_enabled"] = bool(extra_cfg.get("compute_pool_enabled", False))
+                d["ollama_port"] = int(extra_cfg.get("ollama_port", 11434))
                 out.append(d)
             return out
 

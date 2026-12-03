@@ -198,7 +198,7 @@ async def main():
             r_hijack = ca.post("/api/pair", json={"agent_token": "rma_attacker_token_99999"})
             r_auth = ca.post("/api/reboot", headers={"X-Rack-Agent-Token": "rma_super_secret_test_token_12345"})
             check("Universal Agent 雙向配對綁定與未授權斷電攔截",
-                  st["agent_version"] == "2.0.0" and p_ok.status_code == 200 and r_unauth.status_code == 401 and r_hijack.status_code == 401 and r_auth.status_code == 200,
+                  st["agent_version"].startswith(("2.", "5.")) and p_ok.status_code == 200 and r_unauth.status_code == 401 and r_hijack.status_code == 401 and r_auth.status_code == 200,
                   f"平台識別={st['type']}, 未帶金鑰={r_unauth.status_code}, 防劫持={r_hijack.status_code}, 合法簽章={r_auth.status_code}")
     finally:
         if os.path.exists(tok_tmp.name):
