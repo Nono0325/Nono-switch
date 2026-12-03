@@ -1,10 +1,11 @@
 # ==============================================================================
-#  Rack Master v3.4 - 工作台同源內嵌反向代理 (HTTP + WebSocket)
+#  Rack Master v4.0 - 工作台同源內嵌反向代理 (HTTP + WebSocket + Keep-Alive Pool)
 #  功能：
 #    - 將 Jetson Nano 上的 OpenClaw (:18789) 與 Open WebUI (:3000) 安全代理至
 #      /embed/openclaw/* 與 /embed/openwebui/* 同源路徑
-#    - 自動剝離 X-Frame-Options: DENY 並放寬 CSP frame-ancestors 'self'
-#    - 支援 SSE 串流回覆與雙向 WebSocket 代理，LAN HTTP 與 Cloudflare Tunnel HTTPS 皆可免開新分頁內嵌
+#    - 完整剝離 Cloudflare / 上游反向代理標頭，根治 OpenClaw proxy_attribution_required (403)
+#    - 在 SvelteKit 啟動前正規化 iframe pathname，根治 Open WebUI 404: Not Found
+#    - 共用持久化 httpx 連線池 + 雜湊靜態資產快取，大幅加速內嵌工作台載入速度
 #    - 強制受 Rack Master JWT / rm_session Cookie 保護，未登入外部訪客一律 401 攔截
 # ==============================================================================
 
@@ -33,6 +34,35 @@ HOP_BY_HOP_HEADERS = {
     "x-frame-options",
 }
 
+# 轉發至 LAN 上游時必須剝離之請求標頭（防止 Cloudflare / Reverse Proxy 標頭觸發
+# OpenClaw 的 proxy_attribution_required，並避免外洩 Rack Master JWT Cookie）
+STRIP_REQUEST_HEADERS = {
+    "host",
+    "content-length",
+    "accept-encoding",
+    "cookie",
+    "authorization",
+    "origin",
+    "referer",
+    "connection",
+    "keep-alive",
+    "upgrade",
+    "x-forwarded-for",
+    "x-forwarded-host",
+    "x-forwarded-proto",
+    "x-forwarded-port",
+    "x-forwarded-server",
+    "x-real-ip",
+    "forwarded",
+    "cf-connecting-ip",
+    "cf-ray",
+    "cf-visitor",
+    "cf-ipcountry",
+    "cdn-loop",
+    "true-client-ip",
+    "via",
+}
+
 
 def _build_embed_shim_js(app_id: str, prefix: str) -> str:
     extra = ""
@@ -43,18 +73,37 @@ def _build_embed_shim_js(app_id: str, prefix: str) -> str:
             " if (!cur || cur === 'zh-CN' || cur === 'zh') { localStorage.setItem('openclaw.i18n.locale', 'zh-TW'); }"
             "} catch (e) {}"
         )
+    elif app_id == "openwebui":
+        # Open WebUI 為 SvelteKit SPA (base="")：啟動前先將 iframe 路徑從 /embed/openwebui/...
+        # 正規化為 /...，避免 SvelteKit 找不到 /embed/openwebui 路由而顯示 404: Not Found；
+        # 同時避免 Open WebUI 註冊根目錄 Service Worker 覆蓋 Rack Master 的 /sw.js。
+        extra = (
+            "try {"
+            " var p = window.location.pathname || '/';"
+            " if (p === PREFIX || p.indexOf(PREFIX + '/') === 0) {"
+            "   var stripped = p.slice(PREFIX.length) || '/';"
+            "   window.history.replaceState(window.history.state, '', stripped + window.location.search + window.location.hash);"
+            " }"
+            "} catch (e) {}"
+            "try {"
+            " if (navigator.serviceWorker && navigator.serviceWorker.register) {"
+            "   navigator.serviceWorker.register = function(){ return Promise.resolve({ scope: PREFIX + '/' }); };"
+            " }"
+            "} catch (e) {}"
+        )
     return (
         "(function(){\n"
         f"  var PREFIX = '{prefix}';\n"
         f"  {extra}\n"
         "  function rewriteUrl(u) {\n"
         "    if (typeof u !== 'string') return u;\n"
+        "    if (u.startsWith('data:') || u.startsWith('blob:') || u.startsWith('javascript:') || u.startsWith('mailto:')) return u;\n"
         "    if (u.startsWith('/') && !u.startsWith('//') && !u.startsWith(PREFIX + '/') && u !== PREFIX) {\n"
         "      return PREFIX + u;\n"
         "    }\n"
         "    try {\n"
         "      var parsed = new URL(u, window.location.origin);\n"
-        "      if (parsed.origin === window.location.origin && !parsed.pathname.startsWith(PREFIX)) {\n"
+        "      if (parsed.origin === window.location.origin && !parsed.pathname.startsWith(PREFIX + '/') && parsed.pathname !== PREFIX) {\n"
         "        return parsed.origin + PREFIX + parsed.pathname + parsed.search + parsed.hash;\n"
         "      }\n"
         "    } catch (e) {}\n"
@@ -83,15 +132,26 @@ def _build_embed_shim_js(app_id: str, prefix: str) -> str:
         "  XMLHttpRequest.prototype.open = function(method, url) {\n"
         "    var args = Array.prototype.slice.call(arguments);\n"
         "    if (typeof url === 'string') args[1] = rewriteUrl(url);\n"
-        "    return origOpen.apply(this, args);\n"
+        "    var r = origOpen.apply(this, args);\n"
+        "    try { this.withCredentials = true; } catch (e) {}\n"
+        "    return r;\n"
         "  };\n"
+        "  var OrigES = window.EventSource;\n"
+        "  if (OrigES) {\n"
+        "    window.EventSource = function(url, cfg) {\n"
+        "      var nu = typeof url === 'string' ? rewriteUrl(url) : url;\n"
+        "      var nextCfg = Object.assign({ withCredentials: true }, cfg || {});\n"
+        "      return new OrigES(nu, nextCfg);\n"
+        "    };\n"
+        "    window.EventSource.prototype = OrigES.prototype;\n"
+        "  }\n"
         "  var OrigWS = window.WebSocket;\n"
         "  if (OrigWS) {\n"
         "    window.WebSocket = function(url, protocols) {\n"
         "      var target = url;\n"
         "      try {\n"
         "        var parsed = new URL(url, window.location.href);\n"
-        "        if (parsed.host === window.location.host && !parsed.pathname.startsWith(PREFIX)) {\n"
+        "        if (parsed.host === window.location.host && !parsed.pathname.startsWith(PREFIX + '/') && parsed.pathname !== PREFIX) {\n"
         "          parsed.pathname = PREFIX + (parsed.pathname === '/' ? '' : parsed.pathname);\n"
         "          target = parsed.toString();\n"
         "        }\n"
@@ -133,8 +193,7 @@ def rewrite_embedded_html(html_text: str, app_id: str, prefix: str) -> str:
     out = html_text
     if app_id == "openclaw":
         out = out.replace('data-openclaw-control-ui-base-path=""', f'data-openclaw-control-ui-base-path="{prefix}"')
-        # 針對 <script type="importmap">：保留原本 key ("/assets/...") 並僅改寫對應 value (:"/embed/openclaw/assets/...")，
-        # 同時額外複製一份帶前綴的 key，確保任何相對或根相對 import 都能精準命中！
+
         def _rewrite_importmap(m):
             import json as _json
             raw_json = m.group(2)
@@ -165,6 +224,8 @@ def rewrite_embedded_html(html_text: str, app_id: str, prefix: str) -> str:
         out = out.replace("'/_app/", f"'{prefix}/_app/")
         out = out.replace('"/static/', f'"{prefix}/static/')
         out = out.replace("'/static/", f"'{prefix}/static/")
+        out = out.replace('"/assets/', f'"{prefix}/assets/')
+        out = out.replace("'/assets/", f"'{prefix}/assets/")
 
     # 改寫根相對 src="/..." / href="/..."（避免重複前綴或 protocol-relative //）
     out = re.sub(
@@ -187,7 +248,6 @@ def _relax_csp_for_iframe(csp: str) -> str:
     if not csp:
         return ""
     out = re.sub(r"frame-ancestors\s+'none'", "frame-ancestors 'self'", csp, flags=re.IGNORECASE)
-    # 改寫 importmap 後內聯腳本 sha256 雜湊會改變，故將 script-src 改為同源安全規則
     out = re.sub(
         r"script-src\s+[^;]+",
         "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'",
@@ -199,6 +259,20 @@ def _relax_csp_for_iframe(csp: str) -> str:
 
 def create_embed_proxy_router(listener) -> APIRouter:
     router = APIRouter()
+
+    # 共用持久化 HTTP Keep-Alive 連線池，大幅降低內嵌頁數十個 JS/CSS/API 子請求握手延遲
+    _shared_client_box: Dict[str, Any] = {"client": None}
+
+    def _get_client() -> httpx.AsyncClient:
+        cli = _shared_client_box.get("client")
+        if cli is None or cli.is_closed:
+            cli = httpx.AsyncClient(
+                timeout=httpx.Timeout(120.0, connect=6.0),
+                limits=httpx.Limits(max_connections=64, max_keepalive_connections=24, keepalive_expiry=60.0),
+                follow_redirects=False,
+            )
+            _shared_client_box["client"] = cli
+        return cli
 
     def _resolve_target(app_id: str) -> Tuple[str, int]:
         nano = listener.db.get_device("jetson_nano", include_secrets=False) or {}
@@ -250,7 +324,7 @@ def create_embed_proxy_router(listener) -> APIRouter:
         fwd_headers: Dict[str, str] = {}
         for k, v in request.headers.items():
             lk = k.lower()
-            if lk in ("host", "content-length", "accept-encoding", "cookie", "authorization", "origin", "referer"):
+            if lk in STRIP_REQUEST_HEADERS or lk.startswith("x-forwarded-") or lk.startswith("cf-"):
                 continue
             fwd_headers[k] = v
         fwd_headers["Origin"] = base_http
@@ -258,12 +332,11 @@ def create_embed_proxy_router(listener) -> APIRouter:
 
         body = await request.body()
 
-        client = httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=8.0), follow_redirects=False)
+        client = _get_client()
         try:
             req = client.build_request(request.method, upstream_url, headers=fwd_headers, content=body if body else None)
             upstream_resp = await client.send(req, stream=True)
         except Exception as e:
-            await client.aclose()
             raise HTTPException(status_code=502, detail=f"無法連線至 {app_id} ({target_ip}:{target_port}): {e}")
 
         ctype = upstream_resp.headers.get("content-type", "")
@@ -284,6 +357,10 @@ def create_embed_proxy_router(listener) -> APIRouter:
             else:
                 resp_headers[k] = v
 
+        # 針對雜湊不變的靜態資源啟用瀏覽器長快取，二次開啟工作台秒開
+        if clean_sub.startswith("_app/immutable/") or (clean_sub.startswith("assets/") and "-" in clean_sub):
+            resp_headers["Cache-Control"] = "public, max-age=31536000, immutable"
+
         # HTML 內容：完整讀取並進行同源路徑改寫
         if "text/html" in ctype.lower():
             try:
@@ -298,7 +375,6 @@ def create_embed_proxy_router(listener) -> APIRouter:
                 )
             finally:
                 await upstream_resp.aclose()
-                await client.aclose()
 
         # 非 HTML（含 JS / CSS / JSON / SSE 串流）：即時串流轉發
         async def _stream_iter():
@@ -307,7 +383,6 @@ def create_embed_proxy_router(listener) -> APIRouter:
                     yield chunk
             finally:
                 await upstream_resp.aclose()
-                await client.aclose()
 
         return StreamingResponse(
             _stream_iter(),

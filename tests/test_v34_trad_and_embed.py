@@ -121,6 +121,18 @@ class TestV34TradAndEmbed(unittest.TestCase):
                 self.assertIn("openclaw.i18n.locale", r_shim.text)
                 self.assertIn("zh-TW", r_shim.text)
 
+                # 驗證 Open WebUI shim 在 SvelteKit 啟動前正規化 pathname（根治 404）並阻擋重複 SW 註冊
+                r_ow_shim = client.get("/embed/openwebui/__rm_embed_shim.js", headers=hdr)
+                self.assertEqual(r_ow_shim.status_code, 200)
+                self.assertIn("history.replaceState", r_ow_shim.text)
+                self.assertIn("serviceWorker.register", r_ow_shim.text)
+
+                # 驗證代理標頭剝離表涵蓋 X-Forwarded-For / CF-Connecting-IP（根治 OpenClaw 403）
+                from routers.embed_proxy import STRIP_REQUEST_HEADERS
+                self.assertIn("x-forwarded-for", STRIP_REQUEST_HEADERS)
+                self.assertIn("cf-connecting-ip", STRIP_REQUEST_HEADERS)
+                self.assertIn("forwarded", STRIP_REQUEST_HEADERS)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

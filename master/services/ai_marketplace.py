@@ -6,6 +6,7 @@ import json
 import time
 import asyncio
 import logging
+import threading
 import urllib.request
 from typing import Dict, Any, List, Optional
 
@@ -68,12 +69,23 @@ AI_APP_CATALOG: List[Dict[str, Any]] = [
 class AIMarketplaceService:
     """負責探測全機櫃 AI 服務運行狀態，並支援透過加密 SSH 一鍵遠端部署與串接"""
 
-    def __init__(self, db: DatabaseManager, cache_ttl_secs: float = 15.0):
+    def __init__(self, db: DatabaseManager, cache_ttl_secs: float = 30.0):
         self.db = db
         self._tasks: Dict[str, asyncio.Task] = {}
         self.cache_ttl_secs = cache_ttl_secs
         self._status_cache: Optional[Dict[str, Any]] = None
         self._status_cache_ts: float = 0.0
+        self._refreshing: bool = False
+
+    def _refresh_status_bg(self, nodes: Optional[Dict[str, Any]], is_pro: bool):
+        try:
+            data = self.get_live_status(nodes=nodes, is_pro=is_pro)
+            self._status_cache = data
+            self._status_cache_ts = time.time()
+        except Exception:
+            pass
+        finally:
+            self._refreshing = False
 
     def get_cached_status(
         self,
@@ -82,11 +94,10 @@ class AIMarketplaceService:
         force_refresh: bool = False,
     ) -> Dict[str, Any]:
         now = time.time()
-        if (
-            not force_refresh
-            and self._status_cache is not None
-            and (now - self._status_cache_ts) < self.cache_ttl_secs
-        ):
+        if not force_refresh and self._status_cache is not None:
+            if (now - self._status_cache_ts) >= self.cache_ttl_secs and not self._refreshing:
+                self._refreshing = True
+                threading.Thread(target=self._refresh_status_bg, args=(nodes, is_pro), daemon=True).start()
             return self._status_cache
         data = self.get_live_status(nodes=nodes, is_pro=is_pro)
         self._status_cache = data

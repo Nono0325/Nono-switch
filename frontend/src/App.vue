@@ -33,9 +33,9 @@
             </span>
           </div>
 
-          <!-- 中央：精簡 5 大領域導航 (零溢出、零雜訊) -->
+          <!-- 中央：精簡 5 大領域導航 (零溢出、零雜訊、懸停即預載入按需區塊) -->
           <nav class="hidden lg:flex items-center gap-0.5 shrink-0">
-            <button v-for="d in domains" :key="d.id" @click="selectDomain(d.id)"
+            <button v-for="d in domains" :key="d.id" @click="selectDomain(d.id)" @mouseenter="prefetchDomain(d.id)"
               class="relative px-2.5 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 whitespace-nowrap"
               :class="activeDomain === d.id
                 ? 'bg-rack-elevated rm-text'
@@ -97,7 +97,7 @@
         <!-- 次級髮絲導航 (僅在擁有多個子視圖的領域顯示：工作台 / 安全與設施) -->
         <div v-if="currentSubTabs.length > 1" class="border-t border-rack-border bg-rack-panel/60">
           <div class="max-w-7xl mx-auto px-4 sm:px-8 flex items-center gap-6 overflow-x-auto no-scrollbar">
-            <button v-for="sub in currentSubTabs" :key="sub.id" @click="currentTab = sub.id"
+            <button v-for="sub in currentSubTabs" :key="sub.id" @click="currentTab = sub.id" @mouseenter="prefetchTab(sub.id)"
               class="py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition -mb-px flex items-center gap-1.5"
               :class="currentTab === sub.id
                 ? 'border-current rm-text'
@@ -232,7 +232,7 @@
         </div>
       </footer>
 
-      <WebSshModal :device="sshTarget" @close="sshTarget = null" />
+      <WebSshModal v-if="sshTarget" :device="sshTarget" @close="sshTarget = null" />
       <CommandPalette
         :open="cmdPaletteOpen"
         :nodes="snapshot.nodes"
@@ -280,19 +280,44 @@ import CommandPalette from './components/CommandPalette.vue'
 import LegalNoticeModal from './components/LegalNoticeModal.vue'
 import RackOverviewView from './views/RackOverviewView.vue'
 
-// P0-2: 路由與重量級元件非同步按需載入 (Vite Code-Splitting)
+// P0-2: 路由與重量級元件非同步按需載入 (Vite Code-Splitting + 懸停預載入)
+const TAB_LOADERS = {
+  ai: () => import('./views/AIMarketplaceView.vue'),
+  quant: () => import('./views/QuantTradingView.vue'),
+  devstudio: () => import('./views/DevStudioView.vue'),
+  energy: () => import('./views/EnergyAlertsView.vue'),
+  netsec: () => import('./views/FirewallView.vue'),
+  docker: () => import('./views/DockerFleetView.vue'),
+  news: () => import('./views/NewsCenterView.vue'),
+  nas: () => import('./views/IntegrationsView.vue'),
+  ha: () => import('./views/IntegrationsView.vue'),
+  settings: () => import('./views/SettingsOtaView.vue'),
+  openwebui: () => import('./views/EmbeddedWorkspaceView.vue'),
+  openclaw: () => import('./views/EmbeddedWorkspaceView.vue')
+}
+const _prefetched = new Set()
+function prefetchTab(tabId) {
+  if (!tabId || _prefetched.has(tabId) || !TAB_LOADERS[tabId]) return
+  _prefetched.add(tabId)
+  TAB_LOADERS[tabId]().catch(() => {})
+}
+function prefetchDomain(domainId) {
+  const subs = DOMAIN_SUBTABS[domainId] || []
+  if (subs[0]) prefetchTab(subs[0].id)
+}
+
 const OnboardingWizard = defineAsyncComponent(() => import('./components/OnboardingWizard.vue'))
 const WebSshModal = defineAsyncComponent(() => import('./components/WebSshModal.vue'))
-const AIMarketplaceView = defineAsyncComponent(() => import('./views/AIMarketplaceView.vue'))
-const QuantTradingView = defineAsyncComponent(() => import('./views/QuantTradingView.vue'))
-const DevStudioView = defineAsyncComponent(() => import('./views/DevStudioView.vue'))
-const EnergyAlertsView = defineAsyncComponent(() => import('./views/EnergyAlertsView.vue'))
-const FirewallView = defineAsyncComponent(() => import('./views/FirewallView.vue'))
-const DockerFleetView = defineAsyncComponent(() => import('./views/DockerFleetView.vue'))
-const NewsCenterView = defineAsyncComponent(() => import('./views/NewsCenterView.vue'))
-const IntegrationsView = defineAsyncComponent(() => import('./views/IntegrationsView.vue'))
-const SettingsOtaView = defineAsyncComponent(() => import('./views/SettingsOtaView.vue'))
-const EmbeddedWorkspaceView = defineAsyncComponent(() => import('./views/EmbeddedWorkspaceView.vue'))
+const AIMarketplaceView = defineAsyncComponent(TAB_LOADERS.ai)
+const QuantTradingView = defineAsyncComponent(TAB_LOADERS.quant)
+const DevStudioView = defineAsyncComponent(TAB_LOADERS.devstudio)
+const EnergyAlertsView = defineAsyncComponent(TAB_LOADERS.energy)
+const FirewallView = defineAsyncComponent(TAB_LOADERS.netsec)
+const DockerFleetView = defineAsyncComponent(TAB_LOADERS.docker)
+const NewsCenterView = defineAsyncComponent(TAB_LOADERS.news)
+const IntegrationsView = defineAsyncComponent(TAB_LOADERS.nas)
+const SettingsOtaView = defineAsyncComponent(TAB_LOADERS.settings)
+const EmbeddedWorkspaceView = defineAsyncComponent(TAB_LOADERS.openwebui)
 
 const { t, td } = useI18n()
 const bootState = ref('loading')

@@ -8,6 +8,7 @@ import time
 import hashlib
 import asyncio
 import logging
+import threading
 import urllib.request
 from typing import Dict, Any, List, Optional
 
@@ -29,6 +30,10 @@ class OTAManager:
     def __init__(self, db: DatabaseManager, repo_root: str):
         self.db = db
         self.repo_root = repo_root
+        self._release_cache: Optional[Dict[str, Any]] = None
+        self._release_cache_ts: float = 0.0
+        self._release_fetching: bool = False
+        self._bundle_cache: Dict[str, tuple] = {}
 
     def get_local_version(self) -> str:
         ver_file = os.path.join(self.repo_root, "VERSION")
@@ -48,26 +53,32 @@ class OTAManager:
         else:
             rel = os.path.join("agents", "rpi_worker", "agent.py")
         full_path = os.path.join(self.repo_root, rel)
+        mtime = os.path.getmtime(full_path) if os.path.exists(full_path) else 0.0
+        cached = self._bundle_cache.get(dev_type)
+        if cached and cached[0] == mtime:
+            return cached[1]
         with open(full_path, "rb") as f:
             content = f.read()
-        return {
+        info = {
             "path": full_path,
             "sha256": hashlib.sha256(content).hexdigest(),
             "size_bytes": len(content),
             "version": self.get_local_version(),
         }
+        self._bundle_cache[dev_type] = (mtime, info)
+        return info
 
-    def check_github_release(self) -> Dict[str, Any]:
+    def _fetch_github_release_sync(self):
         local_ver = self.get_local_version()
         try:
             req = urllib.request.Request(
                 "https://api.github.com/repos/Nono0325/Nono-switch/releases/latest",
-                headers={"User-Agent": "RackMaster-OTA/2.0", "Accept": "application/vnd.github+json"},
+                headers={"User-Agent": "RackMaster-OTA/4.0", "Accept": "application/vnd.github+json"},
             )
-            with urllib.request.urlopen(req, timeout=3.0) as resp:
+            with urllib.request.urlopen(req, timeout=2.5) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 latest_tag = str(data.get("tag_name") or local_ver).lstrip("v")
-                return {
+                self._release_cache = {
                     "current_version": local_ver,
                     "latest_version": latest_tag,
                     "update_available": latest_tag != local_ver,
@@ -75,13 +86,38 @@ class OTAManager:
                     "published_at": data.get("published_at", ""),
                 }
         except Exception:
-            return {
-                "current_version": local_ver,
-                "latest_version": local_ver,
-                "update_available": False,
-                "release_url": "https://github.com/Nono0325/Nono-switch",
-                "offline_checked": True,
-            }
+            if self._release_cache is None:
+                self._release_cache = {
+                    "current_version": local_ver,
+                    "latest_version": local_ver,
+                    "update_available": False,
+                    "release_url": "https://github.com/Nono0325/Nono-switch",
+                    "offline_checked": True,
+                }
+        finally:
+            self._release_cache_ts = time.time()
+            self._release_fetching = False
+
+    def check_github_release(self, blocking: bool = False) -> Dict[str, Any]:
+        local_ver = self.get_local_version()
+        now = time.time()
+        if self._release_cache is not None and (now - self._release_cache_ts) < 1800.0:
+            return {**self._release_cache, "current_version": local_ver}
+        if blocking:
+            self._fetch_github_release_sync()
+            return {**self._release_cache, "current_version": local_ver}
+        if not self._release_fetching:
+            self._release_fetching = True
+            threading.Thread(target=self._fetch_github_release_sync, daemon=True).start()
+        if self._release_cache is not None:
+            return {**self._release_cache, "current_version": local_ver}
+        return {
+            "current_version": local_ver,
+            "latest_version": local_ver,
+            "update_available": False,
+            "release_url": "https://github.com/Nono0325/Nono-switch",
+            "checking_in_background": True,
+        }
 
     def list_history(self, limit: int = 30) -> List[Dict[str, Any]]:
         with self.db._lock, self.db._connect() as conn:

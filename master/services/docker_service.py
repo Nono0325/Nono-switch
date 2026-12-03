@@ -7,6 +7,7 @@ import re
 import json
 import time
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Any, List, Optional
 
@@ -34,11 +35,12 @@ def validate_container_name(name: str) -> str:
 class ClusterDockerService:
     """透過 SQLite 加密 SSH 憑證跨機管理 Jetson Nano / Pi 4 HA 等節點的 Docker 容器"""
 
-    def __init__(self, db: DatabaseManager, cache_ttl_secs: float = 10.0):
+    def __init__(self, db: DatabaseManager, cache_ttl_secs: float = 30.0):
         self.db = db
         self.cache_ttl_secs = cache_ttl_secs
         self._cache: Optional[Dict[str, Any]] = None
         self._cache_ts: float = 0.0
+        self._refreshing: bool = False
 
     def _exec_docker(self, dev: Dict[str, Any], docker_args: str, timeout: int = 12) -> tuple:
         if not HAS_PARAMIKO:
@@ -119,39 +121,47 @@ class ClusterDockerService:
             node_info["error"] = str(e)[:120]
         return node_info
 
+    def _probe_fleet_now(self) -> Dict[str, Any]:
+        try:
+            devices = self.db.list_devices(include_secrets=True)
+            candidates = [
+                d for d in devices
+                if d.get("type") not in ("switch", "router", "master", "x86_minipc")
+                and d.get("ip") and d.get("ssh_pass")
+            ]
+
+            nodes_out: List[Dict[str, Any]] = []
+            if candidates:
+                with ThreadPoolExecutor(max_workers=min(4, len(candidates))) as ex:
+                    nodes_out = list(ex.map(self._probe_node, candidates))
+
+            all_containers = []
+            for n in nodes_out:
+                all_containers.extend(n.get("containers") or [])
+
+            running_cnt = sum(1 for c in all_containers if c.get("state") == "running")
+            result = {
+                "updated_at": time.time(),
+                "total_containers": len(all_containers),
+                "running_containers": running_cnt,
+                "nodes": nodes_out,
+                "containers": all_containers,
+            }
+            self._cache = result
+            self._cache_ts = time.time()
+            return result
+        finally:
+            self._refreshing = False
+
     def list_fleet(self, force_refresh: bool = False) -> Dict[str, Any]:
-        """並行掃描機櫃中所有配置 SSH 的運算節點，彙整 Docker 容器清單 (10 秒快取)"""
+        """並行掃描機櫃中所有配置 SSH 的運算節點，具備 30 秒 SWR 背景快取（秒開零卡頓）"""
         now = time.time()
-        if not force_refresh and self._cache is not None and (now - self._cache_ts) < self.cache_ttl_secs:
+        if not force_refresh and self._cache is not None:
+            if (now - self._cache_ts) >= self.cache_ttl_secs and not self._refreshing:
+                self._refreshing = True
+                threading.Thread(target=self._probe_fleet_now, daemon=True).start()
             return self._cache
-
-        devices = self.db.list_devices(include_secrets=True)
-        candidates = [
-            d for d in devices
-            if d.get("type") not in ("switch", "router", "master", "x86_minipc")
-            and d.get("ip") and d.get("ssh_pass")
-        ]
-
-        nodes_out: List[Dict[str, Any]] = []
-        if candidates:
-            with ThreadPoolExecutor(max_workers=min(4, len(candidates))) as ex:
-                nodes_out = list(ex.map(self._probe_node, candidates))
-
-        all_containers = []
-        for n in nodes_out:
-            all_containers.extend(n.get("containers") or [])
-
-        running_cnt = sum(1 for c in all_containers if c.get("state") == "running")
-        result = {
-            "updated_at": time.time(),
-            "total_containers": len(all_containers),
-            "running_containers": running_cnt,
-            "nodes": nodes_out,
-            "containers": all_containers,
-        }
-        self._cache = result
-        self._cache_ts = time.time()
-        return result
+        return self._probe_fleet_now()
 
     def container_action(self, device_id: str, container_name: str, action: str) -> Dict[str, Any]:
         """安全執行容器 start / stop / restart（嚴格白名單檢核防指令注入）"""

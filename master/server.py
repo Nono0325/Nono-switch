@@ -13,6 +13,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Quer
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import PlainTextResponse, JSONResponse
+from starlette.middleware.gzip import GZipMiddleware
 import uvicorn
 
 from listener import RackListener
@@ -164,6 +165,20 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         allow_headers=["*"],
     )
 
+    # 智慧型 GZip 壓縮：將 API JSON / JS / CSS 壓縮至 1/6~1/8 大小，並自動繞過 /embed/* 以維持 SSE 即時串流
+    class _SmartGZipMiddleware:
+        def __init__(self, asgi_app):
+            self.raw_app = asgi_app
+            self.gzip_app = GZipMiddleware(asgi_app, minimum_size=500, compresslevel=5)
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] == "http" and not (scope.get("path") or "").startswith("/embed/"):
+                await self.gzip_app(scope, receive, send)
+            else:
+                await self.raw_app(scope, receive, send)
+
+    app.add_middleware(_SmartGZipMiddleware)
+
     @app.middleware("http")
     async def security_and_cache_middleware(request: Request, call_next):
         path = request.url.path
@@ -208,6 +223,8 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
             response.headers["Pragma"] = "no-cache"
             response.headers["Expires"] = "0"
+        elif path.startswith("/assets/"):
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
         return response
 
     app.state.listener = listener

@@ -189,7 +189,21 @@ class RackListener:
 
         await self.quant.start()
 
+        # 背景預熱慢速快取 (Docker Fleet / AI 市集 / GitHub OTA)，確保首次切換頁籤即秒開
+        warmup_task = asyncio.create_task(self._warmup_caches())
+        self._tasks.append(warmup_task)
+
         logger.info("✓ UDP 安全配對發現器、指標採集、省電時序、告警與量化模擬引擎已啟動！")
+
+    async def _warmup_caches(self):
+        await asyncio.sleep(2.5)
+        loop = asyncio.get_running_loop()
+        try:
+            self.ota.check_github_release(blocking=False)
+            await loop.run_in_executor(None, self.ai_marketplace.get_cached_status, (self._latest_snapshot or {}).get("nodes"), True, False)
+            await loop.run_in_executor(None, self.docker_fleet.list_fleet, False)
+        except Exception as e:
+            logger.debug(f"背景快取預熱略過: {e}")
 
     async def _poll_loop(self):
         interval = self.config.get("server", {}).get("refresh_interval", 2.0)
@@ -248,8 +262,6 @@ class RackListener:
         if self._latest_snapshot:
             self._latest_snapshot["night_mode"] = self.night_mode.get_status(self._latest_snapshot.get("nodes"))
             self._latest_snapshot["pending_devices"] = await self.registry.list_pending()
-            self._latest_snapshot["racks"] = self.db.list_racks()
-            self._latest_snapshot["workloads"] = self.workloads.build_summary(self._latest_snapshot.get("nodes"))
             self._latest_snapshot["compute_queue"] = self.compute_queue.get_status()
             return self._latest_snapshot
         self._latest_snapshot = await self._build_enriched_snapshot()
