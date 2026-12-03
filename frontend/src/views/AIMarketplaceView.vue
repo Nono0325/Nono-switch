@@ -48,7 +48,12 @@
               {{ deployingId === app.app_id ? $t('部署中...') : (app.online ? $t('⚡ 重新部署/修復') : $t('🚀 一鍵安裝')) }}
             </button>
           </div>
-          <a v-if="app.online && app.url && app.app_id !== 'ollama'" :href="app.url" target="_blank"
+          <button v-if="app.online && ['open_webui', 'openclaw'].includes(app.app_id)"
+            @click="$emit('navigate', app.app_id === 'open_webui' ? 'openwebui' : 'openclaw')"
+            class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition">
+            {{ $t('在工作台開啟介面') }}
+          </button>
+          <a v-else-if="app.online && app.url && app.app_id !== 'ollama'" :href="app.url" target="_blank"
             class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold transition">
             {{ $t('開啟服務介面 ↗') }}
           </a>
@@ -98,7 +103,7 @@ const { t } = useI18n()
 const props = defineProps({
   nodes: { type: Object, default: () => ({}) }
 })
-const emit = defineEmits(['toast'])
+const emit = defineEmits(['toast', 'navigate'])
 
 const aiData = ref({ ollama: { models: [] }, catalog: [] })
 const selectedTarget = reactive({

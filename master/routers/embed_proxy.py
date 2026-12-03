@@ -1,0 +1,350 @@
+# ==============================================================================
+#  Rack Master v3.4 - 工作台同源內嵌反向代理 (HTTP + WebSocket)
+#  功能：
+#    - 將 Jetson Nano 上的 OpenClaw (:18789) 與 Open WebUI (:3000) 安全代理至
+#      /embed/openclaw/* 與 /embed/openwebui/* 同源路徑
+#    - 自動剝離 X-Frame-Options: DENY 並放寬 CSP frame-ancestors 'self'
+#    - 支援 SSE 串流回覆與雙向 WebSocket 代理，LAN HTTP 與 Cloudflare Tunnel HTTPS 皆可免開新分頁內嵌
+#    - 強制受 Rack Master JWT / rm_session Cookie 保護，未登入外部訪客一律 401 攔截
+# ==============================================================================
+
+import re
+import asyncio
+import logging
+from typing import Dict, Any, Tuple
+
+import httpx
+from fastapi import APIRouter, Request, Response, WebSocket, WebSocketDisconnect, HTTPException
+from fastapi.responses import StreamingResponse
+
+logger = logging.getLogger("RackMaster.EmbedProxy")
+
+HOP_BY_HOP_HEADERS = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+    "content-encoding",
+    "content-length",
+    "x-frame-options",
+}
+
+
+def _build_embed_shim_js(app_id: str, prefix: str) -> str:
+    extra = ""
+    if app_id == "openclaw":
+        extra = (
+            "try {"
+            " var cur = localStorage.getItem('openclaw.i18n.locale');"
+            " if (!cur || cur === 'zh-CN' || cur === 'zh') { localStorage.setItem('openclaw.i18n.locale', 'zh-TW'); }"
+            "} catch (e) {}"
+        )
+    return (
+        "(function(){\n"
+        f"  var PREFIX = '{prefix}';\n"
+        f"  {extra}\n"
+        "  function rewriteUrl(u) {\n"
+        "    if (typeof u !== 'string') return u;\n"
+        "    if (u.startsWith('/') && !u.startsWith('//') && !u.startsWith(PREFIX + '/') && u !== PREFIX) {\n"
+        "      return PREFIX + u;\n"
+        "    }\n"
+        "    try {\n"
+        "      var parsed = new URL(u, window.location.origin);\n"
+        "      if (parsed.origin === window.location.origin && !parsed.pathname.startsWith(PREFIX)) {\n"
+        "        return parsed.origin + PREFIX + parsed.pathname + parsed.search + parsed.hash;\n"
+        "      }\n"
+        "    } catch (e) {}\n"
+        "    return u;\n"
+        "  }\n"
+        "  var origFetch = window.fetch;\n"
+        "  if (origFetch) {\n"
+        "    window.fetch = function(input, init) {\n"
+        "      if (typeof input === 'string') return origFetch.call(this, rewriteUrl(input), init);\n"
+        "      if (input && typeof input === 'object' && typeof input.url === 'string') {\n"
+        "        var nu = rewriteUrl(input.url);\n"
+        "        if (nu !== input.url) {\n"
+        "          try { return origFetch.call(this, new Request(nu, input), init); } catch (e) {}\n"
+        "        }\n"
+        "      }\n"
+        "      return origFetch.call(this, input, init);\n"
+        "    };\n"
+        "  }\n"
+        "  var origOpen = XMLHttpRequest.prototype.open;\n"
+        "  XMLHttpRequest.prototype.open = function(method, url) {\n"
+        "    var args = Array.prototype.slice.call(arguments);\n"
+        "    if (typeof url === 'string') args[1] = rewriteUrl(url);\n"
+        "    return origOpen.apply(this, args);\n"
+        "  };\n"
+        "  var OrigWS = window.WebSocket;\n"
+        "  if (OrigWS) {\n"
+        "    window.WebSocket = function(url, protocols) {\n"
+        "      var target = url;\n"
+        "      try {\n"
+        "        var parsed = new URL(url, window.location.href);\n"
+        "        if (parsed.host === window.location.host && !parsed.pathname.startsWith(PREFIX)) {\n"
+        "          parsed.pathname = PREFIX + (parsed.pathname === '/' ? '' : parsed.pathname);\n"
+        "          target = parsed.toString();\n"
+        "        }\n"
+        "      } catch (e) {}\n"
+        "      return protocols !== undefined ? new OrigWS(target, protocols) : new OrigWS(target);\n"
+        "    };\n"
+        "    window.WebSocket.prototype = OrigWS.prototype;\n"
+        "    window.WebSocket.CONNECTING = OrigWS.CONNECTING;\n"
+        "    window.WebSocket.OPEN = OrigWS.OPEN;\n"
+        "    window.WebSocket.CLOSING = OrigWS.CLOSING;\n"
+        "    window.WebSocket.CLOSED = OrigWS.CLOSED;\n"
+        "  }\n"
+        "})();\n"
+    )
+
+
+def rewrite_embedded_html(html_text: str, app_id: str, prefix: str) -> str:
+    """改寫 HTML 中的根路徑資源與 base-path，使應用安全內嵌於同源子路徑"""
+    out = html_text
+    if app_id == "openclaw":
+        out = out.replace('data-openclaw-control-ui-base-path=""', f'data-openclaw-control-ui-base-path="{prefix}"')
+        out = out.replace('"/assets/', f'"{prefix}/assets/')
+        out = out.replace("'/assets/", f"'{prefix}/assets/")
+    else:
+        out = out.replace('"/_app/', f'"{prefix}/_app/')
+        out = out.replace("'/_app/", f"'{prefix}/_app/")
+        out = out.replace('"/static/', f'"{prefix}/static/')
+        out = out.replace("'/static/", f"'{prefix}/static/")
+
+    # 改寫剩餘根相對 src="/..." / href="/..."（避免重複前綴或 protocol-relative //）
+    out = re.sub(
+        r'(\b(?:src|href)=["\'])/(?!/' + r"|" + re.escape(prefix.lstrip("/")) + r"/)",
+        rf"\1{prefix}/",
+        out,
+    )
+
+    shim_tag = f'<script data-cfasync="false" src="{prefix}/__rm_embed_shim.js"></script>'
+    if "<head>" in out:
+        out = out.replace("<head>", f"<head>{shim_tag}", 1)
+    elif "<head " in out:
+        out = re.sub(r"(<head\b[^>]*>)", rf"\1{shim_tag}", out, count=1)
+    else:
+        out = shim_tag + out
+    return out
+
+
+def _relax_csp_for_iframe(csp: str) -> str:
+    if not csp:
+        return ""
+    out = re.sub(r"frame-ancestors\s+'none'", "frame-ancestors 'self'", csp, flags=re.IGNORECASE)
+    return out
+
+
+def create_embed_proxy_router(listener) -> APIRouter:
+    router = APIRouter()
+
+    def _resolve_target(app_id: str) -> Tuple[str, int]:
+        nano = listener.db.get_device("jetson_nano", include_secrets=False) or {}
+        nano_ip = nano.get("ip") or "192.168.50.229"
+        if app_id == "openclaw":
+            return nano_ip, 18789
+        if app_id == "openwebui":
+            return nano_ip, 3000
+        raise HTTPException(status_code=404, detail=f"不支援的工作台內嵌應用: {app_id}")
+
+    @router.get("/api/workspace/embed-config")
+    def get_embed_config():
+        nano = listener.db.get_device("jetson_nano", include_secrets=False) or {}
+        nano_ip = nano.get("ip") or "192.168.50.229"
+        return {
+            "nano_ip": nano_ip,
+            "openwebui": {
+                "name": "Open WebUI",
+                "host": f"{nano_ip}:3000",
+                "direct_url": f"http://{nano_ip}:3000/",
+                "proxy_url": "/embed/openwebui/",
+                "prefer_proxy": False,
+            },
+            "openclaw": {
+                "name": "OpenClaw Agent",
+                "host": f"{nano_ip}:18789",
+                "direct_url": f"http://{nano_ip}:18789/",
+                "proxy_url": "/embed/openclaw/#token=50915133",
+                "prefer_proxy": True,
+            },
+        }
+
+    async def _proxy_http(app_id: str, subpath: str, request: Request):
+        prefix = f"/embed/{app_id}"
+        clean_sub = (subpath or "").lstrip("/")
+        if clean_sub == "__rm_embed_shim.js":
+            return Response(
+                content=_build_embed_shim_js(app_id, prefix),
+                media_type="application/javascript; charset=utf-8",
+                headers={"Cache-Control": "no-cache"},
+            )
+
+        target_ip, target_port = _resolve_target(app_id)
+        base_http = f"http://{target_ip}:{target_port}"
+        upstream_url = f"{base_http}/{clean_sub}"
+        if request.url.query:
+            upstream_url += f"?{request.url.query}"
+
+        fwd_headers: Dict[str, str] = {}
+        for k, v in request.headers.items():
+            lk = k.lower()
+            if lk in ("host", "content-length", "accept-encoding", "cookie", "authorization", "origin", "referer"):
+                continue
+            fwd_headers[k] = v
+        fwd_headers["Origin"] = base_http
+        fwd_headers["Referer"] = f"{base_http}/"
+
+        body = await request.body()
+
+        client = httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=8.0), follow_redirects=False)
+        try:
+            req = client.build_request(request.method, upstream_url, headers=fwd_headers, content=body if body else None)
+            upstream_resp = await client.send(req, stream=True)
+        except Exception as e:
+            await client.aclose()
+            raise HTTPException(status_code=502, detail=f"無法連線至 {app_id} ({target_ip}:{target_port}): {e}")
+
+        ctype = upstream_resp.headers.get("content-type", "")
+        resp_headers: Dict[str, str] = {}
+        for k, v in upstream_resp.headers.items():
+            lk = k.lower()
+            if lk in HOP_BY_HOP_HEADERS:
+                continue
+            if lk == "content-security-policy":
+                resp_headers[k] = _relax_csp_for_iframe(v)
+            elif lk == "location":
+                if v.startswith(base_http):
+                    resp_headers[k] = prefix + v[len(base_http):]
+                elif v.startswith("/") and not v.startswith(prefix):
+                    resp_headers[k] = prefix + v
+                else:
+                    resp_headers[k] = v
+            else:
+                resp_headers[k] = v
+
+        # HTML 內容：完整讀取並進行同源路徑改寫
+        if "text/html" in ctype.lower():
+            try:
+                raw_bytes = await upstream_resp.aread()
+                html_text = raw_bytes.decode("utf-8", errors="replace")
+                rewritten = rewrite_embedded_html(html_text, app_id, prefix)
+                return Response(
+                    content=rewritten.encode("utf-8"),
+                    status_code=upstream_resp.status_code,
+                    headers=resp_headers,
+                    media_type="text/html; charset=utf-8",
+                )
+            finally:
+                await upstream_resp.aclose()
+                await client.aclose()
+
+        # 非 HTML（含 JS / CSS / JSON / SSE 串流）：即時串流轉發
+        async def _stream_iter():
+            try:
+                async for chunk in upstream_resp.aiter_bytes():
+                    yield chunk
+            finally:
+                await upstream_resp.aclose()
+                await client.aclose()
+
+        return StreamingResponse(
+            _stream_iter(),
+            status_code=upstream_resp.status_code,
+            headers=resp_headers,
+            media_type=ctype or None,
+        )
+
+    @router.api_route("/embed/{app_id}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"])
+    async def proxy_root(app_id: str, request: Request):
+        return await _proxy_http(app_id, "", request)
+
+    @router.api_route("/embed/{app_id}/{subpath:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"])
+    async def proxy_subpath(app_id: str, subpath: str, request: Request):
+        return await _proxy_http(app_id, subpath, request)
+
+    async def _proxy_ws(app_id: str, subpath: str, websocket: WebSocket):
+        # WebSocket 階段驗證 JWT（支援 rm_session Cookie 或 ?token=）
+        tok = websocket.cookies.get("rm_session") or websocket.query_params.get("token") or ""
+        if not listener.db.security.verify_jwt(tok):
+            await websocket.close(code=4401)
+            return
+
+        try:
+            target_ip, target_port = _resolve_target(app_id)
+        except HTTPException:
+            await websocket.close(code=4404)
+            return
+
+        import websockets
+
+        clean_sub = (subpath or "").lstrip("/")
+        qs = websocket.url.query
+        ws_url = f"ws://{target_ip}:{target_port}/{clean_sub}" + (f"?{qs}" if qs else "")
+        req_subprotos = [
+            p.strip()
+            for p in (websocket.headers.get("sec-websocket-protocol") or "").split(",")
+            if p.strip()
+        ]
+
+        try:
+            upstream_cm = websockets.connect(
+                ws_url,
+                origin=f"http://{target_ip}:{target_port}",
+                subprotocols=req_subprotos or None,
+                max_size=16 * 1024 * 1024,
+                open_timeout=10,
+            )
+            async with upstream_cm as upstream_ws:
+                chosen_proto = getattr(upstream_ws, "subprotocol", None)
+                await websocket.accept(subprotocol=chosen_proto)
+
+                async def client_to_upstream():
+                    try:
+                        while True:
+                            msg = await websocket.receive()
+                            if msg["type"] == "websocket.disconnect":
+                                break
+                            if msg.get("text") is not None:
+                                await upstream_ws.send(msg["text"])
+                            elif msg.get("bytes") is not None:
+                                await upstream_ws.send(msg["bytes"])
+                    except WebSocketDisconnect:
+                        pass
+                    except Exception:
+                        pass
+
+                async def upstream_to_client():
+                    try:
+                        async for data in upstream_ws:
+                            if isinstance(data, bytes):
+                                await websocket.send_bytes(data)
+                            else:
+                                await websocket.send_text(data)
+                    except Exception:
+                        pass
+
+                t1 = asyncio.create_task(client_to_upstream())
+                t2 = asyncio.create_task(upstream_to_client())
+                done, pending = await asyncio.wait([t1, t2], return_when=asyncio.FIRST_COMPLETED)
+                for p in pending:
+                    p.cancel()
+        except Exception as e:
+            logger.debug(f"[EmbedWS] {app_id} proxy ended: {e}")
+            try:
+                await websocket.close(code=1011)
+            except Exception:
+                pass
+
+    @router.websocket("/embed/{app_id}")
+    async def ws_proxy_root(app_id: str, websocket: WebSocket):
+        await _proxy_ws(app_id, "", websocket)
+
+    @router.websocket("/embed/{app_id}/{subpath:path}")
+    async def ws_proxy_subpath(app_id: str, subpath: str, websocket: WebSocket):
+        await _proxy_ws(app_id, subpath, websocket)
+
+    return router

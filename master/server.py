@@ -18,6 +18,7 @@ import uvicorn
 from listener import RackListener
 from plugins.registry import PluginRegistry
 from routers.v3_ops import create_v3_ops_router
+from routers.embed_proxy import create_embed_proxy_router
 from core.licensing import LicenseManager
 from services.ssh_bridge import SSHWebBridge
 from services.homeassistant_service import HomeAssistantService
@@ -93,9 +94,9 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             await listener.stop()
 
     app = FastAPI(
-        title="Rack Master v3.2 | Minimalist Edge AI, Quant & Rack OS",
+        title="Rack Master v3.4 | Minimalist Edge AI, Quant & Rack OS",
         description="極簡主義軟硬整合機架中控、量化模擬、AI 開發工廠與智慧家庭平台",
-        version="3.2.0",
+        version="3.4.0",
         lifespan=lifespan,
     )
 
@@ -123,8 +124,8 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
                 },
             )
 
-        # API 資安閘道：保護所有非公開 /api/* 端點
-        if path.startswith("/api/") and path not in PUBLIC_API_PATHS:
+        # API 與工作台內嵌代理資安閘道：保護所有非公開 /api/* 與 /embed/* 端點
+        if (path.startswith("/api/") or path.startswith("/embed/")) and path not in PUBLIC_API_PATHS:
             # 僅當尚未完成首次開機設定時，開放 setup 掃描與完成端點
             if path in ("/api/setup/scan-lan", "/api/setup/complete") and not listener.db.is_setup_completed():
                 pass
@@ -155,6 +156,8 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 
     # 掛載模組化 v3 運維與資安路由 (Docker Fleet / Audit / 2FA / History / Uptime / Backup / Workloads)
     app.include_router(create_v3_ops_router(listener, _extract_client_ip))
+    # 掛載工作台同源內嵌代理路由 (OpenClaw / Open WebUI 免開新分頁內嵌)
+    app.include_router(create_embed_proxy_router(listener))
 
     # ==========================================================================
     # 1. 健康檢查、首次開機設定精靈 (Onboarding Wizard) 與登入驗證 API
@@ -623,7 +626,11 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
                         json={"model": model, "prompt": prompt, "stream": False},
                     )
                     if resp.status_code == 200:
-                        return resp.json()
+                        data = resp.json()
+                        if isinstance(data, dict) and isinstance(data.get("response"), str):
+                            from core.zh_traditional import to_traditional_tw
+                            data["response"] = to_traditional_tw(data["response"])
+                        return data
                     raise HTTPException(status_code=resp.status_code, detail=resp.text)
         except HTTPException:
             raise

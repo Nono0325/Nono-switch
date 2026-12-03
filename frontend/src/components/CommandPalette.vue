@@ -57,6 +57,8 @@ const inputEl = ref(null)
 const allItems = computed(() => {
   const items = [
     { id: 'nav_rack', group: t('頁面'), title: t('機架與專案總覽'), subtitle: t('Overview · 硬體負載與各機專案進度'), action: () => emit('navigate', 'rack') },
+    { id: 'nav_openwebui', group: t('工作台'), title: t('Open WebUI 邊緣對話台'), subtitle: t('內嵌於工作台免開新分頁 · 邊緣 AI 對話與 Ollama GPU 推論'), action: () => emit('navigate', 'openwebui') },
+    { id: 'nav_openclaw', group: t('工作台'), title: t('OpenClaw 智慧代理工作台'), subtitle: t('內嵌於工作台免開新分頁 · OpenClaw 自動化代理與指令控制'), action: () => emit('navigate', 'openclaw') },
     { id: 'nav_devstudio', group: t('工作台'), title: t('AI 開發工廠 (Dev Studio)'), subtitle: t('自然語言生成程式碼、AST 安檢、沙盒測試與 GitHub 保存'), action: () => emit('navigate', 'devstudio') },
     { id: 'nav_ai', group: t('工作台'), title: t('邊緣 AI 應用市集'), subtitle: t('Ollama GPU · OpenClaw · Open WebUI'), action: () => emit('navigate', 'ai') },
     { id: 'nav_news', group: t('工作台'), title: t('每日國際新聞情報中心'), subtitle: t('免費國際 RSS 聚合與 08:00 繁中 AI 晨報'), action: () => emit('navigate', 'news') },

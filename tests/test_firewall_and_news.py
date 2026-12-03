@@ -140,7 +140,8 @@ def run_all_tests():
         atom_arts = parse_rss_or_atom_xml(SAMPLE_ATOM, "hn_front", "Hacker News", "tech")
         asyncio.run(listener.news.sync_all_sources(mock_xml_by_source={"bbc_world": SAMPLE_RSS, "hn_front": SAMPLE_ATOM}))
         all_arts = client.get("/api/news/overview", headers=admin_hdr).json()["articles"]
-        bbc_dedup = [a for a in all_arts if a["source_id"] == "bbc_world"]
+        world_arts = client.get("/api/news/overview?category=world", headers=admin_hdr).json()["articles"]
+        bbc_dedup = [a for a in world_arts if a["source_id"] == "bbc_world"]
         search_arts = client.get("/api/news/overview?q=Edge%20AI", headers=admin_hdr).json()["articles"]
         bm_res = client.post(f"/api/news/articles/{all_arts[0]['id']}/bookmark", headers=admin_hdr).json()
         check(

@@ -1216,6 +1216,7 @@ class QuantTradingEngine:
     ) -> Dict[str, Any]:
         """串接 OpenClaw / Jetson Xavier Ollama 生成唯讀每日量化覆盤日報並寫入 SQLite 歷史"""
         import httpx
+        from core.zh_traditional import to_traditional_tw
 
         ctx = self._build_digest_context()
         model_name = (model_override or self.public_cfg.get("digest_model") or "qwen2.5:1.5b").strip()
@@ -1231,7 +1232,7 @@ class QuantTradingEngine:
             for m in (ctx.get("markets") or [])
         )
         prompt = (
-            "你是唯讀量化風控覆盤助理(無下單權)。請用精煉繁體中文(200字內)寫4點覆盤："
+            "你是唯讀量化風控覆盤助理(無下單權)。請嚴格使用【台灣繁體中文（正體中文）】（200字內、禁止任何簡體字）寫4點覆盤："
             "1.績效總結 2.持倉止損檢視 3.影子擂台觀察 4.明日風險提醒。\n"
             f"日期:{ctx['date']} 模式:{ctx['execution_mode']} 淨值:{ctx['equity_usdt']}U "
             f"今日:{ctx['daily_pnl_usdt']:+.2f}U({ctx['daily_pnl_pct']:+.2f}%) 水位:{ctx['exposure_pct']}% 回撤:-{ctx['drawdown_pct']}%\n"
@@ -1290,10 +1291,11 @@ class QuantTradingEngine:
 
         if not summary_md:
             summary_md = self._build_rule_fallback_digest(ctx)
+        summary_md = to_traditional_tw(summary_md)
 
         now = time.time()
         date_str = ctx["date"]
-        title = f"📝 {date_str} OKX 量化模擬覆盤日報 ({ctx['daily_pnl_pct']:+.2f}%)"
+        title = to_traditional_tw(f"📝 {date_str} OKX 量化模擬覆盤日報 ({ctx['daily_pnl_pct']:+.2f}%)")
         pushed = 0
 
         if push_alert:
@@ -1333,8 +1335,11 @@ class QuantTradingEngine:
                 (max(1, min(30, int(limit))),),
             ).fetchall()
             out = []
+            from core.zh_traditional import to_traditional_tw
             for r in rows:
                 d = dict(r)
+                d["title"] = to_traditional_tw(d.get("title", ""))
+                d["summary_md"] = to_traditional_tw(d.get("summary_md", ""))
                 d["metrics"] = json.loads(d.pop("metrics_json", "{}") or "{}")
                 d["pushed"] = bool(d.get("pushed"))
                 out.append(d)

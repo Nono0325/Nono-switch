@@ -87,10 +87,10 @@
             <button @click="copyToOpenClaw" class="px-2.5 py-1 rounded-lg bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 font-semibold">
               {{ $t('📋 複製去問 OpenClaw') }}
             </button>
-            <a :href="overview.settings?.openclaw_url || 'http://192.168.50.229:18789'" target="_blank"
+            <button @click="openInWorkspace"
               class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-200 font-semibold">
-              {{ $t('🦞 開啟 OpenClaw ↗') }}
-            </a>
+              {{ $t('🦞 在工作台開啟 OpenClaw') }}
+            </button>
           </div>
         </div>
         <pre class="text-xs sm:text-sm text-slate-200 whitespace-pre-wrap font-sans leading-relaxed max-h-60 overflow-y-auto pr-1">{{ activeBriefing.briefing_md }}</pre>
@@ -171,7 +171,7 @@ import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 
 const { t, locale } = useI18n()
-const emit = defineEmits(['toast'])
+const emit = defineEmits(['toast', 'navigate'])
 
 const overview = ref({})
 const activeCat = ref('all')
@@ -328,6 +328,11 @@ async function copyToOpenClaw() {
     await navigator.clipboard.writeText(`${activeBriefing.value.briefing_md}`)
     emit('toast', t('📋 已複製晨報，可貼入 OpenClaw 深度追問！'))
   } catch {}
+}
+
+async function openInWorkspace() {
+  await copyToOpenClaw()
+  emit('navigate', 'openclaw')
 }
 
 onMounted(() => {

@@ -19,13 +19,14 @@ SUITES = [
     ("Minimalist v3.0 Queue & Workloads", "tests/test_minimalist_v3.py"),
     ("v3.2 Docker Fleet, 2FA & Audit", "tests/test_v32_p1_p2.py"),
     ("v3.3 Full-Site i18n (zh-TW/en/ja)", "tests/test_v33_i18n.py"),
+    ("v3.4 Trad-ZH & Workspace Embed", "tests/test_v34_trad_and_embed.py"),
 ]
 
 
 def main() -> int:
     t0 = time.time()
     print("=" * 74, flush=True)
-    print(f"  RACK MASTER v3.3 — UNIFIED VERIFICATION SUITE ({len(SUITES)} SUITES)", flush=True)
+    print(f"  RACK MASTER v3.4 — UNIFIED VERIFICATION SUITE ({len(SUITES)} SUITES)", flush=True)
     print("=" * 74, flush=True)
 
     summary = []
