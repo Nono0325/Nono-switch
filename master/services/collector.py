@@ -264,6 +264,7 @@ class MetricsCollector:
                 preserved_ephemeral = bool(dev.get("ephemeral") or (dev.get("extra_config") or {}).get("ephemeral"))
                 preserved_suppress = bool(dev.get("suppress_offline_alert") or preserved_ephemeral)
                 result.update(data)
+                result["id"] = dev_id
                 if preserved_name:
                     result["name"] = preserved_name
                 result["rack_id"] = preserved_rack
