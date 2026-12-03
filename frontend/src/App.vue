@@ -3,7 +3,7 @@
     <!-- 載入中畫面 -->
     <div v-if="bootState === 'loading'" class="min-h-screen flex flex-col items-center justify-center gap-3">
       <div class="w-5 h-5 rounded-full border-2 border-zinc-500 border-t-transparent animate-spin"></div>
-      <div class="text-xs tracking-wide rm-text-muted">{{ $t('正在載入 Rack Master v3.3...') }}</div>
+      <div class="text-xs tracking-wide rm-text-muted">{{ $t('正在載入 Rack Master v3.4...') }}</div>
     </div>
 
     <!-- 首次開機設定精靈 -->
@@ -25,7 +25,7 @@
             <span class="hidden 2xl:inline-block text-xs rm-text-muted shrink-0">/</span>
             <span class="hidden 2xl:inline-block text-xs rm-text-secondary truncate max-w-[130px]">{{ rackName }}</span>
             <span class="hidden xl:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-rack-border rm-text-muted shrink-0">
-              v3.3
+              v3.4
             </span>
           </div>
 
@@ -150,10 +150,12 @@
 
         <AIMarketplaceView v-else-if="currentTab === 'ai'"
           :nodes="snapshot.nodes"
+          @navigate="navigateToTab"
           @toast="showToast"
         />
 
         <QuantTradingView v-else-if="currentTab === 'quant'"
+          @navigate="navigateToTab"
           @toast="showToast"
         />
 
@@ -177,6 +179,7 @@
         />
 
         <NewsCenterView v-else-if="currentTab === 'news'"
+          @navigate="navigateToTab"
           @toast="showToast"
         />
 
@@ -195,12 +198,26 @@
           @refresh="fetchSnapshot"
           @toast="showToast"
         />
+
+        <!-- 工作台同源內嵌 Open WebUI / OpenClaw（保活 v-show，切換分頁不中斷 AI 對話與連線） -->
+        <EmbeddedWorkspaceView
+          v-if="mountedEmbeds.openwebui"
+          v-show="currentTab === 'openwebui'"
+          app-id="openwebui"
+          :embed-config="embedConfig"
+        />
+        <EmbeddedWorkspaceView
+          v-if="mountedEmbeds.openclaw"
+          v-show="currentTab === 'openclaw'"
+          app-id="openclaw"
+          :embed-config="embedConfig"
+        />
       </main>
 
       <!-- 極簡法律與免責頁尾 -->
       <footer class="border-t border-rack-border bg-rack-dark/80 mt-6">
         <div class="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] rm-text-muted">
-          <span>{{ $t('Rack Master v3.3 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
+          <span>{{ $t('Rack Master v3.4 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
           <div class="flex items-center gap-3">
             <span v-if="legalStatus?.accepted" class="font-mono">{{ $t('已同意條款 v{version}', { version: legalStatus.version }) }}</span>
             <button @click="legalModalOpen = true" class="underline underline-offset-4 hover:rm-text transition">
@@ -249,7 +266,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch, setAuthToken, getAuthToken, onUnauthorized } from './api'
 import { useI18n } from './i18n'
 import LanguageSwitcher from './components/LanguageSwitcher.vue'
@@ -268,6 +285,7 @@ import DockerFleetView from './views/DockerFleetView.vue'
 import NewsCenterView from './views/NewsCenterView.vue'
 import IntegrationsView from './views/IntegrationsView.vue'
 import SettingsOtaView from './views/SettingsOtaView.vue'
+import EmbeddedWorkspaceView from './views/EmbeddedWorkspaceView.vue'
 
 const { t, td } = useI18n()
 const bootState = ref('loading')
@@ -283,7 +301,14 @@ const cmdPaletteOpen = ref(false)
 const legalModalOpen = ref(false)
 const legalAccepting = ref(false)
 const legalStatus = ref({ version: '1.0', accepted: true, accepted_at: '' })
+const embedConfig = ref({})
+const mountedEmbeds = reactive({ openwebui: false, openclaw: false })
 const toast = reactive({ msg: '', type: 'info' })
+
+watch(currentTab, (tab) => {
+  if (tab === 'openwebui') mountedEmbeds.openwebui = true
+  if (tab === 'openclaw') mountedEmbeds.openclaw = true
+})
 
 // 主題切換：預設 Obsidian Minimal Dark，支援一鍵切換 Swiss Minimal Light
 const theme = ref(localStorage.getItem('rm_theme') === 'light' ? 'light' : 'dark')
@@ -326,6 +351,8 @@ let toastTimer = null
 const DOMAIN_SUBTABS = {
   overview: [{ id: 'rack', label: '機架與專案總覽' }],
   workspace: [
+    { id: 'openwebui', label: 'Open WebUI 對話' },
+    { id: 'openclaw', label: 'OpenClaw 代理' },
     { id: 'devstudio', label: 'AI 開發工廠' },
     { id: 'ai', label: '邊緣 AI 市集' },
     { id: 'news', label: '每日國際新聞' }
@@ -344,6 +371,8 @@ const DOMAIN_SUBTABS = {
 const TAB_TO_DOMAIN = {
   rack: 'overview',
   overview: 'overview',
+  openwebui: 'workspace',
+  openclaw: 'workspace',
   devstudio: 'workspace',
   ai: 'workspace',
   news: 'workspace',
@@ -417,6 +446,9 @@ function selectDomain(domainId) {
 function navigateToTab(target) {
   const mapAlias = {
     overview: 'rack',
+    openwebui: 'openwebui',
+    open_webui: 'openwebui',
+    openclaw: 'openclaw',
     firewall: 'netsec',
     quant: 'quant',
     devstudio: 'devstudio',
@@ -458,6 +490,7 @@ async function checkBootState() {
     rackName.value = me.rack_name || rackName.value
     bootState.value = 'ready'
     await fetchSnapshot()
+    apiFetch('/api/workspace/embed-config').then(cfg => { embedConfig.value = cfg || {} }).catch(() => {})
     connectWebSocket()
   } catch {
     bootState.value = 'login'
@@ -470,6 +503,7 @@ async function handleAuthReady(res) {
   rackName.value = res.rack_name || rackName.value
   bootState.value = 'ready'
   await fetchSnapshot()
+  apiFetch('/api/workspace/embed-config').then(cfg => { embedConfig.value = cfg || {} }).catch(() => {})
   connectWebSocket()
 }
 

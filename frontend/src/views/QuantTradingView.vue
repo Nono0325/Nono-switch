@@ -353,10 +353,10 @@
             class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold transition">
             {{ digestBusy ? $t('⏳ AI 撰寫覆盤中...') : $t('📝 立即生成覆盤日報') }}
           </button>
-          <a :href="overview.schedules?.openclaw_url || 'http://192.168.50.229:18789'" target="_blank"
+          <button @click="openClawInWorkspace"
             class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-200 font-semibold transition">
-            {{ $t('🦞 開啟 OpenClaw ↗') }}
-          </a>
+            {{ $t('🦞 在工作台開啟 OpenClaw') }}
+          </button>
         </div>
 
         <div v-if="activeDigest" class="bg-slate-950/85 border border-slate-800 rounded-xl p-3 space-y-2">
@@ -577,7 +577,7 @@ import { apiFetch, getAuthToken } from '../api'
 import { useI18n } from '../i18n'
 
 const { t, locale } = useI18n()
-const emit = defineEmits(['toast'])
+const emit = defineEmits(['toast', 'navigate'])
 
 const overview = ref({})
 const busy = ref(false)
@@ -759,6 +759,11 @@ async function copyDigestForOpenClaw() {
   } catch {
     emit('toast', t('已備妥覆盤內容，可開啟 OpenClaw 視窗進行討論'))
   }
+}
+
+async function openClawInWorkspace() {
+  if (activeDigest.value) await copyDigestForOpenClaw()
+  emit('navigate', 'openclaw')
 }
 
 async function fetchOverview(initForm = false) {

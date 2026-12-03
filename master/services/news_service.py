@@ -24,6 +24,7 @@ from typing import Dict, Any, List, Optional
 import httpx
 
 from core.database import DatabaseManager
+from core.zh_traditional import to_traditional_tw
 
 logger = logging.getLogger("RackMaster.News")
 
@@ -128,11 +129,11 @@ def parse_rss_or_atom_xml(xml_text: str, source_id: str, source_name: str, categ
         articles.append({
             "id": art_id,
             "source_id": source_id,
-            "source_name": source_name,
+            "source_name": to_traditional_tw(source_name),
             "category": category,
-            "title": title[:220],
+            "title": to_traditional_tw(title)[:220],
             "link": link[:500],
-            "summary": summary,
+            "summary": to_traditional_tw(summary),
             "published_ts": pub_ts,
             "fetched_ts": now,
         })
@@ -149,6 +150,34 @@ class NewsService:
         self.last_sync_ts: float = 0.0
         self._load_or_init_config()
         self._ensure_builtin_sources()
+        self.normalize_stored_traditional()
+
+    def normalize_stored_traditional(self) -> int:
+        """將資料庫中既有新聞文章與 AI 晨報統一標準化為台灣繁體中文（冪等）"""
+        updated = 0
+        try:
+            with self.db._lock, self.db._connect() as conn:
+                for r in conn.execute("SELECT id, title, briefing_md FROM news_briefings").fetchall():
+                    nt = to_traditional_tw(r["title"])
+                    nb = to_traditional_tw(r["briefing_md"])
+                    if nt != r["title"] or nb != r["briefing_md"]:
+                        conn.execute(
+                            "UPDATE news_briefings SET title = ?, briefing_md = ? WHERE id = ?",
+                            (nt, nb, r["id"]),
+                        )
+                        updated += 1
+                for r in conn.execute("SELECT id, title, summary FROM news_articles").fetchall():
+                    nt = to_traditional_tw(r["title"])
+                    ns = to_traditional_tw(r["summary"])
+                    if nt != r["title"] or ns != r["summary"]:
+                        conn.execute(
+                            "UPDATE news_articles SET title = ?, summary = ? WHERE id = ?",
+                            (nt, ns, r["id"]),
+                        )
+                        updated += 1
+        except Exception as e:
+            logger.warning(f"[News] 歷史繁體中文標準化略過: {e}")
+        return updated
 
     def _default_config(self) -> Dict[str, Any]:
         return {
@@ -304,6 +333,8 @@ class NewsService:
             out = []
             for r in rows:
                 d = dict(r)
+                d["title"] = to_traditional_tw(d.get("title", ""))
+                d["summary"] = to_traditional_tw(d.get("summary", ""))
                 d["bookmarked"] = bool(d["bookmarked"])
                 out.append(d)
             return out
@@ -365,8 +396,10 @@ class NewsService:
         )
 
         prompt = (
-            "你是專業國際新聞編輯。請將以下最新國際頭條翻譯並整理為一份精煉的**繁體中文每日國際晨報**(約250字)，"
-            "分4點：1.🌍全球頭條 2.💰財經與加密風向 3.🤖AI與科技動態 4.🛡️資安提醒。嚴禁捏造未提供的事件。\n"
+            f"你是專業台灣國際新聞編輯。今天日期是 {date_str}。"
+            "請嚴格使用【台灣繁體中文（正體中文）】將以下最新國際頭條翻譯並整理為一份精煉的每日國際晨報（約250字），"
+            "嚴禁出現任何簡體字，也禁止捏造未提供之日期或事件。\n"
+            "請分4點：1.🌍全球頭條 2.💰財經與加密風向 3.🤖AI與科技動態 4.🛡️資安提醒。\n"
             f"頭條清單：\n{headlines_text}"
         )
 
@@ -421,9 +454,10 @@ class NewsService:
 
         if not briefing_md:
             briefing_md = self._build_fallback_briefing(selected, date_str)
+        briefing_md = to_traditional_tw(briefing_md)
 
         now = time.time()
-        title = f"🌍 {date_str} 每日國際重點晨報 ({len(selected)} 則精選)"
+        title = to_traditional_tw(f"🌍 {date_str} 每日國際重點晨報 ({len(selected)} 則精選)")
         pushed = 0
         if push_alert and self.alerts:
             try:
@@ -461,6 +495,8 @@ class NewsService:
             out = []
             for r in rows:
                 d = dict(r)
+                d["title"] = to_traditional_tw(d.get("title", ""))
+                d["briefing_md"] = to_traditional_tw(d.get("briefing_md", ""))
                 d["pushed"] = bool(d["pushed"])
                 out.append(d)
             return out
