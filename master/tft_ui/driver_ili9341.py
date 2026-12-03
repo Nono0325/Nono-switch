@@ -1,8 +1,12 @@
 # ==============================================================================
-#  Rack Master v5.0 - 2.8" 320×240 ILI9341 + XPT2046 SPI 驅動模組
-#  零衝突實機腳位（嚴格避開既有繼電器 BCM 17 / 27 / 22）：
-#    SPI0: MOSI=BCM10, MISO=BCM9, SCLK=BCM11, LCD_CS=CE0(BCM8), TOUCH_CS=CE1(BCM7)
-#    CTRL: DC=BCM24, RST=BCM25, T_IRQ=BCM23, LED_PWM=BCM18 (硬體 PWM 調光)
+#  Rack Master v5.0 - 2.8" 320×240 ILI9341 + XPT2046 雙獨立 SPI 驅動模組
+#  100% 全腳位分開零共用、嚴格避開既有繼電器 (BCM 17 / 27 / 22)：
+#    LCD  (獨立 SPI0 /dev/spidev0.0, 32 MHz):
+#      CS=BCM8(Pin24), SDI/MOSI=BCM10(Pin19), SDO/MISO=BCM9(Pin21), SCK=BCM11(Pin23)
+#      DC=BCM24(Pin18), RST=BCM25(Pin22), LED_PWM=BCM12(Pin32, 硬體 PWM0)
+#    觸控 (獨立 SPI1 /dev/spidev1.0,  2 MHz, 需 dtoverlay=spi1-1cs):
+#      T_CS=BCM18(Pin12), T_DO/MISO=BCM19(Pin35), T_DIN/MOSI=BCM20(Pin38),
+#      T_CLK=BCM21(Pin40), T_IRQ=BCM23(Pin16)
 # ==============================================================================
 
 import time
@@ -12,10 +16,28 @@ from typing import Optional, Tuple
 
 logger = logging.getLogger("RackMaster.TFTDriver")
 
-PIN_DC = 24
-PIN_RST = 25
-PIN_T_IRQ = 23
-PIN_BL_PWM = 18
+# LCD 顯示獨立腳位 (SPI0 /dev/spidev0.0)
+LCD_SPI_BUS = 0
+LCD_SPI_DEV = 0
+PIN_LCD_CS = 8       # Pin 24 (SPI0_CE0)
+PIN_LCD_MISO = 9     # Pin 21 (SPI0_MISO / SDO)
+PIN_LCD_MOSI = 10    # Pin 19 (SPI0_MOSI / SDI)
+PIN_LCD_SCLK = 11    # Pin 23 (SPI0_SCLK / SCK)
+PIN_DC = 24          # Pin 18 (DC / RS)
+PIN_RST = 25         # Pin 22 (RESET)
+PIN_BL_PWM = 12      # Pin 32 (LED 背光硬體 PWM0，避開 SPI1_CE0 BCM18)
+
+# Touch 觸控獨立腳位 (SPI1 /dev/spidev1.0 — 需於 config.txt 啟用 dtoverlay=spi1-1cs)
+TOUCH_SPI_BUS = 1
+TOUCH_SPI_DEV = 0
+PIN_TOUCH_CS = 18    # Pin 12 (SPI1_CE0 / T_CS)
+PIN_TOUCH_MISO = 19  # Pin 35 (SPI1_MISO / T_DO)
+PIN_TOUCH_MOSI = 20  # Pin 38 (SPI1_MOSI / T_DIN)
+PIN_TOUCH_SCLK = 21  # Pin 40 (SPI1_SCLK / T_CLK)
+PIN_T_IRQ = 23       # Pin 16 (T_IRQ 低電平中斷)
+
+ALL_LCD_PINS = (PIN_LCD_CS, PIN_LCD_MISO, PIN_LCD_MOSI, PIN_LCD_SCLK, PIN_DC, PIN_RST, PIN_BL_PWM)
+ALL_TOUCH_PINS = (PIN_TOUCH_CS, PIN_TOUCH_MISO, PIN_TOUCH_MOSI, PIN_TOUCH_SCLK, PIN_T_IRQ)
 
 WIDTH = 320
 HEIGHT = 240
@@ -37,7 +59,7 @@ def pil_to_rgb565_bytes(img) -> bytes:
 
 
 class ILI9341TouchDriver:
-    """支援 Raspberry Pi 4 硬體 SPI0 實機驅動，無硬體時自動降級為模擬模式"""
+    """支援 Raspberry Pi 4 雙獨立硬體匯流排 (LCD=SPI0, Touch=SPI1)，無硬體時自動降級模擬模式"""
 
     def __init__(
         self,
@@ -45,12 +67,20 @@ class ILI9341TouchDriver:
         rst_pin: int = PIN_RST,
         irq_pin: int = PIN_T_IRQ,
         bl_pin: int = PIN_BL_PWM,
+        lcd_spi_bus: int = LCD_SPI_BUS,
+        lcd_spi_dev: int = LCD_SPI_DEV,
+        touch_spi_bus: int = TOUCH_SPI_BUS,
+        touch_spi_dev: int = TOUCH_SPI_DEV,
         spi_speed_hz: int = 32_000_000,
     ):
         self.dc_pin = dc_pin
         self.rst_pin = rst_pin
         self.irq_pin = irq_pin
         self.bl_pin = bl_pin
+        self.lcd_spi_bus = lcd_spi_bus
+        self.lcd_spi_dev = lcd_spi_dev
+        self.touch_spi_bus = touch_spi_bus
+        self.touch_spi_dev = touch_spi_dev
         self.spi_speed_hz = spi_speed_hz
         self.hw_ready = False
         self._spi_lcd = None
@@ -81,18 +111,18 @@ class ILI9341TouchDriver:
             self._pwm.start(100)
 
             self._spi_lcd = spidev.SpiDev()
-            self._spi_lcd.open(0, 0)  # SPI0 CE0 (BCM 8)
+            self._spi_lcd.open(self.lcd_spi_bus, self.lcd_spi_dev)  # 獨立 SPI0 CE0 (BCM 8/9/10/11)
             self._spi_lcd.max_speed_hz = self.spi_speed_hz
             self._spi_lcd.mode = 0
 
             self._spi_touch = spidev.SpiDev()
-            self._spi_touch.open(0, 1)  # SPI0 CE1 (BCM 7)
+            self._spi_touch.open(self.touch_spi_bus, self.touch_spi_dev)  # 獨立 SPI1 CE0 (BCM 18/19/20/21)
             self._spi_touch.max_speed_hz = 2_000_000
             self._spi_touch.mode = 0
 
             self._init_ili9341()
             self.hw_ready = True
-            logger.info("✓ ILI9341 + XPT2046 SPI0 硬體初始化完成 (320×240 Landscape)")
+            logger.info("✓ ILI9341 (SPI0) + XPT2046 (SPI1) 獨立匯流排硬體初始化完成 (320×240 Landscape)")
         except Exception as e:
             self.hw_ready = False
             logger.info(f"[TFTDriver] 未偵測到 Pi SPI 硬體，切換為離線模擬模式: {e}")

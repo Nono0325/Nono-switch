@@ -917,7 +917,7 @@ export default {
   'SQLite SD 卡瘦身清理': 'Prune SQLite (SD Guard)',
   '登出全部裝置': 'Logout All Devices',
   '2.8 吋 320×240 SPI 觸控螢幕即時預覽（方案 D 雙態旗艦版）': '2.8" 320×240 SPI Touch Screen Live Preview (Plan D Dual-Mode)',
-  '零衝突 SPI0 接線 (避開 BCM 17/27/22) · 未接螢幕亦可直接預覽 5 大畫面': 'Zero-conflict SPI0 wiring (avoids BCM 17/27/22) · Live preview of all 5 screens even without hardware attached',
+  '雙獨立 SPI0(顯示) + SPI1(觸控) 全腳位分開零共用，避開繼電器 BCM 17/27/22': 'Dedicated SPI0 (LCD) + SPI1 (Touch) with zero shared pins, avoiding relays BCM 17/27/22',
   '待機 30 秒自動切回沉浸式大字鐘／天氣／功耗波形看板；輕觸任一處即可進入 4 頁籤與 3×2 防誤觸巨型快控鍵。': 'Auto-switches to standby clock/weather/wattage dashboard after 30s idle; tap anywhere for 4 tabs & 3×2 Stream Deck quick keys.',
   '刷新螢幕預覽': 'Refresh Preview',
   '待機看板': 'Standby',

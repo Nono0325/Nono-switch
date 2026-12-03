@@ -23,7 +23,7 @@
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div class="text-xs font-semibold rm-text">{{ $t('2.8 吋 320×240 SPI 觸控螢幕即時預覽（方案 D 雙態旗艦版）') }}</div>
-          <div class="text-[11px] rm-text-muted">{{ $t('零衝突 SPI0 接線 (避開 BCM 17/27/22) · 未接螢幕亦可直接預覽 5 大畫面') }}</div>
+          <div class="text-[11px] rm-text-muted">{{ $t('雙獨立 SPI0(顯示) + SPI1(觸控) 全腳位分開零共用，避開繼電器 BCM 17/27/22') }}</div>
         </div>
         <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
           <button v-for="s in tftScreens" :key="s.id" @click="selectTftScreen(s.id)"
@@ -38,7 +38,8 @@
           class="w-[320px] h-[240px] rounded-xl border-2 border-rack-border bg-black object-contain shrink-0" />
         <div class="text-xs rm-text-secondary space-y-2 leading-relaxed">
           <p>{{ $t('待機 30 秒自動切回沉浸式大字鐘／天氣／功耗波形看板；輕觸任一處即可進入 4 頁籤與 3×2 防誤觸巨型快控鍵。') }}</p>
-          <p class="font-mono text-[11px] rm-text-muted">SPI0: MOSI=10 MISO=9 SCLK=11 CE0=8 T_CS=7 DC=24 RST=25 IRQ=23 BL_PWM=18</p>
+          <p class="font-mono text-[11px] rm-text-muted">LCD(SPI0): CS=8 SDI=10 SDO=9 SCK=11 DC=24 RST=25 LED=12</p>
+          <p class="font-mono text-[11px] rm-text-muted">Touch(SPI1): T_CS=18 T_DO=19 T_DIN=20 T_CLK=21 T_IRQ=23</p>
           <button @click="refreshTft" class="px-3 py-1 rounded-lg rm-btn-ghost text-xs">{{ $t('刷新螢幕預覽') }}</button>
         </div>
       </div>

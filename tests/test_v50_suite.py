@@ -17,20 +17,31 @@ if MASTER_DIR not in sys.path:
 from listener import RackListener
 from server import create_app
 from tft_ui.renderer import render_screen, hit_test
-from tft_ui.driver_ili9341 import pil_to_rgb565_bytes, PIN_DC, PIN_RST, PIN_T_IRQ, PIN_BL_PWM
+from tft_ui.driver_ili9341 import (
+    pil_to_rgb565_bytes,
+    ALL_LCD_PINS,
+    ALL_TOUCH_PINS,
+    LCD_SPI_BUS,
+    TOUCH_SPI_BUS,
+)
 from tft_ui.app import RackTouchApp
 
 
 def test_v50_full_suite():
     print("\n=== [Test v5.0] v4.1 + v4.2 + v4.3 + v5.0 + 2.8\" ILI9341 方案 D 綜合驗收 ===")
 
-    # 1. 檢查零衝突腳位與關鍵運維腳本 / CI
+    # 1. 檢查零衝突、全分開獨立雙 SPI 腳位與關鍵運維腳本 / CI
     relay_pins = {17, 27, 22}
-    tft_pins = {PIN_DC, PIN_RST, PIN_T_IRQ, PIN_BL_PWM}
+    lcd_pins = set(ALL_LCD_PINS)
+    touch_pins = set(ALL_TOUCH_PINS)
+    assert LCD_SPI_BUS != TOUCH_SPI_BUS, "LCD 與 Touch 應使用完全獨立的 SPI 匯流排 (SPI0 vs SPI1)"
+    assert lcd_pins.isdisjoint(touch_pins), f"LCD 與 Touch 腳位不可共用: {lcd_pins & touch_pins}"
+    assert len(lcd_pins) == len(ALL_LCD_PINS) and len(touch_pins) == len(ALL_TOUCH_PINS)
+    tft_pins = lcd_pins | touch_pins
     assert relay_pins.isdisjoint(tft_pins), f"TFT 腳位與繼電器衝突: {relay_pins & tft_pins}"
     for rel in ("scripts/setup-lan-https.sh", "scripts/setup_v42_ai_copilot.py", "scripts/restore-master.sh", "scripts/install-tft-service.sh", ".github/workflows/ci.yml"):
         assert os.path.isfile(os.path.join(REPO_ROOT, rel)), f"缺少關鍵檔案: {rel}"
-    print("  [PASS] 2.8\" ILI9341 零衝突腳位 (避開 BCM 17/27/22) 與運維/CI 腳本檢查通過")
+    print("  [PASS] 2.8\" ILI9341 (SPI0) + XPT2046 (SPI1) 12 支全獨立零共用腳位檢查通過")
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         empty_cfg = os.path.join(td, "empty.yaml")
