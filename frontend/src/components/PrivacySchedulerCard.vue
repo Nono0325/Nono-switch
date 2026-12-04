@@ -2,7 +2,7 @@
   <section class="rm-card p-6 space-y-6">
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="space-y-1">
-        <p class="text-[11px] font-mono uppercase tracking-[0.16em] rm-text-muted">Rack Master v6.0 · Two-Plane Privacy · Dueling DDQN · Two-Layer LDP</p>
+        <p class="text-[11px] font-mono uppercase tracking-[0.16em] rm-text-muted">Rack Master v6.1 · Multi-Step MDP · RLS Calibration · Hybrid NER · A/B Shadow</p>
         <h3 class="text-base font-semibold rm-text">{{ $t('去中心化隱私授權、SLA 動作遮罩 Dueling DDQN 與雙層 LDP 協同中樞') }}</h3>
         <p class="text-xs rm-text-muted">{{ $t('本地推理平面預設 100% 封閉區網，結合 mDNS 能力註冊表、四因子延遲預測與雙層本地差分隱私語義草圖') }}</p>
       </div>
@@ -184,8 +184,8 @@
             <div class="text-sm font-bold text-sky-400">-{{ bench.highlights?.p95_latency_reduction_vs_las_pct }}%</div>
           </div>
           <div class="p-2.5 rounded bg-rack-panel border border-rack-border">
-            <div class="text-[10px] rm-text-muted">{{ $t('雙層 LDP 敏感實體外洩率') }}</div>
-            <div class="text-sm font-bold text-emerald-400">{{ bench.highlights?.entity_leakage_pct }}%</div>
+            <div class="text-[10px] rm-text-muted">{{ $t('雙層 LDP 外洩 / ASR 攻擊率') }}</div>
+            <div class="text-sm font-bold text-emerald-400">{{ bench.highlights?.entity_leakage_pct }}% / {{ bench.highlights?.adversarial_asr_pct ?? 0 }}%</div>
           </div>
           <div class="p-2.5 rounded bg-rack-panel border border-rack-border">
             <div class="text-[10px] rm-text-muted">{{ $t('斷網測試靜默外洩數') }}</div>

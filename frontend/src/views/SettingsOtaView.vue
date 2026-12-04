@@ -1,39 +1,51 @@
 <template>
   <div class="space-y-6">
-    <!-- 介面語言偏好設定 -->
-    <section class="rm-card p-6 flex flex-wrap items-center justify-between gap-4">
-      <div class="space-y-1">
-        <p class="text-[11px] font-mono uppercase tracking-[0.16em] rm-text-muted">Interface · Internationalization</p>
-        <h3 class="text-base font-semibold rm-text">{{ $t('語言偏好設定') }}</h3>
-        <p class="text-xs rm-text-muted">{{ $t('即時切換全站介面語言（繁體中文 / English / 日本語），自動記憶於瀏覽器本機') }}</p>
-      </div>
-      <div class="flex items-center gap-2">
-        <button
-          v-for="item in locales"
-          :key="item.code"
-          type="button"
-          @click="setLocale(item.code)"
+    <!-- v6.1-A 系統 3 分頁重組導航列（消除 9 層巨頁，算力池／LAN／UPS／NAS檔案皆已物歸原位） -->
+    <div class="rm-card p-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button v-for="st in sysTabs" :key="st.id" type="button" @click="sysTab = st.id"
           class="px-3.5 py-2 rounded-lg text-xs font-medium transition border"
-          :class="locale === item.code ? 'rm-btn-primary border-transparent' : 'rm-btn-ghost border-rack-border'"
-        >
+          :class="sysTab === st.id ? 'rm-btn-primary border-transparent' : 'rm-btn-ghost border-rack-border'">
+          {{ st.label }}
+        </button>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button v-for="item in locales" :key="item.code" type="button" @click="setLocale(item.code)"
+          class="px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition border"
+          :class="locale === item.code ? 'bg-rack-elevated rm-text border-rack-border' : 'rm-text-muted border-transparent hover:rm-text'">
           {{ item.label }}
         </button>
       </div>
-    </section>
+    </div>
 
-    <BackupVaultCard @toast="(m, tp) => $emit('toast', m, tp)" />
+    <!-- 分頁 1：安全與權限 (2FA/稽核 + RBAC + 修改密碼) -->
+    <template v-if="sysTab === 'security'">
+      <SecurityAudit2FACard @toast="(m, tp) => $emit('toast', m, tp)" />
 
-    <SecurityAudit2FACard @toast="(m, tp) => $emit('toast', m, tp)" />
+      <RbacUsersCard v-if="!currentUser || currentUser.role === 'admin'" :current-username="currentUser?.username || ''" @toast="(m, tp) => $emit('toast', m, tp)" />
 
-    <RbacUsersCard v-if="!currentUser || currentUser.role === 'admin'" :current-username="currentUser?.username || ''" @toast="(m, tp) => $emit('toast', m, tp)" />
+      <div class="rm-card p-5 space-y-3">
+        <h3 class="text-base font-semibold rm-text">{{ $t('🔑 修改管理員密碼') }}</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <input v-model="pw.old_password" type="password" class="rm-inset px-3 py-2 text-xs rm-text" :placeholder="$t('目前密碼')" />
+          <input v-model="pw.new_password" type="password" class="rm-inset px-3 py-2 text-xs rm-text" :placeholder="$t('新密碼 (至少 6 碼)')" />
+          <button @click="changePw" class="px-4 py-2 rm-btn-primary text-xs font-semibold rounded-xl">{{ $t('更新登入密碼') }}</button>
+        </div>
+      </div>
+    </template>
 
-    <ElasticComputePoolCard @toast="(m, tp) => $emit('toast', m, tp)" />
+    <!-- 分頁 2：災備與運維 (加密備份 + 2.8吋螢幕 + 即時日誌) -->
+    <template v-if="sysTab === 'ops'">
+      <BackupVaultCard @toast="(m, tp) => $emit('toast', m, tp)" />
 
-    <V5OperationsSuiteCard @toast="(m, tp) => $emit('toast', m, tp)" />
+      <V5OperationsSuiteCard section="tft_ops" @toast="(m, tp) => $emit('toast', m, tp)" />
 
-    <SystemLogsCard @toast="(m, tp) => $emit('toast', m, tp)" />
+      <SystemLogsCard @toast="(m, tp) => $emit('toast', m, tp)" />
+    </template>
 
-    <div class="bg-gradient-to-r from-amber-950/50 via-rack-panel to-slate-900 border border-amber-500/30 rounded-2xl p-5 space-y-4">
+    <!-- 分頁 3：節點、授權與 OTA -->
+    <template v-if="sysTab === 'nodes'">
+    <div class="rm-card border-amber-500/30 p-5 space-y-4">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
           <div class="flex items-center gap-2">
@@ -197,20 +209,12 @@
         </table>
       </div>
     </div>
-
-    <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-3">
-      <h3 class="text-base font-bold text-white">{{ $t('🔑 修改管理員密碼') }}</h3>
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <input v-model="pw.old_password" type="password" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" :placeholder="$t('目前密碼')" />
-        <input v-model="pw.new_password" type="password" class="bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs" :placeholder="$t('新密碼 (至少 6 碼)')" />
-        <button @click="changePw" class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-xl">{{ $t('更新登入密碼') }}</button>
-      </div>
-    </div>
+    </template>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import BackupVaultCard from '../components/BackupVaultCard.vue'
@@ -218,9 +222,14 @@ import SecurityAudit2FACard from '../components/SecurityAudit2FACard.vue'
 import RbacUsersCard from '../components/RbacUsersCard.vue'
 import SystemLogsCard from '../components/SystemLogsCard.vue'
 import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
-import ElasticComputePoolCard from '../components/ElasticComputePoolCard.vue'
 
 const { t, locale, locales, setLocale } = useI18n()
+const sysTab = ref('ops')
+const sysTabs = computed(() => [
+  { id: 'ops', label: t('災備、2.8 吋螢幕與日誌') },
+  { id: 'security', label: t('安全、2FA 與權限') },
+  { id: 'nodes', label: t('節點、授權與批量 OTA') },
+])
 
 defineProps({
   license: { type: Object, default: () => ({}) },

@@ -177,7 +177,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     app = FastAPI(
         title="Rack Master v6.0 | Decentralized Privacy-Aware DRL Edge AI Platform",
         description="去中心化兩平面隱私授權、mDNS 能力註冊表、SLA 動作遮罩 Dueling DDQN 調度與雙層 LDP 語義草圖協同平台",
-        version="6.0.0",
+        version="6.1.0",
         lifespan=lifespan,
     )
 

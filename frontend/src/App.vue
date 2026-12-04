@@ -3,7 +3,7 @@
     <!-- 載入中畫面 -->
     <div v-if="bootState === 'loading'" class="min-h-screen flex flex-col items-center justify-center gap-3">
       <div class="w-5 h-5 rounded-full border-2 border-zinc-500 border-t-transparent animate-spin"></div>
-      <div class="text-xs tracking-wide rm-text-muted">{{ $t('正在載入 Rack Master v6.0...') }}</div>
+      <div class="text-xs tracking-wide rm-text-muted">{{ $t('正在載入 Rack Master v6.1...') }}</div>
     </div>
 
     <!-- 首次開機設定精靈 -->
@@ -25,7 +25,7 @@
             <span class="hidden 2xl:inline-block text-xs rm-text-muted shrink-0">/</span>
             <span class="hidden 2xl:inline-block text-xs rm-text-secondary truncate max-w-[130px]">{{ rackName }}</span>
             <span class="hidden xl:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-rack-border rm-text-muted shrink-0">
-              v6.0
+              v{{ appVersion }}
             </span>
             <span v-if="currentUser?.role && currentUser.role !== 'admin'"
               class="hidden xl:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-amber-500/40 text-amber-400 shrink-0 uppercase">
@@ -226,7 +226,7 @@
       <!-- 極簡法律與免責頁尾 -->
       <footer class="border-t border-rack-border bg-rack-dark/80 mt-6">
         <div class="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] rm-text-muted">
-          <span>{{ $t('Rack Master v6.0 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
+          <span>{{ $t('Rack Master v6.1 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
           <div class="flex items-center gap-3">
             <span v-if="legalStatus?.accepted" class="font-mono">{{ $t('已同意條款 v{version}', { version: legalStatus.version }) }}</span>
             <button @click="legalModalOpen = true" class="underline underline-offset-4 hover:rm-text transition">
@@ -331,6 +331,7 @@ const setupInfo = ref({})
 const currentUser = ref(null)
 const license = ref({})
 const rackName = ref('Rack Master 智慧機櫃')
+const appVersion = ref('6.1')
 const currentTab = ref('rack')
 const wsConnected = ref(false)
 const nightLoading = ref(false)
@@ -431,17 +432,23 @@ const activeDomain = computed(() => TAB_TO_DOMAIN[currentTab.value] || 'overview
 
 const domains = computed(() => {
   const nodesArr = Object.values(snapshot.value.nodes || {})
-  const onlineCnt = nodesArr.filter(n => n.online).length
+  const permNodes = nodesArr.filter(n => !n.ephemeral && !n.ephemeral_hint)
+  const permOnline = permNodes.filter(n => n.online).length
+  const ephOnline = nodesArr.some(n => (n.ephemeral || n.ephemeral_hint) && n.online)
   const pendingCnt = (snapshot.value.pending_devices || []).length
   const alertCnt = snapshot.value.active_alerts_count || 0
   const cqBusy = Boolean(snapshot.value.compute_queue?.busy)
   const ksActive = Boolean(snapshot.value.quant_summary?.kill_switch_active)
 
+  const nodeBadge = pendingCnt > 0
+    ? `+${pendingCnt}`
+    : (permNodes.length ? `${permOnline}/${permNodes.length}${ephOnline ? ' ⚡PC' : ''}` : '')
+
   return [
     {
       id: 'overview',
       label: t('總覽'),
-      badge: pendingCnt > 0 ? `+${pendingCnt}` : (nodesArr.length ? `${onlineCnt}/${nodesArr.length}` : ''),
+      badge: nodeBadge,
       dot: pendingCnt > 0 ? 'bg-emerald-500 led-pulse' : ''
     },
     {
@@ -513,6 +520,7 @@ function showToast(msg, type = 'info') {
 
 async function checkBootState() {
   try {
+    apiFetch('/api/health').then(h => { if (h?.version) appVersion.value = String(h.version).replace(/\.0$/, '') }).catch(() => {})
     const st = await apiFetch('/api/setup/status')
     setupInfo.value = st
     rackName.value = st.rack_name || rackName.value

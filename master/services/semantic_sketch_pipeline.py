@@ -69,13 +69,17 @@ class SemanticSketchPipeline:
             dt = time.time() - t0
             ev_dur = max(1e-6, float(d.get("eval_duration") or 1e9) / 1e9)
             ev_cnt = max(1, int(d.get("eval_count") or 1))
+            in_cnt = max(1, int(d.get("prompt_eval_count") or 1))
+            load_secs = round(float(d.get("load_duration") or 0) / 1e9, 3)
             ttft_ms = round(float(d.get("prompt_eval_duration") or 0) / 1e6, 1)
             tpot_ms = round((ev_dur / ev_cnt) * 1000.0, 1)
             return {
                 "response": (d.get("response") or "").strip(),
                 "elapsed_secs": round(dt, 3),
+                "load_secs": load_secs,
                 "ttft_ms": ttft_ms,
                 "tpot_ms": tpot_ms,
+                "input_tokens": in_cnt,
                 "tokens": ev_cnt,
             }
 
@@ -88,6 +92,7 @@ class SemanticSketchPipeline:
         history: Optional[List[Dict[str, str]]] = None,
         tool_trace: Optional[Dict[str, Any]] = None,
         dry_run: bool = False,
+        use_hybrid_ner: bool = False,
     ) -> Dict[str, Any]:
         t_start = time.time()
         pol = self.consent.get_policy(include_secret=True)
@@ -120,15 +125,21 @@ class SemanticSketchPipeline:
         ldp_res = None
         sketch_res = None
         final_answer = ""
-        metrics = {"ttft_ms": 0.0, "tpot_ms": 0.0, "elapsed_secs": 0.0}
+        metrics = {"ttft_ms": 0.0, "tpot_ms": 0.0, "elapsed_secs": 0.0, "load_secs": 0.0, "input_tokens": 0, "tokens": 0}
 
         if mode == "cloud_edge_hybrid":
+            extra_ner = []
+            if use_hybrid_ner and not dry_run:
+                xav_node = next((c for c in capabilities if c.get("online") and c.get("ollama_url") and "xavier" in (c.get("id", "") + c.get("name", "")).lower()), None)
+                if xav_node:
+                    extra_ner = await self.ldp.extract_local_ner_entities(prompt, ollama_url=xav_node["ollama_url"])
             ldp_res = self.ldp.protect_request(
                 prompt=prompt,
                 history=history,
                 tool_trace=tool_trace,
                 epsilon_l1=pol["epsilon_l1"],
                 epsilon_l2=pol["epsilon_l2"],
+                extra_ner_entities=extra_ner,
             )
             sketch_res = await self._call_cloud_sketch(ldp_res["scrubbed_prompt"], ldp_res["abstracted_tool_trace"], pol)
             reconstructed_sketch = self.ldp.reconstruct_locally(sketch_res["sketch"], ldp_res["vault_id"])
@@ -145,7 +156,7 @@ class SemanticSketchPipeline:
                     m_use = sched.get("effective_model") or requested_model
                     res_loc = await self._call_local_ollama(sel["ollama_url"], m_use, recon_prompt)
                     final_answer = res_loc["response"]
-                    metrics = {k: res_loc[k] for k in ("ttft_ms", "tpot_ms", "elapsed_secs")}
+                    metrics = {k: res_loc[k] for k in ("ttft_ms", "tpot_ms", "elapsed_secs", "load_secs", "input_tokens", "tokens")}
                 else:
                     final_answer = reconstructed_sketch["reconstructed_text"]
         else:
@@ -158,20 +169,23 @@ class SemanticSketchPipeline:
                     m_use = sched.get("effective_model") or requested_model
                     res_loc = await self._call_local_ollama(sel["ollama_url"], m_use, prompt)
                     final_answer = res_loc["response"]
-                    metrics = {k: res_loc[k] for k in ("ttft_ms", "tpot_ms", "elapsed_secs")}
+                    metrics = {k: res_loc[k] for k in ("ttft_ms", "tpot_ms", "elapsed_secs", "load_secs", "input_tokens", "tokens")}
                 else:
                     final_answer = "目前無可用本地算力節點，請確認 RTX 4070 或 Jetson Xavier 狀態。"
 
         total_dt = round(time.time() - t_start, 3)
         metrics["elapsed_secs"] = metrics["elapsed_secs"] or total_dt
 
-        # 僅於取得 Training Plane Consent 時回饋延遲經驗至 DRL 訓練緩衝區
+        # 回饋實測冷載入、Token 數與延遲至 RLS 自校準器；僅於取得 Training Plane Consent 時微調 DDQN
         if not dry_run and sched.get("selected_node_id"):
             self.scheduler.record_feedback(
                 decision_id=sched["decision_id"],
                 actual_elapsed_secs=total_dt,
                 deadline_secs=deadline_secs,
                 actual_tpot_ms=metrics.get("tpot_ms") or None,
+                actual_load_secs=metrics.get("load_secs") or None,
+                actual_input_tokens=metrics.get("input_tokens") or None,
+                actual_output_tokens=metrics.get("tokens") or None,
                 consent_allowed=self.consent.authorize_training_sample(),
             )
 

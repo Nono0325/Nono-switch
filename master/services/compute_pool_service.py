@@ -36,6 +36,17 @@ class ElasticComputePoolService:
         self.listener = listener
         self._last_tags_cache: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
 
+    def get_routing_mode(self) -> str:
+        val = (self.db.get_meta("pool_routing_mode") or "dueling_ddqn").strip()
+        return val if val in ("dueling_ddqn", "static_priority") else "dueling_ddqn"
+
+    def set_routing_mode(self, mode: str) -> str:
+        clean = (mode or "").strip()
+        if clean not in ("dueling_ddqn", "static_priority"):
+            raise ValueError("routing_mode 必須為 dueling_ddqn 或 static_priority")
+        self.db.set_meta("pool_routing_mode", clean)
+        return clean
+
     def _get_xavier_base(self) -> Tuple[str, str]:
         devs = self.db.list_devices(include_secrets=False)
         for d in devs:
@@ -161,6 +172,77 @@ class ElasticComputePoolService:
             },
             "recommended_models": RECOMMENDED_PC_MODELS,
             "pool_proxy_url": "http://192.168.50.105:8080/api/ollama-pool",
+            "routing_mode": self.get_routing_mode(),
+            "ab_summary": self.db.get_scheduler_ab_summary(),
+        }
+
+    def select_backend_smart(
+        self,
+        requested_model: Optional[str] = None,
+        snapshot: Optional[Dict[str, Any]] = None,
+        est_input_tokens: int = 160,
+        deadline_secs: float = 15.0,
+    ) -> Dict[str, Any]:
+        """
+        v6.1 智慧路由引擎：同時計算 Static Priority 與 Dueling DDQN 決策（另一方作為 A/B Shadow 對照），
+        依目前設定之 routing_mode (dueling_ddqn | static_priority) 決定實際執行節點。
+        """
+        ov = self.get_pool_overview(snapshot=snapshot)
+        backends = ov["active_backends"]
+        mode = self.get_routing_mode()
+        if not backends:
+            return {"selected": None, "shadow": None, "routing_mode": mode, "agreed": True, "decision_id": None, "predicted_t_secs": 0.0, "candidates": []}
+
+        static_choice = self.select_backend(requested_model=requested_model, snapshot=snapshot)
+        ddqn_choice = static_choice
+        decision_id = None
+        predicted_t = 0.0
+        eff_model = requested_model or ""
+
+        if getattr(self.listener, "cap_registry", None) and getattr(self.listener, "drl_scheduler", None):
+            try:
+                self.listener.cap_registry.sync_from_snapshot(snapshot or {}, ov)
+                caps = [c for c in self.listener.cap_registry.list_capabilities() if c.get("privacy_zone") == "lan_trusted" and c.get("online") and c.get("ollama_url")]
+                if caps:
+                    dec = self.listener.drl_scheduler.select_node(
+                        capabilities=caps,
+                        requested_model=requested_model or "qwen2.5:14b",
+                        est_input_tokens=est_input_tokens,
+                        deadline_secs=deadline_secs,
+                        privacy_level="medium",
+                        allow_cloud=False,
+                    )
+                    decision_id = dec.get("decision_id")
+                    predicted_t = float(dec.get("predicted_T_secs") or 0.0)
+                    eff_model = dec.get("effective_model") or eff_model
+                    sel_id = dec.get("selected_node_id")
+                    matched = next((b for b in backends if b["id"] == sel_id), None)
+                    if matched:
+                        ddqn_choice = matched
+            except Exception as e:
+                logger.debug("DDQN smart routing fallback to static: %s", e)
+
+        if mode == "dueling_ddqn":
+            selected, shadow = ddqn_choice, static_choice
+        else:
+            selected, shadow = static_choice, ddqn_choice
+
+        ordered = []
+        if selected:
+            ordered.append(selected)
+        for b in backends:
+            if not any(c["ollama_url"] == b["ollama_url"] for c in ordered):
+                ordered.append(b)
+
+        return {
+            "selected": selected,
+            "shadow": shadow,
+            "routing_mode": mode,
+            "agreed": bool(selected and shadow and selected["id"] == shadow["id"]),
+            "decision_id": decision_id,
+            "predicted_t_secs": predicted_t,
+            "effective_model": eff_model,
+            "candidates": ordered,
         }
 
     def select_backend(self, requested_model: Optional[str] = None, snapshot: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:

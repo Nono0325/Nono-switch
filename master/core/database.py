@@ -373,6 +373,27 @@ class DatabaseManager:
                     status_code INTEGER DEFAULT 0,
                     note TEXT DEFAULT ''
                 );
+
+                CREATE TABLE IF NOT EXISTS scheduler_telemetry (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts REAL NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'ollama_pool',
+                    routing_mode TEXT NOT NULL DEFAULT 'dueling_ddqn',
+                    requested_model TEXT DEFAULT '',
+                    effective_model TEXT DEFAULT '',
+                    selected_node_id TEXT DEFAULT '',
+                    shadow_node_id TEXT DEFAULT '',
+                    agreed INTEGER DEFAULT 1,
+                    predicted_t_secs REAL DEFAULT 0,
+                    actual_elapsed_secs REAL DEFAULT 0,
+                    ttft_ms REAL DEFAULT 0,
+                    tpot_ms REAL DEFAULT 0,
+                    load_secs REAL DEFAULT 0,
+                    deadline_secs REAL DEFAULT 15.0,
+                    sla_hit INTEGER DEFAULT 1,
+                    status_code INTEGER DEFAULT 200
+                );
+                CREATE INDEX IF NOT EXISTS idx_sched_tel_ts ON scheduler_telemetry(ts DESC);
                 CREATE INDEX IF NOT EXISTS idx_uptime_svc_ts ON service_uptime_checks(service_id, ts DESC);
 
                 CREATE TABLE IF NOT EXISTS backup_history (
@@ -861,3 +882,76 @@ class DatabaseManager:
                 for k, v in sec.items():
                     merged[k] = "********" if v else ""
             return merged
+
+    # ------------------------------------------------------------------
+    # v6.1 Scheduler A/B Telemetry (Real-World /api/ollama-pool Metrics)
+    # ------------------------------------------------------------------
+    def record_scheduler_telemetry(self, row: Dict[str, Any]):
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """INSERT INTO scheduler_telemetry (
+                    ts, source, routing_mode, requested_model, effective_model,
+                    selected_node_id, shadow_node_id, agreed, predicted_t_secs,
+                    actual_elapsed_secs, ttft_ms, tpot_ms, load_secs, deadline_secs,
+                    sla_hit, status_code
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    float(row.get("ts") or time.time()),
+                    str(row.get("source") or "ollama_pool"),
+                    str(row.get("routing_mode") or "dueling_ddqn"),
+                    str(row.get("requested_model") or ""),
+                    str(row.get("effective_model") or ""),
+                    str(row.get("selected_node_id") or ""),
+                    str(row.get("shadow_node_id") or ""),
+                    1 if row.get("agreed", True) else 0,
+                    float(row.get("predicted_t_secs") or 0.0),
+                    float(row.get("actual_elapsed_secs") or 0.0),
+                    float(row.get("ttft_ms") or 0.0),
+                    float(row.get("tpot_ms") or 0.0),
+                    float(row.get("load_secs") or 0.0),
+                    float(row.get("deadline_secs") or 15.0),
+                    1 if row.get("sla_hit", True) else 0,
+                    int(row.get("status_code") or 200),
+                ),
+            )
+            conn.execute(
+                "DELETE FROM scheduler_telemetry WHERE id NOT IN (SELECT id FROM scheduler_telemetry ORDER BY id DESC LIMIT 2000)"
+            )
+
+    def list_scheduler_telemetry(self, limit: int = 200) -> List[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM scheduler_telemetry ORDER BY id DESC LIMIT ?",
+                (max(1, min(2000, int(limit))),),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def get_scheduler_ab_summary(self) -> Dict[str, Any]:
+        rows = self.list_scheduler_telemetry(limit=1000)
+        groups: Dict[str, List[Dict[str, Any]]] = {"dueling_ddqn": [], "static_priority": []}
+        for r in rows:
+            m = r.get("routing_mode") or "dueling_ddqn"
+            groups.setdefault(m, []).append(r)
+
+        def _agg(items: List[Dict[str, Any]]) -> Dict[str, Any]:
+            if not items:
+                return {"count": 0, "avg_elapsed_s": 0.0, "p95_elapsed_s": 0.0, "avg_ttft_ms": 0.0, "avg_tpot_ms": 0.0, "sla_hit_pct": 0.0, "cold_load_pct": 0.0, "shadow_agree_pct": 0.0}
+            el = sorted(float(x.get("actual_elapsed_secs") or 0.0) for x in items)
+            p95 = el[min(len(el) - 1, int(round(0.95 * (len(el) - 1))))]
+            ttfts = [float(x.get("ttft_ms") or 0.0) for x in items if (x.get("ttft_ms") or 0) > 0]
+            tpots = [float(x.get("tpot_ms") or 0.0) for x in items if (x.get("tpot_ms") or 0) > 0]
+            return {
+                "count": len(items),
+                "avg_elapsed_s": round(sum(el) / len(el), 3),
+                "p95_elapsed_s": round(p95, 3),
+                "avg_ttft_ms": round(sum(ttfts) / len(ttfts), 1) if ttfts else 0.0,
+                "avg_tpot_ms": round(sum(tpots) / len(tpots), 1) if tpots else 0.0,
+                "sla_hit_pct": round((sum(1 for x in items if x.get("sla_hit")) / len(items)) * 100.0, 1),
+                "cold_load_pct": round((sum(1 for x in items if float(x.get("load_secs") or 0) > 0.5) / len(items)) * 100.0, 1),
+                "shadow_agree_pct": round((sum(1 for x in items if x.get("agreed")) / len(items)) * 100.0, 1),
+            }
+
+        return {
+            "total_samples": len(rows),
+            "by_mode": {k: _agg(v) for k, v in groups.items()},
+        }

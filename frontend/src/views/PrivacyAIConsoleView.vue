@@ -104,6 +104,17 @@
                     </div>
                   </div>
                 </div>
+
+                <!-- v6.1 Adaptive Soft Gating 滿意度回饋 -->
+                <div v-if="m.trace && !m.feedbackSent" class="flex items-center gap-2 pt-1.5 border-t border-rack-border/50 text-[11px]">
+                  <span class="rm-text-muted">{{ $t('回饋 Soft Gating：') }}</span>
+                  <button @click="submitFeedback(m, 'good')" class="px-2 py-0.5 rounded rm-btn-ghost border border-rack-border hover:text-emerald-400 transition">👍 {{ $t('滿意') }}</button>
+                  <button @click="submitFeedback(m, 'too_slow')" class="px-2 py-0.5 rounded rm-btn-ghost border border-rack-border hover:text-amber-400 transition">🐢 {{ $t('太慢') }}</button>
+                  <button @click="submitFeedback(m, 'bad_quality')" class="px-2 py-0.5 rounded rm-btn-ghost border border-rack-border hover:text-rose-400 transition">👎 {{ $t('品質不足') }}</button>
+                </div>
+                <div v-else-if="m.feedbackSent" class="text-[11px] font-mono text-emerald-400 pt-1">
+                  {{ $t('已回傳學習回饋 ({rating})', { rating: m.feedbackSent }) }}
+                </div>
               </div>
             </div>
           </div>
@@ -188,9 +199,32 @@
             </div>
             <span class="text-[10px] font-mono text-emerald-400">{{ $t('常駐在線') }}</span>
           </div>
+
+          <!-- v6.1-C /api/ollama-pool A/B 調度切換與實測 CSV 匯出 -->
+          <div class="pt-2 border-t border-rack-border/60 space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="font-medium rm-text">{{ $t('算力池 A/B 調度模式') }}</span>
+              <a :href="csvExportUrl" class="text-[11px] text-sky-400 hover:underline">{{ $t('匯出實測 CSV') }}</a>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button @click="switchRoutingMode('dueling_ddqn')" :disabled="sideBusy"
+                class="py-1.5 rounded-lg font-mono text-[11px] border transition"
+                :class="routingMode === 'dueling_ddqn' ? 'rm-btn-primary border-transparent' : 'rm-btn-ghost border-rack-border'">
+                Dueling DDQN
+              </button>
+              <button @click="switchRoutingMode('static_priority')" :disabled="sideBusy"
+                class="py-1.5 rounded-lg font-mono text-[11px] border transition"
+                :class="routingMode === 'static_priority' ? 'rm-btn-primary border-transparent' : 'rm-btn-ghost border-rack-border'">
+                Static Priority
+              </button>
+            </div>
+            <div class="text-[10px] font-mono rm-text-muted">
+              {{ $t('累計實機流量樣本：{n} 筆 · RLS 校準：{rls} 組', { n: abSummary.total_samples || 0, rls: rlsCalibratedPairs }) }}
+            </div>
+          </div>
         </div>
 
-        <!-- 兩平面隱私授權即時開關 -->
+        <!-- 兩平面隱私授權即時開關與自訂機密詞庫 -->
         <div class="rm-card p-4 space-y-3 text-xs">
           <div class="font-semibold rm-text">{{ $t('兩平面隱私閘道與 ε 預算') }}</div>
           <div class="space-y-2 rm-text-secondary">
@@ -217,6 +251,24 @@
               <input type="range" min="0.5" max="5" step="0.5" v-model.number="policy.epsilon_l2" @change="saveConsent" class="w-full" />
             </div>
           </div>
+
+          <!-- v6.1-B 自訂機密詞庫 (ε1=0 硬保護) -->
+          <div class="pt-2 border-t border-rack-border/60 space-y-2">
+            <div class="font-medium rm-text">{{ $t('自訂機密詞庫 (ε1=0 硬保護)') }}</div>
+            <div class="flex gap-1.5">
+              <input v-model="newGlossaryTerm" @keyup.enter="addGlossary"
+                class="flex-1 rm-inset px-2.5 py-1 text-[11px] rm-text outline-none"
+                :placeholder="$t('輸入人名、公司或機密專案代號...')" />
+              <button @click="addGlossary" :disabled="!newGlossaryTerm.trim()" class="px-2.5 py-1 rounded rm-btn-primary text-[11px]">{{ $t('新增') }}</button>
+            </div>
+            <div v-if="glossary.length" class="flex flex-wrap gap-1.5">
+              <span v-for="g in glossary" :key="g.term"
+                class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-rose-500/15 border border-rose-500/30 text-rose-300 font-mono text-[10px]">
+                <span>{{ g.term }}</span>
+                <button @click="removeGlossary(g.term)" class="hover:text-white">×</button>
+              </span>
+            </div>
+          </div>
         </div>
 
         <!-- 最新一次推演摘要 -->
@@ -235,7 +287,7 @@
 
 <script setup>
 import { ref, computed, nextTick, onMounted } from 'vue'
-import { apiFetch } from '../api'
+import { apiFetch, getAuthToken } from '../api'
 import { useI18n } from '../i18n'
 
 const { t } = useI18n()
@@ -243,7 +295,7 @@ const emit = defineEmits(['toast'])
 
 const chatBox = ref(null)
 const inputText = ref('')
-const selectedModel = ref('qwen2.5:7b')
+const selectedModel = ref('qwen2.5:14b')
 const deadlineSecs = ref(10)
 const dryRunOnly = ref(false)
 const sending = ref(false)
@@ -251,6 +303,12 @@ const sideBusy = ref(false)
 const messages = ref([])
 const lastTrace = ref(null)
 const pool = ref({ elastic_pc_nodes: [] })
+const routingMode = ref('dueling_ddqn')
+const abSummary = ref({ total_samples: 0 })
+const rlsCalibratedPairs = ref(0)
+const glossary = ref([])
+const newGlossaryTerm = ref('')
+const csvExportUrl = computed(() => `/api/compute-pool/telemetry/export.csv?token=${encodeURIComponent(getAuthToken() || '')}`)
 const policy = ref({
   allow_cloud_hybrid_sketch: false,
   allow_training_telemetry: false,
@@ -302,8 +360,60 @@ async function refreshSidePanel() {
     if (ov.consent?.policy) {
       policy.value = { ...policy.value, ...ov.consent.policy }
     }
+    glossary.value = ov.glossary || []
+    routingMode.value = ov.routing_mode || cp.routing_mode || 'dueling_ddqn'
+    abSummary.value = ov.ab_telemetry || cp.ab_summary || { total_samples: 0 }
+    rlsCalibratedPairs.value = ov.scheduler?.rls_calibration?.calibrated_pairs || 0
     pool.value = cp
   } catch {}
+}
+
+async function switchRoutingMode(mode) {
+  sideBusy.value = true
+  try {
+    await apiFetch('/api/compute-pool/routing-mode', { method: 'POST', body: { mode } })
+    routingMode.value = mode
+    emit('toast', t('已將 /api/ollama-pool 切換為 {mode} 調度', { mode }))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    sideBusy.value = false
+  }
+}
+
+async function addGlossary() {
+  const term = newGlossaryTerm.value.trim()
+  if (term.length < 2) return
+  try {
+    const res = await apiFetch('/api/research/glossary', { method: 'POST', body: { term, category: 'CUSTOM_SECRET', hard_redact: true } })
+    glossary.value = res.items || []
+    newGlossaryTerm.value = ''
+    emit('toast', t('已將「{term}」加入自訂機密詞庫', { term }))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
+async function removeGlossary(term) {
+  try {
+    const res = await apiFetch(`/api/research/glossary/${encodeURIComponent(term)}`, { method: 'DELETE' })
+    glossary.value = res.items || []
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
+async function submitFeedback(msg, rating) {
+  try {
+    const res = await apiFetch('/api/research/feedback', {
+      method: 'POST',
+      body: { mode: msg.meta?.mode || 'edge_only', rating, features: msg.trace?.soft_gate?.features || {} },
+    })
+    msg.feedbackSent = rating
+    emit('toast', res.applied_to_weights ? t('已更新自適應 Soft Gating 權重') : t('已記錄回饋（開啟訓練授權即可自動微調權重）'))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
 }
 
 async function saveConsent() {

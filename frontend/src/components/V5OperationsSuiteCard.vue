@@ -1,9 +1,9 @@
 <template>
   <section class="rm-card p-6 space-y-6">
-    <div class="flex flex-wrap items-start justify-between gap-3">
+    <div v-if="section === 'all' || section === 'tft_ops'" class="flex flex-wrap items-start justify-between gap-3">
       <div class="space-y-1">
-        <p class="text-[11px] font-mono uppercase tracking-[0.16em] rm-text-muted">Rack Master v5.0 · Security · LAN · UPS · NAS · 2.8" TFT</p>
-        <h3 class="text-base font-semibold rm-text">{{ $t('v5.0 進階資安防災、區網入侵偵測、UPS、NAS 檔案與 2.8 吋螢幕預覽') }}</h3>
+        <p class="text-[11px] font-mono uppercase tracking-[0.16em] rm-text-muted">Rack Master v6.1 · 2.8" TFT · Maintenance</p>
+        <h3 class="text-base font-semibold rm-text">{{ $t('2.8 吋實體螢幕控制台與系統維運快捷') }}</h3>
       </div>
       <div class="flex flex-wrap items-center gap-2 text-xs">
         <button @click="runMorningBriefing" :disabled="busy" class="px-3 py-1.5 rounded-lg rm-btn-ghost transition">
@@ -19,7 +19,7 @@
     </div>
 
     <!-- 2.8 吋 ILI9341 方案 D 雙態觸控螢幕即時預覽 (320×240) -->
-    <div class="rm-inset p-4 space-y-3">
+    <div v-if="section === 'all' || section === 'tft_ops'" class="rm-inset p-4 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div class="text-xs font-semibold rm-text">{{ $t('2.8 吋 320×240 SPI 觸控螢幕即時預覽（方案 D 雙態旗艦版）') }}</div>
@@ -45,9 +45,9 @@
       </div>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+    <div v-if="section !== 'tft_ops'" class="grid grid-cols-1 gap-4 text-xs" :class="section === 'all' ? 'lg:grid-cols-2' : ''">
       <!-- v4.3 區網裝置盤點與陌生裝置偵測 -->
-      <div class="rm-inset p-4 space-y-3">
+      <div v-if="section === 'all' || section === 'lan'" class="rm-inset p-4 space-y-3">
         <div class="flex items-center justify-between gap-2">
           <div>
             <div class="font-semibold rm-text">{{ $t('區網裝置盤點與陌生裝置偵測') }}</div>
@@ -75,7 +75,8 @@
       </div>
 
       <!-- v4.3 UPS 不斷電監控與停電安全關機 -->
-      <div class="rm-inset p-4 space-y-3">
+      <div v-if="section === 'all' || section === 'ups' || section === 'nas_files'" class="rm-inset p-4 space-y-3">
+        <template v-if="section === 'all' || section === 'ups'">
         <div class="flex items-center justify-between gap-2">
           <div>
             <div class="font-semibold rm-text">{{ $t('UPS 不斷電系統與停電安全關機') }}</div>
@@ -97,8 +98,9 @@
             <div class="text-sm font-semibold font-mono text-amber-400 mt-0.5">{{ ups.config?.shutdown_battery_pct ?? 25 }}%</div>
           </div>
         </div>
+        </template>
         <!-- v5.0 沙盒 NAS 網頁檔案總管 -->
-        <div class="pt-2 border-t border-rack-border space-y-2">
+        <div v-if="section === 'all' || section === 'nas_files'" :class="section === 'all' ? 'pt-2 border-t border-rack-border' : ''" class="space-y-2">
           <div class="flex items-center justify-between gap-2">
             <span class="font-semibold rm-text">{{ $t('NAS 共享檔案總管') }} ({{ nasFiles.current_path || '/' }})</span>
             <div class="flex items-center gap-1.5">
@@ -132,6 +134,9 @@ import { apiFetch, getAuthToken } from '../api'
 import { useI18n } from '../i18n'
 
 const { t } = useI18n()
+const props = defineProps({
+  section: { type: String, default: 'all' } // 'all' | 'tft_ops' | 'lan' | 'ups' | 'nas_files'
+})
 const emit = defineEmits(['toast'])
 
 const busy = ref(false)

@@ -25,6 +25,7 @@ from services.latency_predictor import LatencyCostPredictor
 FEAT_DIM = 12
 HIDDEN_DIM = 32
 DEFAULT_WEIGHTS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "drl_pretrained_weights.json")
+ABL1_WEIGHTS_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "drl_abl1_nomask_weights.json")
 
 
 def _relu(x: np.ndarray) -> np.ndarray:
@@ -167,8 +168,8 @@ class DuelingDDQNScheduler:
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         with open(dst, "w", encoding="utf-8") as f:
             json.dump({
-                "version": "6.0.0",
-                "arch": f"DuelingDDQN({FEAT_DIM}->{HIDDEN_DIM}->{HIDDEN_DIM}->V+A)",
+                "version": "6.1.0",
+                "arch": f"DuelingDDQN-MultiStepMDP({FEAT_DIM}->{HIDDEN_DIM}->{HIDDEN_DIM}->V+A)",
                 "trained_episodes": self.trained_episodes,
                 "saved_at": time.time(),
                 "weights": self.online_net.to_dict(),
@@ -250,7 +251,9 @@ class DuelingDDQNScheduler:
             fallback_used = True
 
         X = self.build_feature_matrix(preds, candidates, deadline_secs)
-        q_masked, _ = self.online_net.forward(X, active_mask) if len(candidates) > 0 else (np.array([]), {})
+        # Dueling Value+Advantage 始終在 privacy_safe_mask 上計算相對優勢，再以 SLA Action-Mask 嚴格遮罩排除逾時動作
+        q_privacy, _ = self.online_net.forward(X, privacy_safe_mask) if len(candidates) > 0 else (np.array([]), {})
+        q_masked = np.where(active_mask, q_privacy, -1e9) if len(candidates) > 0 else np.array([])
 
         # 若尚未載入訓練權重且無探索，以 -J_cost 結合 DDQN 作為先驗引導，載入後純由 Dueling DDQN 主導
         valid_indices = list(np.where(active_mask)[0])
@@ -258,6 +261,9 @@ class DuelingDDQNScheduler:
         if valid_indices:
             if epsilon_explore > 0 and random.random() < epsilon_explore:
                 chosen_idx = random.choice(valid_indices)
+            elif fallback_used and self.enable_action_masking:
+                # 所有節點皆超出期限時，Action-Masking 保護模式挑選最小逾時預測 T_pred_secs 之合法節點
+                chosen_idx = int(min(valid_indices, key=lambda idx: preds[idx]["T_pred_secs"]))
             elif self.weights_loaded:
                 chosen_idx = int(valid_indices[int(np.argmax(q_masked[valid_indices]))])
             else:
@@ -284,10 +290,13 @@ class DuelingDDQNScheduler:
         if chosen_idx is not None:
             self._pending_decisions[dec_id] = {
                 "X": X,
-                "mask": active_mask,
+                "mask": privacy_safe_mask,
+                "sla_mask": active_mask,
                 "action_idx": chosen_idx,
                 "node_id": selected_node["id"],
                 "model": selected_pred["effective_model"],
+                "est_input_tokens": est_input_tokens,
+                "est_output_tokens": est_output_tokens,
                 "pred": selected_pred,
                 "ts": time.time(),
             }
@@ -322,14 +331,27 @@ class DuelingDDQNScheduler:
         actual_elapsed_secs: float,
         deadline_secs: float,
         actual_tpot_ms: Optional[float] = None,
+        actual_load_secs: Optional[float] = None,
+        actual_input_tokens: Optional[int] = None,
+        actual_output_tokens: Optional[int] = None,
         consent_allowed: bool = False,
     ) -> Optional[float]:
-        """記錄實際執行延遲，更新 EMA 吞吐；僅於取得 Training Plane Consent 時寫入 PER 並微調 DDQN"""
+        """記錄實際執行延遲，更新 RLS 線上自校準與 EMA 冷載入；僅於取得 Training Plane Consent 時寫入 PER 並微調 DDQN"""
         ctx = self._pending_decisions.pop(decision_id, None)
         if not ctx:
             return None
-        if actual_tpot_ms:
-            self.predictor.update_observed_tpot(ctx["node_id"], ctx["model"], actual_tpot_ms)
+        in_tok = int(actual_input_tokens or ctx.get("est_input_tokens") or 120)
+        out_tok = int(actual_output_tokens or ctx.get("est_output_tokens") or 120)
+        exec_only = max(0.1, actual_elapsed_secs - float(actual_load_secs or 0.0))
+        self.predictor.update_rls_observation(
+            node_id=ctx["node_id"],
+            model=ctx["model"],
+            est_input_tokens=in_tok,
+            est_output_tokens=out_tok,
+            actual_exec_secs=exec_only,
+            actual_load_secs=actual_load_secs,
+            actual_tpot_ms=actual_tpot_ms,
+        )
 
         miss = 1.0 if actual_elapsed_secs > deadline_secs else 0.0
         g_pen = float(ctx["pred"].get("G_resource", 0.0))
@@ -342,11 +364,12 @@ class DuelingDDQNScheduler:
 
     def get_status(self) -> Dict[str, Any]:
         return {
-            "algorithm": "Dueling DDQN + SLA Action-Masking",
+            "algorithm": "Dueling DDQN + SLA Action-Masking (Multi-Step MDP v6.1)",
             "weights_loaded": self.weights_loaded,
             "trained_episodes": self.trained_episodes,
             "action_masking_enabled": self.enable_action_masking,
             "queue_cold_model_enabled": self.enable_queue_cold_model,
             "replay_buffer_size": len(self._replay),
+            "rls_calibration": self.predictor.get_calibration_stats(),
             "recent_decisions": self._decision_history[:15],
         }

@@ -157,6 +157,8 @@
         </div>
       </div>
     </div>
+    <!-- v6.1-A 物歸原位：UPS 不斷電監控與停電安全關機併入省電與告警 -->
+    <V5OperationsSuiteCard section="ups" @toast="(m, tp) => $emit('toast', m, tp)" />
   </div>
 </template>
 
@@ -164,6 +166,7 @@
 import { ref, reactive, onMounted } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
+import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
 
 const { t, locale } = useI18n()
 const emit = defineEmits(['toast'])

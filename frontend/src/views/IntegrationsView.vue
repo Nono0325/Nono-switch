@@ -31,6 +31,9 @@
       </div>
     </div>
 
+    <!-- v6.1-A 物歸原位：NAS 共享檔案總管併入 PCIe NAS 儲存頁 -->
+    <V5OperationsSuiteCard v-if="mode === 'nas'" section="nas_files" @toast="(m, tp) => $emit('toast', m, tp)" />
+
     <div v-if="mode === 'ha'" class="space-y-6">
       <section class="rm-card p-6 space-y-5">
         <div class="flex flex-wrap items-start justify-between gap-4">
@@ -168,6 +171,7 @@
 <script setup>
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
+import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
 
 const { t } = useI18n()
 

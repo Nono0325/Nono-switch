@@ -43,6 +43,27 @@
       <button @click="createRack" class="px-4 py-1.5 rounded-lg text-xs font-medium rm-btn-primary transition">{{ $t('建立機櫃') }}</button>
     </div>
 
+    <div class="flex flex-wrap items-center gap-2">
+      <button @click="toggleQuickPcPool" :disabled="quickBusy"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium border transition flex items-center gap-1.5"
+        :class="pcPoolNode?.compute_pool?.compute_pool_active ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10' : 'rm-btn-ghost border-rack-border'">
+        <span>⚡</span>
+        <span>{{ pcPoolNode?.online ? (pcPoolNode?.compute_pool?.compute_pool_active ? $t('RTX 4070 已併入（點此釋放）') : $t('併入 RTX 4070 算力')) : $t('喚醒 RTX 4070 (WoL)') }}</span>
+      </button>
+      <button @click="$emit('navigate', 'privacy_ai')"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-primary transition">
+        {{ $t('隱私 AI 實戰台 →') }}
+      </button>
+      <button @click="sendQuickBriefing" :disabled="quickBusy"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost border border-rack-border transition">
+        {{ $t('發送綜合晨報') }}
+      </button>
+      <button @click="$emit('navigate', 'settings')"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost border border-rack-border transition">
+        {{ $t('加密災備與螢幕') }}
+      </button>
+    </div>
+
     <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="rm-card p-5 space-y-2">
         <div class="flex items-center justify-between">
@@ -587,6 +608,47 @@ const filteredList = computed(() => {
 
 const totalNodeCount = computed(() => filteredList.value.length)
 const onlineCount = computed(() => filteredList.value.filter(n => n.online).length)
+const quickBusy = ref(false)
+const pcPoolNode = computed(() => filteredList.value.find(n => n.ephemeral || n.ephemeral_hint || n.id === 'pc_rtx4070') || null)
+
+async function toggleQuickPcPool() {
+  const pc = pcPoolNode.value
+  if (!pc) {
+    emit('navigate', 'ai')
+    return
+  }
+  quickBusy.value = true
+  try {
+    if (!pc.online) {
+      await apiFetch(`/api/compute-pool/${pc.id}/wol`, { method: 'POST', body: {} })
+      emit('toast', t('已發送 Wake-on-LAN 開機封包至 {name}', { name: pc.name }))
+    } else {
+      const nextVal = !pc.compute_pool?.compute_pool_active
+      await apiFetch(`/api/compute-pool/${pc.id}/toggle`, {
+        method: 'POST',
+        body: { enabled: nextVal, auto_join_on_boot: true, auto_yield_for_games: true },
+      })
+      emit('toast', nextVal ? t('已將 {name} 併入機櫃算力池', { name: pc.name }) : t('已釋放 {name} 顯卡回本機獨佔', { name: pc.name }))
+      emit('refresh')
+    }
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    quickBusy.value = false
+  }
+}
+
+async function sendQuickBriefing() {
+  quickBusy.value = true
+  try {
+    await apiFetch('/api/briefing/daily-unified', { method: 'POST', body: { push: true } })
+    emit('toast', t('已產生並推播今日全機櫃綜合晨報'))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    quickBusy.value = false
+  }
+}
 
 const switchNodes = computed(() => filteredList.value.filter(n => n.type === 'switch'))
 const routerNodes = computed(() => filteredList.value.filter(n => n.type === 'router'))

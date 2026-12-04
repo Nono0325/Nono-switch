@@ -25,10 +25,14 @@ def create_v60_research_router(listener, extract_ip) -> APIRouter:
         snap = await listener.get_latest_snapshot()
         _sync_caps(snap)
         return {
-            "version": "6.0.0",
+            "version": "6.1.0",
             "consent": listener.consent.get_status(),
             "capabilities": listener.cap_registry.get_status(),
             "scheduler": listener.drl_scheduler.get_status(),
+            "soft_gate": listener.soft_gate.get_adaptive_state(),
+            "glossary": listener.ldp.get_glossary(),
+            "ab_telemetry": listener.db.get_scheduler_ab_summary(),
+            "routing_mode": listener.compute_pool.get_routing_mode(),
             "latest_benchmark": _latest_benchmark["result"],
         }
 
@@ -88,6 +92,39 @@ def create_v60_research_router(listener, extract_ip) -> APIRouter:
             history=body.get("history"),
             tool_trace=body.get("tool_trace"),
             dry_run=bool(body.get("dry_run", False)),
+            use_hybrid_ner=bool(body.get("use_hybrid_ner", False)),
+        )
+
+    @router.get("/api/research/glossary")
+    async def get_privacy_glossary():
+        return {"items": listener.ldp.get_glossary()}
+
+    @router.post("/api/research/glossary")
+    async def add_privacy_glossary_term(request: Request):
+        body = await request.json()
+        term = (body.get("term") or "").strip()
+        if len(term) < 2:
+            raise HTTPException(status_code=400, detail="機密詞彙至少需 2 個字元")
+        items = listener.ldp.add_glossary_term(
+            term=term,
+            category=body.get("category") or "CUSTOM_SECRET",
+            hard_redact=bool(body.get("hard_redact", True)),
+        )
+        return {"ok": True, "items": items}
+
+    @router.delete("/api/research/glossary/{term}")
+    async def remove_privacy_glossary_term(term: str):
+        items = listener.ldp.remove_glossary_term(term)
+        return {"ok": True, "items": items}
+
+    @router.post("/api/research/feedback")
+    async def submit_soft_gate_feedback(request: Request):
+        body = await request.json()
+        return listener.soft_gate.record_user_feedback(
+            selected_mode=body.get("mode") or "edge_only",
+            rating=body.get("rating") or "good",
+            features=body.get("features") or {},
+            consent_allowed=listener.consent.authorize_training_sample(),
         )
 
     @router.post("/api/research/benchmark/run")

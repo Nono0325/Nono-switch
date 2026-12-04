@@ -5,7 +5,10 @@
 #                            標準 Ollama 相容智慧代理（RTX 4070 優先、Xavier 無縫備援）
 # ==============================================================================
 
+import io
+import csv
 import json
+import time
 import ipaddress
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -114,6 +117,51 @@ def create_compute_pool_router(listener) -> APIRouter:
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    @router.post("/api/compute-pool/routing-mode")
+    async def set_pool_routing_mode(request: Request):
+        require_role(request, "operator")
+        body = await request.json()
+        try:
+            mode = listener.compute_pool.set_routing_mode(body.get("mode", ""))
+            listener.audit_2fa.record(
+                action="compute_pool_routing_mode",
+                actor=getattr(request.state, "user", {}).get("username", "admin"),
+                ip=request.client.host if request.client else "",
+                target="ollama_pool",
+                detail=f"切換 A/B 調度模式為 {mode}",
+            )
+            return {"ok": True, "routing_mode": mode}
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.get("/api/compute-pool/telemetry")
+    async def get_pool_ab_telemetry(limit: int = 120):
+        return {
+            "routing_mode": listener.compute_pool.get_routing_mode(),
+            "summary": listener.db.get_scheduler_ab_summary(),
+            "recent": listener.db.list_scheduler_telemetry(limit=limit),
+        }
+
+    @router.get("/api/compute-pool/telemetry/export.csv")
+    async def export_pool_telemetry_csv(limit: int = 1000):
+        rows = listener.db.list_scheduler_telemetry(limit=limit)
+        buf = io.StringIO()
+        cols = [
+            "id", "ts", "source", "routing_mode", "requested_model", "effective_model",
+            "selected_node_id", "shadow_node_id", "agreed", "predicted_t_secs",
+            "actual_elapsed_secs", "ttft_ms", "tpot_ms", "load_secs", "deadline_secs",
+            "sla_hit", "status_code",
+        ]
+        writer = csv.DictWriter(buf, fieldnames=cols)
+        writer.writeheader()
+        for r in rows:
+            writer.writerow({k: r.get(k, "") for k in cols})
+        return Response(
+            content=buf.getvalue(),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="rack_master_ab_telemetry.csv"'},
+        )
+
     # ------------------------------------------------------------------
     # 2. 統一彈性 Ollama 代理 (/api/ollama-pool/*) — 區網限定免 Token
     #    Open WebUI / OpenClaw / Rack Master 指向此處即可自動享用 RTX 4070 加速，
@@ -138,21 +186,41 @@ def create_compute_pool_router(listener) -> APIRouter:
 
         raw_body = await request.body()
         requested_model = None
+        est_in_tok = 160
+        deadline_secs = 15.0
         if raw_body:
             try:
                 parsed = json.loads(raw_body.decode("utf-8"))
                 requested_model = parsed.get("model")
+                if isinstance(parsed.get("prompt"), str):
+                    est_in_tok = max(32, len(parsed["prompt"]) // 2)
+                elif isinstance(parsed.get("messages"), list):
+                    est_in_tok = max(32, sum(len(str(m.get("content", ""))) for m in parsed["messages"][-6:]) // 2)
+                if parsed.get("deadline_secs"):
+                    deadline_secs = float(parsed["deadline_secs"])
             except Exception:
                 pass
 
-        ov = listener.compute_pool.get_pool_overview(snapshot=snap)
-        primary = listener.compute_pool.select_backend(requested_model=requested_model, snapshot=snap)
-        candidates = []
-        if primary:
-            candidates.append(primary)
-        for b in ov["active_backends"]:
-            if not any(c["ollama_url"] == b["ollama_url"] for c in candidates):
-                candidates.append(b)
+        is_infer = request.method == "POST" and any(k in clean for k in ("generate", "chat", "completions"))
+        if is_infer:
+            plan = listener.compute_pool.select_backend_smart(
+                requested_model=requested_model,
+                snapshot=snap,
+                est_input_tokens=est_in_tok,
+                deadline_secs=deadline_secs,
+            )
+            candidates = plan["candidates"]
+        else:
+            ov = listener.compute_pool.get_pool_overview(snapshot=snap)
+            primary = listener.compute_pool.select_backend(requested_model=requested_model, snapshot=snap)
+            candidates = []
+            if primary:
+                candidates.append(primary)
+            for b in ov["active_backends"]:
+                if not any(c["ollama_url"] == b["ollama_url"] for c in candidates):
+                    candidates.append(b)
+            plan = {"routing_mode": listener.compute_pool.get_routing_mode(), "shadow": None, "agreed": True, "decision_id": None, "predicted_t_secs": 0.0, "effective_model": requested_model or ""}
+
         if not candidates:
             raise HTTPException(status_code=503, detail="目前沒有在線的 Ollama 算力節點")
 
@@ -163,6 +231,7 @@ def create_compute_pool_router(listener) -> APIRouter:
             if request.url.query:
                 target_url = f"{target_url}?{request.url.query}"
             try:
+                t_req = time.time()
                 client = httpx.AsyncClient(timeout=httpx.Timeout(connect=3.5, read=300.0, write=30.0, pool=10.0))
                 req_obj = client.build_request(
                     request.method,
@@ -176,15 +245,86 @@ def create_compute_pool_router(listener) -> APIRouter:
                     await client.aclose()
                     continue
 
-                async def _stream_gen(u=upstream, c=client):
+                async def _stream_gen(u=upstream, c=client, b=backend, p=plan, t0=t_req, record_ab=is_infer, req_m=requested_model, dl=deadline_secs):
+                    first_byte_ts = None
+                    tail_buf = b""
                     try:
                         async for chunk in u.aiter_bytes():
+                            if first_byte_ts is None and chunk:
+                                first_byte_ts = time.time()
+                            if record_ab and chunk:
+                                tail_buf = (tail_buf + chunk)[-2048:]
                             yield chunk
                     finally:
+                        elapsed = round(time.time() - t0, 3)
+                        ttft_ms = round(((first_byte_ts or time.time()) - t0) * 1000.0, 1)
+                        tpot_ms = 0.0
+                        load_secs = 0.0
+                        in_tok = est_in_tok
+                        out_tok = 64
+                        if record_ab and tail_buf:
+                            try:
+                                for line in reversed(tail_buf.decode("utf-8", "ignore").splitlines()):
+                                    line = line.strip()
+                                    if not line.startswith("{"):
+                                        continue
+                                    obj = json.loads(line)
+                                    if obj.get("eval_duration") and obj.get("eval_count"):
+                                        ev_s = float(obj["eval_duration"]) / 1e9
+                                        out_tok = max(1, int(obj["eval_count"]))
+                                        tpot_ms = round((ev_s / out_tok) * 1000.0, 1)
+                                    if obj.get("load_duration"):
+                                        load_secs = round(float(obj["load_duration"]) / 1e9, 3)
+                                    if obj.get("prompt_eval_duration"):
+                                        ttft_ms = round(float(obj["prompt_eval_duration"]) / 1e6, 1)
+                                    if obj.get("prompt_eval_count"):
+                                        in_tok = max(1, int(obj["prompt_eval_count"]))
+                                    break
+                            except Exception:
+                                pass
+                        if record_ab:
+                            try:
+                                listener.db.record_scheduler_telemetry({
+                                    "ts": time.time(),
+                                    "source": "ollama_pool",
+                                    "routing_mode": p.get("routing_mode", "dueling_ddqn"),
+                                    "requested_model": req_m or "",
+                                    "effective_model": p.get("effective_model") or req_m or "",
+                                    "selected_node_id": b["id"],
+                                    "shadow_node_id": (p.get("shadow") or {}).get("id", b["id"]),
+                                    "agreed": bool(p.get("agreed", True)),
+                                    "predicted_t_secs": float(p.get("predicted_t_secs") or 0.0),
+                                    "actual_elapsed_secs": elapsed,
+                                    "ttft_ms": ttft_ms,
+                                    "tpot_ms": tpot_ms,
+                                    "load_secs": load_secs,
+                                    "deadline_secs": dl,
+                                    "sla_hit": elapsed <= dl,
+                                    "status_code": u.status_code,
+                                })
+                                if p.get("decision_id") and getattr(listener, "drl_scheduler", None):
+                                    consent_ok = bool(getattr(listener, "consent", None) and listener.consent.authorize_training_sample())
+                                    listener.drl_scheduler.record_feedback(
+                                        decision_id=p["decision_id"],
+                                        actual_elapsed_secs=elapsed,
+                                        deadline_secs=dl,
+                                        actual_tpot_ms=tpot_ms or None,
+                                        actual_load_secs=load_secs or None,
+                                        actual_input_tokens=in_tok,
+                                        actual_output_tokens=out_tok,
+                                        consent_allowed=consent_ok,
+                                    )
+                            except Exception:
+                                pass
                         await u.aclose()
                         await c.aclose()
 
-                resp_headers = {"X-Rack-Compute-Node": backend["id"]}
+                resp_headers = {
+                    "X-Rack-Compute-Node": backend["id"],
+                    "X-Rack-Routing-Mode": plan.get("routing_mode", "dueling_ddqn"),
+                    "X-Rack-Shadow-Node": (plan.get("shadow") or {}).get("id", backend["id"]),
+                    "X-Rack-DDQN-Predicted-S": str(round(float(plan.get("predicted_t_secs") or 0.0), 3)),
+                }
                 ct = upstream.headers.get("content-type", "application/json")
                 return StreamingResponse(_stream_gen(), status_code=upstream.status_code, media_type=ct, headers=resp_headers)
             except Exception as e:

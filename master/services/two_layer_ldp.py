@@ -1,33 +1,42 @@
 # ==============================================================================
-#  Rack Master v6.0 - 雙層本地差分隱私引擎 (Two-Layer Local Differential Privacy)
-#  對應 目標三 / 3.3：
+#  Rack Master v6.1 - 雙層本地差分隱私引擎 (Two-Layer LDP + Hybrid NER + Custom Glossary)
+#  對應 目標三 / 3.3 + v6.1 改進三：
 #    - Layer 1 (Entity-Level Metric-LDP + Hard Redaction, 預算 ε1):
-#      本地偵測 8 大類敏感實體 (密碼/金鑰/IP/Email/電話/金額/路徑/人名專案)，
-#      絕對機密強制硬屏蔽 (ε=0)，語義實體透過指數機制 (Exponential Mechanism)
-#      抽樣置換為同類別語義代稱，真實對照表僅暫存於本地記憶體 (TTL 300s)。
+#      1. 自訂機密詞庫 (Custom Privacy Glossary) 強制保護
+#      2. 本地 <1ms Regex 偵測 10 大類實體 (密碼/金鑰/身分證/IP/Email/電話/金額/路徑/人名/機構專案)
+#      3. 選配本地 1.5B 輕量 NER 補捉自然口語人名與專案代號
+#      絕對機密強制硬屏蔽 (ε=0)，語義實體透過指數機制 (Exponential Mechanism) 抽樣置換。
 #    - Layer 2 (Context & Tool-Trace LDP, 預算 ε2):
-#      對歷史對話與工具執行數值注入拉普拉斯雜訊 Lap(Δf / ε2) 並轉為抽象區間，
-#      滿足組合定理總隱私預算 ε_total = ε1 + ε2。
+#      對歷史對話與工具執行數值注入拉普拉斯雜訊 Lap(Δf / ε2) 並轉為抽象區間。
 # ==============================================================================
 
+import os
 import re
+import json
 import math
 import time
 import uuid
 import random
 from typing import Dict, Any, List, Tuple, Optional
 
-# 8 大類敏感實體本地偵測規則
+import httpx
+
+DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
+GLOSSARY_PATH = os.path.join(DATA_DIR, "privacy_glossary.json")
+
+# 10 大類敏感實體本地偵測規則
 ENTITY_PATTERNS: List[Tuple[str, re.Pattern, bool]] = [
     # (category, regex, hard_redact)
     ("CREDENTIAL", re.compile(r"(?i)(?:password|passwd|pwd|api[_-]?key|secret|token|bearer)\s*[:=]\s*['\"]?([A-Za-z0-9_\-\.]{5,})['\"]?"), True),
     ("CREDENTIAL", re.compile(r"\b(?:sk-[A-Za-z0-9]{12,}|ghp_[A-Za-z0-9]{16,}|RMPRO-[A-Za-z0-9\-]{8,})\b"), True),
+    ("NATIONAL_ID", re.compile(r"\b[A-Z][1289]\d{8}\b"), True),
     ("IP_ADDR", re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{2,5})?\b"), False),
     ("EMAIL", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b"), False),
     ("PHONE", re.compile(r"\b09\d{2}[-\s]?\d{3}[-\s]?\d{3}\b"), False),
     ("ACCOUNT_BAL", re.compile(r"(?:NT\$|\$|USD|USDT)\s?\d[\d,]*(?:\.\d+)?|\b\d[\d,]*(?:\.\d+)?\s?(?:USDT|USD|元|萬元)\b"), False),
     ("HOST_PATH", re.compile(r"(?:[A-Za-z]:\\[^\s,;\"']+|/(?:home|etc|var|opt|root)/[^\s,;\"']+)"), False),
-    ("PERSON", re.compile(r"(?:管理員|使用者|帳號|聯絡人|負責人)\s*[:：]?\s*([A-Za-z0-9_\u4e00-\u9fff]{2,12})"), False),
+    ("PERSON", re.compile(r"(?:管理員|使用者|帳號|聯絡人|負責人|客戶)\s*[:：]?\s*([A-Za-z0-9_\u4e00-\u9fff]{2,12})"), False),
+    ("ORG_PROJECT", re.compile(r"([\u4e00-\u9fffA-Za-z0-9]{2,10}(?:科技|公司|銀行|醫院|實驗室|專案))"), False),
 ]
 
 # 語義相近候選集合 (供 Layer 1 指數機制依效用分數 u(x, x') 抽樣)
@@ -39,6 +48,7 @@ SEMANTIC_SURROGATES: Dict[str, List[Tuple[str, float]]] = {
     "HOST_PATH": [("LOCAL_STORAGE_DIR", 0.94), ("SYSTEM_CONFIG_PATH", 0.88), ("WORKSPACE_MOUNT_A", 0.81)],
     "PERSON": [("ADMIN_USER_A", 0.95), ("OPERATOR_B", 0.88), ("MEMBER_C", 0.80)],
     "ORG_PROJECT": [("INTERNAL_PROJECT_A", 0.93), ("CLUSTER_SCOPE_B", 0.85)],
+    "CUSTOM_SECRET": [("PROTECTED_TERM_A", 0.95), ("CONFIDENTIAL_REF_B", 0.88)],
 }
 
 
@@ -65,11 +75,54 @@ def _laplace_noise(scale: float, rng: Optional[random.Random] = None) -> float:
 
 
 class TwoLayerLDPEngine:
-    """雙層本地差分隱私保護與本地語義草圖重建引擎"""
+    """雙層本地差分隱私保護、自訂機密詞庫與本地 1.5B Hybrid NER 引擎"""
 
-    def __init__(self, vault_ttl_secs: float = 300.0):
+    def __init__(self, vault_ttl_secs: float = 300.0, glossary_path: Optional[str] = None):
         self.vault_ttl_secs = vault_ttl_secs
         self._vault: Dict[str, Dict[str, Any]] = {}
+        self.glossary_path = glossary_path or GLOSSARY_PATH
+        self._glossary: List[Dict[str, Any]] = []
+        self._load_glossary()
+
+    def _load_glossary(self):
+        if self.glossary_path and os.path.isfile(self.glossary_path):
+            try:
+                with open(self.glossary_path, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, list):
+                    self._glossary = [x for x in data if isinstance(x, dict) and x.get("term")]
+            except Exception:
+                self._glossary = []
+
+    def _save_glossary(self):
+        if not self.glossary_path:
+            return
+        os.makedirs(os.path.dirname(self.glossary_path), exist_ok=True)
+        with open(self.glossary_path, "w", encoding="utf-8") as f:
+            json.dump(self._glossary, f, ensure_ascii=False, indent=2)
+
+    def get_glossary(self) -> List[Dict[str, Any]]:
+        return list(self._glossary)
+
+    def add_glossary_term(self, term: str, category: str = "CUSTOM_SECRET", hard_redact: bool = True) -> List[Dict[str, Any]]:
+        clean = (term or "").strip()
+        if len(clean) < 2:
+            return self.get_glossary()
+        self._glossary = [x for x in self._glossary if x["term"].lower() != clean.lower()]
+        self._glossary.append({
+            "term": clean,
+            "category": category or "CUSTOM_SECRET",
+            "hard_redact": bool(hard_redact),
+            "added_at": round(time.time(), 1),
+        })
+        self._save_glossary()
+        return self.get_glossary()
+
+    def remove_glossary_term(self, term: str) -> List[Dict[str, Any]]:
+        clean = (term or "").strip().lower()
+        self._glossary = [x for x in self._glossary if x["term"].lower() != clean]
+        self._save_glossary()
+        return self.get_glossary()
 
     def _prune_vault(self):
         now = time.time()
@@ -77,25 +130,112 @@ class TwoLayerLDPEngine:
         for vid in expired:
             self._vault.pop(vid, None)
 
-    def detect_entities(self, text: str) -> List[Dict[str, Any]]:
+    @staticmethod
+    def _overlaps(span: Tuple[int, int], occupied: List[Tuple[int, int]]) -> bool:
+        s, e = span
+        for os_, oe_ in occupied:
+            if not (e <= os_ or s >= oe_):
+                return True
+        return False
+
+    def detect_entities(self, text: str, extra_terms: Optional[List[Dict[str, Any]]] = None) -> List[Dict[str, Any]]:
         found = []
-        seen_spans = set()
+        occupied: List[Tuple[int, int]] = []
+        src = text or ""
+
+        # 1. 自訂機密詞庫優先 (最長詞優先避免子字串衝突)
+        glossary_sorted = sorted(self._glossary, key=lambda x: len(x["term"]), reverse=True)
+        for item in glossary_sorted:
+            term = item["term"]
+            for m in re.finditer(re.escape(term), src, flags=re.IGNORECASE):
+                span = m.span(0)
+                if self._overlaps(span, occupied):
+                    continue
+                occupied.append(span)
+                found.append({
+                    "category": item.get("category", "CUSTOM_SECRET"),
+                    "value": m.group(0),
+                    "start": span[0],
+                    "end": span[1],
+                    "hard_redact": bool(item.get("hard_redact", True)),
+                    "source": "custom_glossary",
+                })
+
+        # 2. 本地 <1ms Regex 規則
         for cat, pat, hard_redact in ENTITY_PATTERNS:
-            for m in pat.finditer(text or ""):
+            for m in pat.finditer(src):
                 span = m.span(1) if (m.lastindex and m.group(1)) else m.span(0)
                 val = m.group(1) if (m.lastindex and m.group(1)) else m.group(0)
-                if not val or span in seen_spans:
+                if not val or self._overlaps(span, occupied):
                     continue
-                seen_spans.add(span)
+                occupied.append(span)
                 found.append({
                     "category": cat,
                     "value": val,
                     "start": span[0],
                     "end": span[1],
                     "hard_redact": hard_redact,
+                    "source": "regex",
                 })
+
+        # 3. 選配本地 1.5B NER 補充實體
+        for nt in (extra_terms or []):
+            term = (nt.get("value") or "").strip()
+            if len(term) < 2:
+                continue
+            for m in re.finditer(re.escape(term), src):
+                span = m.span(0)
+                if self._overlaps(span, occupied):
+                    continue
+                occupied.append(span)
+                found.append({
+                    "category": nt.get("category", "PERSON"),
+                    "value": m.group(0),
+                    "start": span[0],
+                    "end": span[1],
+                    "hard_redact": False,
+                    "source": "local_ner_1.5b",
+                })
+
         found.sort(key=lambda x: x["start"])
         return found
+
+    async def extract_local_ner_entities(
+        self,
+        text: str,
+        ollama_url: str = "http://192.168.50.253:11435",
+        model: str = "qwen2.5:1.5b",
+        timeout: float = 2.5,
+    ) -> List[Dict[str, Any]]:
+        """兩段式本地 Hybrid NER：於本地邊緣小模型抽取口語人名與機構專案（逾時自動靜默降級回 Regex）"""
+        if not text or len(text) < 40 or not ollama_url:
+            return []
+        prompt = (
+            "請從以下文字中抽取尚未標記的「真實人名」或「公司／機構／內部專案代號」，"
+            "僅回傳 JSON 陣列格式：[{\"value\":\"...\",\"category\":\"PERSON|ORG_PROJECT\"}]，若無則回傳 []。\n"
+            f"文字：{text[:400]}"
+        )
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                r = await client.post(
+                    f"{ollama_url.rstrip('/')}/api/generate",
+                    json={"model": model, "prompt": prompt, "stream": False, "options": {"num_predict": 96, "temperature": 0.0}},
+                )
+                if r.status_code != 200:
+                    return []
+                raw = (r.json().get("response") or "").strip()
+                m = re.search(r"\[.*\]", raw, flags=re.S)
+                if not m:
+                    return []
+                arr = json.loads(m.group(0))
+                out = []
+                for it in arr:
+                    if isinstance(it, dict) and isinstance(it.get("value"), str) and it["value"] in text:
+                        cat = it.get("category") if it.get("category") in ("PERSON", "ORG_PROJECT") else "PERSON"
+                        out.append({"value": it["value"], "category": cat})
+                return out[:8]
+        except Exception:
+            return []
 
     def protect_request(
         self,
@@ -105,11 +245,12 @@ class TwoLayerLDPEngine:
         epsilon_l1: float = 1.5,
         epsilon_l2: float = 1.5,
         seed: Optional[int] = None,
+        extra_ner_entities: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        """執行 Layer 1 (實體級語義遮蔽) + Layer 2 (上下文與工具追蹤擾動)"""
+        """執行 Layer 1 (自訂詞庫 + Regex + Hybrid NER 實體級語義遮蔽) + Layer 2 (上下文與工具追蹤擾動)"""
         self._prune_vault()
         rng = random.Random(seed) if seed is not None else random
-        entities = self.detect_entities(prompt)
+        entities = self.detect_entities(prompt, extra_terms=extra_ner_entities)
 
         # Layer 1: 由後往前置換避免索引位移，確保 100% 實體遮蔽
         scrubbed_prompt = prompt

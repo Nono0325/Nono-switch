@@ -216,6 +216,8 @@
         </div>
       </div>
     </div>
+    <!-- v6.1-A 物歸原位：區網陌生裝置入侵偵測併入防火牆與網安 -->
+    <V5OperationsSuiteCard section="lan" @toast="(m, tp) => $emit('toast', m, tp)" />
   </div>
 </template>
 
@@ -224,6 +226,7 @@ import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import UptimeWallCard from '../components/UptimeWallCard.vue'
+import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
 
 const { t, locale } = useI18n()
 

@@ -40,7 +40,7 @@ def test_v60_research_platform_suite():
         app = create_app(listener)
         client = TestClient(app)
 
-        assert client.get("/api/health").json()["version"] == "6.0.0"
+        assert client.get("/api/health").json()["version"].startswith("6.")
 
         r = client.post("/api/setup/complete", json={"username": "boss", "password": "password123", "rack_name": "v6.0 Research"})
         assert r.status_code == 200
@@ -119,8 +119,46 @@ def test_v60_research_platform_suite():
         assert len(bdata["scheduling_comparison"]) == 5
         assert len(bdata["privacy_comparison"]) == 4
         assert bdata["highlights"]["entity_leakage_pct"] == 0.0
+        assert bdata["highlights"]["adversarial_asr_pct"] == 0.0
         assert bdata["outage_tests"]["OUT-1_wan_outage_zero_leak"]["silent_leaks"] == 0
-        print(f"  [PASS] 目標四：完整對比與消融測試通過 (SLA Miss 降幅 {bdata['highlights']['sla_miss_reduction_vs_las_pct']}%, 外洩率 0.0%)")
+        print(f"  [PASS] 目標四：完整對比與消融測試通過 (SLA Miss 降幅 {bdata['highlights']['sla_miss_reduction_vs_las_pct']}%, ASR 0.0%, 外洩率 0.0%)")
+
+        # 6. v6.1 升級驗證：RLS 線上自校準 + 自訂機密詞庫 + 自適應軟閘門回饋 + A/B 調度與 CSV 匯出
+        assert os.path.isfile(os.path.join(REPO_ROOT, "master", "services", "drl_abl1_nomask_weights.json"))
+        for _ in range(4):
+            listener.drl_scheduler.predictor.update_rls_observation("pc_rtx4070", "qwen2.5:14b", 120, 100, 3.2, actual_load_secs=2.4, actual_tpot_ms=26.0)
+        cal = listener.drl_scheduler.predictor.get_calibration_stats()
+        assert cal["calibrated_pairs"] >= 1
+        assert cal["entries"][0]["rls_samples"] == 4
+
+        # 自訂機密詞庫
+        g_add = client.post("/api/research/glossary", headers=hdr, json={"term": "ProjectPhoenix", "category": "CUSTOM_SECRET", "hard_redact": True})
+        assert g_add.status_code == 200
+        g_prot = listener.ldp.protect_request("請評估 ProjectPhoenix 的部署風險與架構。", epsilon_l1=1.5, epsilon_l2=1.5)
+        assert "ProjectPhoenix" not in g_prot["scrubbed_prompt"]
+        assert g_prot["entity_leakage_rate_pct"] == 0.0
+        client.delete("/api/research/glossary/ProjectPhoenix", headers=hdr)
+
+        # 自適應 Soft Gating 回饋學習 (開啟 Training Consent 後權重更新)
+        client.post("/api/research/consent", headers=hdr, json={"allow_training_telemetry": True})
+        fb = client.post("/api/research/feedback", headers=hdr, json={"mode": "edge_only", "rating": "good", "features": {"complexity_score": 0.4, "local_capacity_score": 0.8}})
+        assert fb.status_code == 200 and fb.json()["applied_to_weights"] is True
+
+        # A/B 調度切換與 SQLite Telemetry CSV 匯出
+        rm_res = client.post("/api/compute-pool/routing-mode", headers=hdr, json={"mode": "static_priority"})
+        assert rm_res.status_code == 200 and rm_res.json()["routing_mode"] == "static_priority"
+        client.post("/api/compute-pool/routing-mode", headers=hdr, json={"mode": "dueling_ddqn"})
+        listener.db.record_scheduler_telemetry({
+            "source": "ollama_pool", "routing_mode": "dueling_ddqn", "requested_model": "qwen2.5:14b",
+            "effective_model": "qwen2.5:14b", "selected_node_id": "pc_rtx4070", "shadow_node_id": "pc_rtx4070",
+            "agreed": True, "predicted_t_secs": 4.8, "actual_elapsed_secs": 4.95, "ttft_ms": 150.0, "tpot_ms": 22.0,
+            "load_secs": 0.0, "deadline_secs": 15.0, "sla_hit": True, "status_code": 200,
+        })
+        tel = client.get("/api/compute-pool/telemetry", headers=hdr)
+        assert tel.status_code == 200 and tel.json()["summary"]["total_samples"] >= 1
+        csv_r = client.get("/api/compute-pool/telemetry/export.csv", headers=hdr)
+        assert csv_r.status_code == 200 and "routing_mode,requested_model" in csv_r.text
+        print("  [PASS] v6.1 升級：RLS 自校準、自訂機密詞庫、自適應軟閘門與 /api/ollama-pool A/B CSV 匯出全數通過")
 
     print("=== [Test v6.0] ALL RESEARCH PLATFORM CHECKS PASSED! ===\n")
 
