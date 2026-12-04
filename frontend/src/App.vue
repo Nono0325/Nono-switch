@@ -25,7 +25,7 @@
             <span class="hidden 2xl:inline-block text-xs rm-text-muted shrink-0">/</span>
             <span class="hidden 2xl:inline-block text-xs rm-text-secondary truncate max-w-[130px]">{{ rackName }}</span>
             <span class="hidden xl:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-rack-border rm-text-muted shrink-0">
-              v5.0
+              v6.0
             </span>
             <span v-if="currentUser?.role && currentUser.role !== 'admin'"
               class="hidden xl:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-amber-500/40 text-amber-400 shrink-0 uppercase">
@@ -149,6 +149,10 @@
           @reject-node="rejectNode"
           @navigate="navigateToTab"
           @refresh="fetchSnapshot"
+          @toast="showToast"
+        />
+
+        <PrivacyAIConsoleView v-else-if="currentTab === 'privacy_ai'"
           @toast="showToast"
         />
 
@@ -282,6 +286,7 @@ import RackOverviewView from './views/RackOverviewView.vue'
 
 // P0-2: 路由與重量級元件非同步按需載入 (Vite Code-Splitting + 懸停預載入)
 const TAB_LOADERS = {
+  privacy_ai: () => import('./views/PrivacyAIConsoleView.vue'),
   ai: () => import('./views/AIMarketplaceView.vue'),
   quant: () => import('./views/QuantTradingView.vue'),
   devstudio: () => import('./views/DevStudioView.vue'),
@@ -308,6 +313,7 @@ function prefetchDomain(domainId) {
 
 const OnboardingWizard = defineAsyncComponent(() => import('./components/OnboardingWizard.vue'))
 const WebSshModal = defineAsyncComponent(() => import('./components/WebSshModal.vue'))
+const PrivacyAIConsoleView = defineAsyncComponent(TAB_LOADERS.privacy_ai)
 const AIMarketplaceView = defineAsyncComponent(TAB_LOADERS.ai)
 const QuantTradingView = defineAsyncComponent(TAB_LOADERS.quant)
 const DevStudioView = defineAsyncComponent(TAB_LOADERS.devstudio)
@@ -384,6 +390,7 @@ let lastAlertCount = -1
 const DOMAIN_SUBTABS = {
   overview: [{ id: 'rack', label: '機架與專案總覽' }],
   workspace: [
+    { id: 'privacy_ai', label: '隱私 AI 實戰' },
     { id: 'openwebui', label: 'Open WebUI 對話' },
     { id: 'openclaw', label: 'OpenClaw 代理' },
     { id: 'devstudio', label: 'AI 開發工廠' },
@@ -404,6 +411,7 @@ const DOMAIN_SUBTABS = {
 const TAB_TO_DOMAIN = {
   rack: 'overview',
   overview: 'overview',
+  privacy_ai: 'workspace',
   openwebui: 'workspace',
   openclaw: 'workspace',
   devstudio: 'workspace',
