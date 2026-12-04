@@ -1,0 +1,9 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+# 隔離式 YOLOv8 邊緣電腦視覺代理容器 (與 LLM 推論進程完全隔離)
+RUN pip install --no-cache-dir fastapi uvicorn psutil
+COPY agents/docker/cv_worker.py /app/cv_worker.py
+
+EXPOSE 9110
+CMD ["uvicorn", "cv_worker:app", "--host", "0.0.0.0", "--port", "9110"]

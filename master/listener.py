@@ -37,6 +37,12 @@ from services.lan_scanner_service import LanScannerService
 from services.ups_service import UpsService
 from services.nas_file_service import NasFileService
 from services.compute_pool_service import ElasticComputePoolService
+from services.consent_ledger import ConsentLedger
+from services.mdns_registry import CapabilityRegistry
+from services.two_layer_ldp import TwoLayerLDPEngine
+from services.soft_gate_router import SoftGateRouter
+from services.drl_scheduler import DuelingDDQNScheduler
+from services.semantic_sketch_pipeline import SemanticSketchPipeline
 
 logger = logging.getLogger("RackMaster.Listener")
 
@@ -107,6 +113,12 @@ class RackListener:
         self.ups = UpsService(self.db, alert_service=self.alerts)
         self.nas_files = NasFileService(self.db)
         self.compute_pool = ElasticComputePoolService(self.db, self)
+        self.consent = ConsentLedger(self.db, audit_service=self.audit_2fa)
+        self.cap_registry = CapabilityRegistry()
+        self.ldp = TwoLayerLDPEngine()
+        self.soft_gate = SoftGateRouter(self.consent, self.ldp)
+        self.drl_scheduler = DuelingDDQNScheduler()
+        self.sketch_pipeline = SemanticSketchPipeline(self.consent, self.ldp, self.soft_gate, self.drl_scheduler)
 
         self._running = False
         self._tasks = []

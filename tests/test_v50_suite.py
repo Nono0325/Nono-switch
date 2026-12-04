@@ -52,8 +52,8 @@ def test_v50_full_suite():
         app = create_app(listener)
         client = TestClient(app)
 
-        # 版本 5.x 確認
-        assert client.get("/api/health").json()["version"].startswith("5.")
+        # 版本 5.x/6.x 確認
+        assert client.get("/api/health").json()["version"].startswith(("5.", "6."))
 
         # 建立管理員
         r = client.post("/api/setup/complete", json={"username": "boss", "password": "password123", "rack_name": "v5.0 Rack"})

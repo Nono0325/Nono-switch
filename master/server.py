@@ -28,6 +28,7 @@ from routers.firewall_news_router import create_firewall_news_router
 from routers.system_admin_router import create_system_admin_router
 from routers.v43_v50_router import create_v43_v50_router
 from routers.compute_pool_router import create_compute_pool_router
+from routers.v60_research_router import create_v60_research_router
 from core.licensing import LicenseManager
 from services.ssh_bridge import SSHWebBridge
 from services.homeassistant_service import HomeAssistantService
@@ -174,9 +175,9 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             await listener.stop()
 
     app = FastAPI(
-        title="Rack Master v5.1 | Elastic GPU Pool, Touch OS & Home Cloud",
-        description="極簡主義軟硬整合機架中控、彈性 RTX 算力池、AI 雙向總管、2.8 吋實體觸控介面與加密災難復原平台",
-        version="5.1.0",
+        title="Rack Master v6.0 | Decentralized Privacy-Aware DRL Edge AI Platform",
+        description="去中心化兩平面隱私授權、mDNS 能力註冊表、SLA 動作遮罩 Dueling DDQN 調度與雙層 LDP 語義草圖協同平台",
+        version="6.0.0",
         lifespan=lifespan,
     )
 
@@ -288,6 +289,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     app.include_router(create_system_admin_router(listener, _extract_client_ip))
     app.include_router(create_v43_v50_router(listener, _extract_client_ip))
     app.include_router(create_compute_pool_router(listener))
+    app.include_router(create_v60_research_router(listener, _extract_client_ip))
 
     # ==========================================================================
     # 1. 健康檢查、首次開機設定精靈 (Onboarding Wizard) 與登入驗證 API

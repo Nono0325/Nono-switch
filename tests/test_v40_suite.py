@@ -63,7 +63,7 @@ def test_v40_enterprise_suite():
 
         # 健康檢查版本 >= 4.0.0
         h = client.get("/api/health")
-        assert h.status_code == 200 and h.json()["version"].startswith(("4.", "5.")), f"預期版本 >= 4.0.0: {h.text}"
+        assert h.status_code == 200 and h.json()["version"].startswith(("4.", "5.", "6.")), f"預期版本 >= 4.0.0: {h.text}"
 
         # 初始化管理員帳號
         r = client.post("/api/setup/complete", json={

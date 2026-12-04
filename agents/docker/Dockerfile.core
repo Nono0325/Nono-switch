@@ -1,0 +1,8 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+RUN pip install --no-cache-dir psutil fastapi uvicorn zeroconf httpx
+COPY agents/universal/agent.py /app/agent.py
+
+EXPOSE 9100
+CMD ["python", "/app/agent.py"]
