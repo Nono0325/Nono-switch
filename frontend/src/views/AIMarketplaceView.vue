@@ -12,6 +12,8 @@
 
     <ElasticComputePoolCard @toast="(m, t) => $emit('toast', m, t)" />
 
+    <PrivacySchedulerCard @toast="(m, t) => $emit('toast', m, t)" />
+
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div v-for="app in aiData.catalog || []" :key="app.app_id"
         class="bg-rack-panel border border-rack-border rounded-2xl p-5 flex flex-col justify-between space-y-4">
@@ -100,6 +102,7 @@ import { ref, reactive, computed, onMounted } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import ElasticComputePoolCard from '../components/ElasticComputePoolCard.vue'
+import PrivacySchedulerCard from '../components/PrivacySchedulerCard.vue'
 
 const { t } = useI18n()
 

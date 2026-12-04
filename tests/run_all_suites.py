@@ -23,13 +23,14 @@ SUITES = [
     ("v4.0 Enterprise Suite (P0+P1+P2)", "tests/test_v40_suite.py"),
     ("v5.0 Security/UPS/LAN/NAS/TFT", "tests/test_v50_suite.py"),
     ("v5.1 Elastic PC Compute & TFT+", "tests/test_v51_elastic_compute.py"),
+    ("v6.0 Privacy-Aware DRL & LDP", "tests/test_v60_research_suite.py"),
 ]
 
 
 def main() -> int:
     t0 = time.time()
     print("=" * 74, flush=True)
-    print(f"  RACK MASTER v5.1 — UNIFIED VERIFICATION SUITE ({len(SUITES)} SUITES)", flush=True)
+    print(f"  RACK MASTER v6.0 — UNIFIED VERIFICATION SUITE ({len(SUITES)} SUITES)", flush=True)
     print("=" * 74, flush=True)
 
     summary = []

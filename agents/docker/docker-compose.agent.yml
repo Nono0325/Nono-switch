@@ -1,0 +1,52 @@
+# ==============================================================================
+#  Rack Master v6.0 - 去中心化隔離代理 Docker Compose 範本
+#  對應 3.1：將核心遙測/mDNS 代理、LLM 推論代理與 YOLOv8 CV 代理獨立容器封裝，
+#  以 cgroups / GPU 限額確保異質 AI 演算法互不干擾，並透過 host 網路發送 mDNS。
+# ==============================================================================
+services:
+  rack-agent-core:
+    build:
+      context: ../..
+      dockerfile: agents/docker/Dockerfile.core
+    container_name: rack-agent-core
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      - AGENT_PORT=9100
+      - BEACON_PORT=9102
+      - MDNS_SERVICE_TYPE=_rackai._tcp.local.
+    volumes:
+      - ~/.rack-agent-token:/root/.rack-agent-token
+      - ~/.rack-agent-compute.json:/root/.rack-agent-compute.json
+    mem_limit: 256m
+
+  rack-agent-cv-yolov8:
+    build:
+      context: ../..
+      dockerfile: agents/docker/Dockerfile.cv
+    container_name: rack-agent-cv-yolov8
+    network_mode: host
+    restart: unless-stopped
+    profiles: ["cv"]
+    environment:
+      - CV_PORT=9110
+      - YOLO_MODEL=yolov8n.pt
+    mem_limit: 1536m
+
+  rack-agent-llm-adapter:
+    image: ollama/ollama:latest
+    container_name: rack-agent-llm-adapter
+    network_mode: host
+    restart: unless-stopped
+    profiles: ["llm"]
+    environment:
+      - OLLAMA_HOST=0.0.0.0:11434
+      - OLLAMA_CONTEXT_LENGTH=8192
+      - OLLAMA_FLASH_ATTENTION=1
+      - OLLAMA_KV_CACHE_TYPE=q4_0
+      - OLLAMA_KEEP_ALIVE=5m
+    volumes:
+      - ollama_models:/root/.ollama
+
+volumes:
+  ollama_models:
