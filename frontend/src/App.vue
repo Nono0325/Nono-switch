@@ -3,7 +3,7 @@
     <!-- 載入中畫面 -->
     <div v-if="bootState === 'loading'" class="min-h-screen flex flex-col items-center justify-center gap-3">
       <div class="w-5 h-5 rounded-full border-2 border-zinc-500 border-t-transparent animate-spin"></div>
-      <div class="text-xs tracking-wide rm-text-muted">{{ $t('正在載入 Rack Master v5.0...') }}</div>
+      <div class="text-xs tracking-wide rm-text-muted">{{ $t('正在載入 Rack Master v6.0...') }}</div>
     </div>
 
     <!-- 首次開機設定精靈 -->
@@ -226,7 +226,7 @@
       <!-- 極簡法律與免責頁尾 -->
       <footer class="border-t border-rack-border bg-rack-dark/80 mt-6">
         <div class="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] rm-text-muted">
-          <span>{{ $t('Rack Master v5.0 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
+          <span>{{ $t('Rack Master v6.0 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
           <div class="flex items-center gap-3">
             <span v-if="legalStatus?.accepted" class="font-mono">{{ $t('已同意條款 v{version}', { version: legalStatus.version }) }}</span>
             <button @click="legalModalOpen = true" class="underline underline-offset-4 hover:rm-text transition">

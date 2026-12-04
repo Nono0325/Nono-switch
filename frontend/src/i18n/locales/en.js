@@ -907,8 +907,8 @@ export default {
   '重新整理日誌': 'Refresh Logs',
   '尚無系統日誌紀錄': 'No system log entries available',
   // v5.0 Enterprise Rack OS & 2.8" TFT
-  '正在載入 Rack Master v5.0...': 'Loading Rack Master v5.0...',
-  'Rack Master v5.0 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議': 'Rack Master v5.0 · MIT License · For research, simulation & authorized self-hosted hardware only — not investment advice',
+  '正在載入 Rack Master v6.0...': 'Loading Rack Master v6.0...',
+  'Rack Master v6.0 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議': 'Rack Master v6.0 · MIT License · For research, simulation & authorized self-hosted hardware only — not investment advice',
   'CPU / 記憶體': 'CPU / Memory',
   '拉取映像檔': 'Pull Image',
   '已完成拉取最新映像檔': 'Latest container image pulled',

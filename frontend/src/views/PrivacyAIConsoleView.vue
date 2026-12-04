@@ -264,7 +264,7 @@ const primaryPc = computed(() => (pool.value.elastic_pc_nodes || [])[0] || null)
 const samplePrompts = computed(() => [
   {
     label: t('含機密 IP/密碼診斷'),
-    model: 'qwen2.5:7b',
+    model: 'qwen2.5:14b',
     deadline: 10,
     text: t('請分析 192.168.50.105 機櫃異常，管理員 Nono 密碼 password=50915133，帳戶餘額 9982 USDT，提出三點安全改進建議。'),
   },
@@ -276,7 +276,7 @@ const samplePrompts = computed(() => [
   },
   {
     label: t('4s 嚴格 SLA 快問'),
-    model: 'qwen2.5:7b',
+    model: 'qwen2.5:14b',
     deadline: 4,
     text: t('用一句繁體中文說明為什麼邊緣 AI 需要本地差分隱私保護？'),
   },

@@ -907,8 +907,8 @@ export default {
   '重新整理日誌': 'ログを更新',
   '尚無系統日誌紀錄': 'システムログはありません',
   // v5.0 Enterprise Rack OS & 2.8" TFT
-  '正在載入 Rack Master v5.0...': 'Rack Master v5.0 を読み込み中...',
-  'Rack Master v5.0 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議': 'Rack Master v5.0 · MIT License · 研究・シミュレーション・自己所有機器管理専用であり、投資助言ではありません',
+  '正在載入 Rack Master v6.0...': 'Rack Master v6.0 を読み込み中...',
+  'Rack Master v6.0 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議': 'Rack Master v6.0 · MIT License · 研究・シミュレーション・自己所有機器管理専用であり、投資助言ではありません',
   'CPU / 記憶體': 'CPU / メモリ',
   '拉取映像檔': 'イメージ更新取得',
   '已完成拉取最新映像檔': '最新イメージを取得しました',
