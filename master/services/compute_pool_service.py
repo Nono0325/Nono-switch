@@ -203,6 +203,15 @@ class ElasticComputePoolService:
             try:
                 self.listener.cap_registry.sync_from_snapshot(snapshot or {}, ov)
                 caps = [c for c in self.listener.cap_registry.list_capabilities() if c.get("privacy_zone") == "lan_trusted" and c.get("online") and c.get("ollama_url")]
+                if requested_model and caps:
+                    req_m = requested_model.strip()
+                    exact_caps = [
+                        c for c in caps
+                        if req_m in (c.get("models_hot", []) + c.get("models_cold", []))
+                        or f"{req_m}:latest" in (c.get("models_hot", []) + c.get("models_cold", []))
+                    ]
+                    if exact_caps:
+                        caps = exact_caps
                 if caps:
                     dec = self.listener.drl_scheduler.select_node(
                         capabilities=caps,

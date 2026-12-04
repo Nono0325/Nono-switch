@@ -240,7 +240,7 @@ def create_compute_pool_router(listener) -> APIRouter:
                     headers={"Content-Type": request.headers.get("content-type", "application/json")},
                 )
                 upstream = await client.send(req_obj, stream=True)
-                if upstream.status_code >= 500 and idx + 1 < len(candidates):
+                if upstream.status_code in (404, 500, 502, 503) and idx + 1 < len(candidates):
                     await upstream.aclose()
                     await client.aclose()
                     continue

@@ -494,6 +494,7 @@ function selectDomain(domainId) {
 function navigateToTab(target) {
   const mapAlias = {
     overview: 'rack',
+    privacy_ai: 'privacy_ai',
     openwebui: 'openwebui',
     open_webui: 'openwebui',
     openclaw: 'openclaw',
