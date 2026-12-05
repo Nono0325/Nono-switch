@@ -970,7 +970,9 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 
     @app.post("/api/switch/{device_id}/port-labels")
     async def update_switch_port_labels(device_id: str, payload: dict, request: Request):
-        _require_role(request, "operator")
+        user = getattr(request.state, "user", None) or {}
+        if user.get("role", "admin") not in ("admin", "operator"):
+            raise HTTPException(status_code=403, detail="權限不足（需 operator 以上角色）")
         labels = listener.set_switch_port_labels(
             device_id=device_id,
             port=payload.get("port"),
@@ -979,8 +981,8 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         )
         listener.audit_2fa.record(
             action="switch_port_label",
-            actor=(getattr(request.state, "user", None) or {}).get("username", "admin"),
-            ip=_extract_ip(request),
+            actor=user.get("username", "admin"),
+            ip=request.client.host if request.client else "",
             target=f"{device_id}:P{payload.get('port', '*')}",
             detail=f"更新交換機端口裝置名稱 -> {payload.get('label') or '(清除/批次)'}",
         )
