@@ -84,18 +84,15 @@ try {
     $installedMode = "TaskScheduler"
     Write-Host "  ✓ 成功註冊 Windows 工作排程器: $taskName" -ForegroundColor Green
 } catch {
-    # 方式 2 (降級免權限模式): 原生 Windows Startup 捷徑 (.lnk，徹底杜絕 WScript UTF-8 BOM 報錯)
-    $lnkPath = Join-Path $startupFolder "RackMasterAgent.lnk"
-    $wsh = New-Object -ComObject WScript.Shell
-    $sc = $wsh.CreateShortcut($lnkPath)
-    $sc.TargetPath = $pythonwExe
-    $sc.Arguments = "`"$agentScript`""
-    $sc.WorkingDirectory = $agentDir
-    $sc.WindowStyle = 7
-    $sc.Description = "Rack Master Universal Elastic Compute Agent"
-    $sc.Save()
-    $installedMode = "StartupShortcut"
-    Write-Host "  ✓ 成功建立 Windows 原生開機自啟捷徑 (免管理員權限、零 VBS 報錯): $lnkPath" -ForegroundColor Green
+    # 方式 2 (降級免權限模式): 寫入 HKCU CurrentVersion\Run（與 Steam/Discord 相同之穩定開機自啟，避免 StartupFolder 被系統停用）
+    $runReg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
+    Set-ItemProperty -Path $runReg -Name "RackMasterAgent" -Value "`"$pythonwExe`" `"$agentScript`""
+    $runAppReg = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
+    if (Test-Path $runAppReg) {
+        Set-ItemProperty -Path $runAppReg -Name "RackMasterAgent" -Value ([byte[]](2,0,0,0,0,0,0,0,0,0,0,0))
+    }
+    $installedMode = "RegistryRun"
+    Write-Host "  ✓ 成功註冊 Windows 使用者開機自啟 (HKCU\...\Run，免管理員權限、零 VBS 報錯)" -ForegroundColor Green
 }
 
 # 設定本機彈性算力 Ollama 環境變數（供「併入運算節點」時自動對區網提供算力）

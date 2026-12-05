@@ -3,6 +3,7 @@
 # ==============================================================================
 
 import os
+import json
 import asyncio
 import logging
 import httpx
@@ -248,6 +249,13 @@ class RackListener:
 
     async def _build_enriched_snapshot(self) -> Dict[str, Any]:
         snapshot = await self.collector.collect_all()
+        # 注入各交換機端口自訂接入裝置名稱 (switch_port_labels:{id})
+        for nid, nd in (snapshot.get("nodes") or {}).items():
+            if nd.get("type") == "switch" and isinstance(nd.get("ports"), list):
+                labels = self.get_switch_port_labels(nid)
+                nd["port_labels"] = labels
+                for p in nd["ports"]:
+                    p["label"] = labels.get(str(p.get("port")), "")
         snapshot["night_mode"] = self.night_mode.get_status(snapshot.get("nodes"))
         snapshot["pending_devices"] = await self.registry.list_pending()
         snapshot["racks"] = self.db.list_racks()
@@ -277,6 +285,46 @@ class RackListener:
             snapshot["workloads"] = {"total_projects": 0, "running_projects": 0, "active_tasks": [], "by_node": {}}
             snapshot["compute_queue"] = {"busy": False, "queued_count": 0}
         return snapshot
+
+    def get_switch_port_labels(self, device_id: str) -> Dict[str, str]:
+        raw = self.db.get_meta(f"switch_port_labels:{device_id}")
+        if not raw:
+            return {}
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict):
+                return {str(k): str(v).strip() for k, v in obj.items() if str(v).strip()}
+        except Exception:
+            pass
+        return {}
+
+    def set_switch_port_labels(
+        self,
+        device_id: str,
+        port: Optional[Any] = None,
+        label: Optional[str] = None,
+        labels: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, str]:
+        cur = self.get_switch_port_labels(device_id)
+        if isinstance(labels, dict):
+            cur = {str(k): str(v).strip()[:40] for k, v in labels.items() if str(v).strip()}
+        elif port is not None:
+            pk = str(port).strip()
+            clean = str(label or "").strip()[:40]
+            if clean:
+                cur[pk] = clean
+            else:
+                cur.pop(pk, None)
+        self.db.set_meta(f"switch_port_labels:{device_id}", json.dumps(cur, ensure_ascii=False))
+        # 即時更新快取快照，無須等待下一輪輪詢
+        snap = self._latest_snapshot
+        if isinstance(snap, dict):
+            nd = (snap.get("nodes") or {}).get(device_id)
+            if isinstance(nd, dict) and isinstance(nd.get("ports"), list):
+                nd["port_labels"] = dict(cur)
+                for p in nd["ports"]:
+                    p["label"] = cur.get(str(p.get("port")), "")
+        return cur
 
     async def get_latest_snapshot(self) -> Dict[str, Any]:
         if self._latest_snapshot:

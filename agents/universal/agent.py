@@ -913,12 +913,17 @@ class UniversalHTTPHandler(http.server.BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    # Windows pythonw.exe 無主控台時 sys.stdout / sys.stderr 為 None，重定向避免 uvicorn isatty() 例外
+    if sys.stdout is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    if sys.stderr is None:
+        sys.stderr = open(os.devnull, "w", encoding="utf-8")
     # 若使用者設定「開機自動併入運算節點」，開機啟動 Agent 時自動拉起本機 Ollama 供區網使用
     if _COMPUTE_PREFS.get("compute_pool_enabled") and _COMPUTE_PREFS.get("auto_join_on_boot", True):
         threading.Thread(target=ensure_ollama_running, daemon=True).start()
     if HAS_FASTAPI:
         try:
-            uvicorn.run(app, host="0.0.0.0", port=PORT, reload=False)
+            uvicorn.run(app, host="0.0.0.0", port=PORT, reload=False, log_config=None)
             sys.exit(0)
         except Exception:
             pass

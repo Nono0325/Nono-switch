@@ -1105,5 +1105,16 @@ export default {
   '輸入人名、公司或機密專案代號...': 'Add name, company, or project codename...',
   '新增': 'Add',
   '已將「{term}」加入自訂機密詞庫': 'Added "{term}" to custom privacy glossary',
-  '雙層 LDP 外洩 / ASR 攻擊率': 'Two-Layer LDP Leak / ASR'
+  '雙層 LDP 外洩 / ASR 攻擊率': 'Two-Layer LDP Leak / ASR',
+  // Switch Port Custom Labels
+  '點擊設定此端口接入裝置名稱': 'Click to label connected device on this port',
+  '+ 標記裝置': '+ Label Device',
+  '設定 {sw} · P{port} 接入裝置名稱': 'Label Connected Device · {sw} P{port}',
+  '輸入接入裝置名稱（例如：ASUS 路由器、Pi 4 主控、Jetson Xavier）': 'Enter connected device name (e.g., ASUS Router, Pi 4 Master, Jetson Xavier)',
+  '儲存名稱': 'Save Label',
+  '儲存中...': 'Saving...',
+  '清除': 'Clear',
+  '快選機櫃設備：': 'Quick-fill rack device:',
+  '已設定 P{port} 接入裝置為「{label}」': 'Labeled P{port} as "{label}"',
+  '已清除 P{port} 裝置標記': 'Cleared label on P{port}'
 }

@@ -964,6 +964,28 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             },
         }
 
+    @app.get("/api/switch/{device_id}/port-labels")
+    async def get_switch_port_labels(device_id: str):
+        return {"device_id": device_id, "labels": listener.get_switch_port_labels(device_id)}
+
+    @app.post("/api/switch/{device_id}/port-labels")
+    async def update_switch_port_labels(device_id: str, payload: dict, request: Request):
+        _require_role(request, "operator")
+        labels = listener.set_switch_port_labels(
+            device_id=device_id,
+            port=payload.get("port"),
+            label=payload.get("label"),
+            labels=payload.get("labels"),
+        )
+        listener.audit_2fa.record(
+            action="switch_port_label",
+            actor=(getattr(request.state, "user", None) or {}).get("username", "admin"),
+            ip=_extract_ip(request),
+            target=f"{device_id}:P{payload.get('port', '*')}",
+            detail=f"更新交換機端口裝置名稱 -> {payload.get('label') or '(清除/批次)'}",
+        )
+        return {"ok": True, "device_id": device_id, "labels": labels}
+
     @app.post("/api/settings/device")
     async def add_or_update_device(payload: dict):
         device_id = (payload.get("id") or "").strip()

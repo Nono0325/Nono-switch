@@ -478,9 +478,14 @@
         </div>
 
         <div class="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2.5">
-          <div v-for="p in (sw.ports || [])" :key="p.port"
-            class="p-3 rounded-lg border text-center transition space-y-1.5"
-            :class="isPortUp(p) ? 'rm-inset border-emerald-500/40' : 'bg-rack-dark/40 border-rack-border opacity-55'">
+          <button type="button" v-for="p in (sw.ports || [])" :key="p.port"
+            @click="openPortEditor(sw, p)"
+            :title="$t('點擊設定此端口接入裝置名稱')"
+            class="p-3 rounded-lg border text-center transition space-y-1.5 cursor-pointer hover:border-sky-500/60"
+            :class="[
+              isPortUp(p) ? 'rm-inset border-emerald-500/40' : 'bg-rack-dark/40 border-rack-border opacity-65 hover:opacity-100',
+              editingPort?.swId === sw.id && editingPort?.port === p.port ? 'ring-1 ring-sky-400 border-sky-400' : ''
+            ]">
             <div class="flex items-center justify-between">
               <span class="text-[11px] font-mono font-medium rm-text-secondary">P{{ p.port }}</span>
               <span class="w-2 h-2 rounded-full" :class="isPortUp(p) ? (p.type?.includes('10G') ? 'bg-blue-500' : 'bg-emerald-500') : 'bg-zinc-600'"></span>
@@ -489,6 +494,43 @@
               {{ p.speed || (p.link ? 'Up' : 'Down') }}
             </div>
             <div class="text-[9px] font-mono rm-text-muted">{{ p.type?.includes('10G') ? '10G SFP+' : '2.5G RJ45' }}</div>
+            <div v-if="p.label" class="text-[10px] font-medium text-sky-400 truncate pt-0.5 border-t border-rack-border/50" :title="p.label">
+              {{ p.label }}
+            </div>
+            <div v-else class="text-[9px] rm-text-muted/70 truncate pt-0.5 border-t border-rack-border/30">
+              {{ $t('+ 標記裝置') }}
+            </div>
+          </button>
+        </div>
+
+        <!-- 點擊任一端口展開：自訂接入裝置名稱編輯列（支援一鍵點選機櫃既有節點） -->
+        <div v-if="editingPort && editingPort.swId === sw.id" class="rm-inset p-4 space-y-3 border border-sky-500/40">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="text-xs font-semibold rm-text">
+              {{ $t('設定 {sw} · P{port} 接入裝置名稱', { sw: sw.name, port: editingPort.port }) }}
+            </span>
+            <button type="button" @click="editingPort = null" class="text-[11px] rm-text-muted hover:rm-text">{{ $t('關閉') }}</button>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <input v-model="editingPort.label" @keyup.enter="savePortLabel"
+              class="flex-1 min-w-[200px] bg-rack-panel border border-rack-border rounded-lg px-3 py-1.5 text-xs rm-text outline-none focus:border-sky-400"
+              :placeholder="$t('輸入接入裝置名稱（例如：ASUS 路由器、Pi 4 主控、Jetson Xavier）')" />
+            <button type="button" @click="savePortLabel" :disabled="portSaving"
+              class="px-4 py-1.5 rounded-lg text-xs font-medium rm-btn-primary transition">
+              {{ portSaving ? $t('儲存中...') : $t('儲存名稱') }}
+            </button>
+            <button type="button" @click="clearPortLabel" :disabled="portSaving"
+              class="px-3 py-1.5 rounded-lg text-xs rm-btn-ghost border border-rack-border transition">
+              {{ $t('清除') }}
+            </button>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span class="rm-text-muted">{{ $t('快選機櫃設備：') }}</span>
+            <button type="button" v-for="chip in portQuickChips" :key="chip"
+              @click="editingPort.label = chip"
+              class="px-2 py-0.5 rounded-md border border-rack-border rm-btn-ghost hover:border-sky-400 transition">
+              {{ chip }}
+            </button>
           </div>
         </div>
       </div>
@@ -718,6 +760,47 @@ function shortNodeName(name) {
 
 function isPortUp(p) {
   return p.link === true || p.status === 'Up' || (p.speed && p.speed !== 'Down')
+}
+
+const editingPort = ref(null)
+const portSaving = ref(false)
+const portQuickChips = computed(() => {
+  const names = Object.values(props.nodes || {})
+    .filter(n => n.type !== 'switch')
+    .map(n => shortNodeName(n.name))
+    .filter(Boolean)
+  return [...new Set(names)]
+})
+
+function openPortEditor(sw, p) {
+  editingPort.value = { swId: sw.id, swName: sw.name, port: p.port, label: p.label || '' }
+}
+
+async function savePortLabel() {
+  if (!editingPort.value) return
+  portSaving.value = true
+  try {
+    const { swId, port, label } = editingPort.value
+    await apiFetch(`/api/switch/${swId}/port-labels`, {
+      method: 'POST',
+      body: { port, label: (label || '').trim() },
+    })
+    emit('toast', (label || '').trim()
+      ? t('已設定 P{port} 接入裝置為「{label}」', { port, label: label.trim() })
+      : t('已清除 P{port} 裝置標記', { port }))
+    editingPort.value = null
+    emit('refresh')
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    portSaving.value = false
+  }
+}
+
+async function clearPortLabel() {
+  if (!editingPort.value) return
+  editingPort.value.label = ''
+  await savePortLabel()
 }
 
 function activeSwitchPorts(sw) {
