@@ -11,6 +11,8 @@ htmlcov/
 # Environments
 .env
 .venv
+.sd_venv/
+agents/universal/.sd_venv/
 env/
 venv/
 ENV/

@@ -368,13 +368,13 @@ class CreativeStudioService:
         full_en = f"{visual_en or prompt_zh}, {suffix}".strip(", ")
         sd_seed = seed if seed is not None else random.randint(1, 999999)
 
-        # 1. 本地 Stable Diffusion WebUI (例如 RTX 4070 :7860)
+        # 1. 本地 Stable Diffusion / RTX 4070 SDXL-Turbo Worker (例如 192.168.50.59:7860)
         if cfg.get("sd_webui_url"):
             try:
-                async with httpx.AsyncClient(timeout=60.0) as client:
+                async with httpx.AsyncClient(timeout=90.0) as client:
                     r = await client.post(
                         f"{cfg['sd_webui_url']}/sdapi/v1/txt2img",
-                        json={"prompt": full_en, "width": min(1024, width), "height": min(1024, height), "steps": 22, "seed": sd_seed},
+                        json={"prompt": full_en, "width": min(1280, width), "height": min(1280, height), "steps": 4, "seed": sd_seed},
                     )
                     if r.status_code == 200 and r.json().get("images"):
                         import base64
@@ -382,9 +382,9 @@ class CreativeStudioService:
                         im = Image.open(io.BytesIO(raw)).convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
                         out = io.BytesIO()
                         im.save(out, format="PNG")
-                        return out.getvalue(), "local_sd_webui"
+                        return out.getvalue(), "local_rtx4070_sdxl_turbo"
             except Exception as e:
-                logger.debug("Local SD WebUI failed: %s", e)
+                logger.warning("Local SD Worker failed (%s): %s", cfg.get("sd_webui_url"), e)
 
         # 2. 雲端 OpenAI 相容繪圖 API
         if cfg.get("image_api_base") and cfg.get("image_api_key"):
