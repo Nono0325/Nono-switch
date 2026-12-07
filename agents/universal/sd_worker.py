@@ -363,7 +363,8 @@ def txt2img(req: Txt2ImgRequest):
             out = pipe(**call_kwargs)
         img: Image.Image = out.images[0].convert("RGB")
         if req.width > 0 and req.height > 0 and (img.width != req.width or img.height != req.height):
-            img = img.resize((min(1536, req.width), min(1536, req.height)), Image.Resampling.LANCZOS)
+            lanczos = getattr(getattr(Image, "Resampling", Image), "LANCZOS", Image.BICUBIC)
+            img = img.resize((min(1536, req.width), min(1536, req.height)), lanczos)
         _last_used_ts = time.time()
         _total_generated += 1
 
