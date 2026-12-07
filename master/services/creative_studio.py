@@ -438,18 +438,32 @@ class CreativeStudioService:
     async def _call_llm(self, system_prompt: str, user_prompt: str, max_tokens: int = 900) -> Tuple[str, str]:
         await self._release_local_sd_vram()
         backends: List[Tuple[str, str]] = []
+        seen_urls = set()
         if self.listener and getattr(self.listener, "compute_pool", None):
             try:
                 snap = await self.listener.get_latest_snapshot()
                 ov = self.listener.compute_pool.get_pool_overview(snapshot=snap)
                 for b in ov.get("active_backends") or []:
+                    u = (b.get("ollama_url") or b.get("url") or "").strip().rstrip("/")
+                    if not u:
+                        continue
                     models = b.get("models") or []
                     chosen_m = next((m for m in ("qwen2.5:14b", "qwen2.5:7b", "qwen2.5-coder:7b", "qwen2.5:1.5b") if m in models), models[0] if models else "qwen2.5:7b")
-                    backends.append((b["ollama_url"], chosen_m))
+                    backends.append((u, chosen_m))
+                    seen_urls.add(u)
             except Exception:
                 pass
-        if not backends:
-            backends.append(("http://192.168.50.253:11435", "qwen2.5:7b"))
+        # 補齊主力 RTX 4070 與常駐 AGX Xavier Ollama 備援（避免 snapshot 尚未刷新時只試單一節點）
+        for fb_url, fb_models in (
+            ("http://192.168.50.59:11434", ("qwen2.5:14b",)),
+            ("http://192.168.50.253:11435", ("qwen2.5:7b", "qwen2.5:1.5b")),
+        ):
+            if fb_url not in seen_urls:
+                for fm in fb_models:
+                    backends.append((fb_url, fm))
+                seen_urls.add(fb_url)
+            elif fb_url == "http://192.168.50.253:11435":
+                backends.append((fb_url, "qwen2.5:1.5b"))
 
         full_prompt = f"{system_prompt}\n\n使用者需求：{user_prompt}"
         for base_url, model in backends:
@@ -464,7 +478,7 @@ class CreativeStudioService:
                         if txt:
                             return txt, f"ollama:{model}"
             except Exception as e:
-                logger.debug("Creative LLM backend %s failed: %s", base_url, e)
+                logger.debug("Creative LLM backend %s (%s) failed: %s", base_url, model, e)
 
         return "", "offline_template"
 
@@ -502,6 +516,7 @@ class CreativeStudioService:
                         json={
                             "prompt": full_en,
                             "negative_prompt": neg_prompt,
+                            "model_preset": preset,
                             "model": preset,
                             "style": style,
                             "width": min(1280, width),

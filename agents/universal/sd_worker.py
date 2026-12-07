@@ -170,7 +170,10 @@ def _ensure_pipe_locked(preset_key: str):
     if dtype == torch.float16:
         kwargs["variant"] = "fp16"
 
-    pipe = StableDiffusionXLPipeline.from_pretrained(spec["repo"], **kwargs)
+    try:
+        pipe = StableDiffusionXLPipeline.from_pretrained(spec["repo"], local_files_only=True, **kwargs)
+    except Exception:
+        pipe = StableDiffusionXLPipeline.from_pretrained(spec["repo"], **kwargs)
 
     if spec.get("scheduler") == "dpm_sde_karras":
         try:
@@ -217,6 +220,7 @@ class Txt2ImgRequest(BaseModel):
     cfg_scale: Optional[float] = None
     seed: Optional[int] = None
     model_preset: Optional[str] = None
+    model: Optional[str] = None
 
 
 def _pick_native_size(spec: Dict[str, Any], req_w: int, req_h: int):
@@ -261,7 +265,7 @@ def txt2img(req: Txt2ImgRequest):
         raise HTTPException(status_code=400, detail="prompt required")
 
     t0 = time.time()
-    preset_key = _resolve_preset(req.model_preset)
+    preset_key = _resolve_preset(req.model_preset or req.model)
     spec = MODEL_PRESETS[preset_key]
     gen_w, gen_h = _pick_native_size(spec, req.width, req.height)
     steps = int(req.steps) if (req.steps and 1 <= int(req.steps) <= 30) else int(spec["steps"])
