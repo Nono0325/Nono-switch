@@ -1,11 +1,15 @@
 # ==============================================================================
 #  Rack Master v6.3 - 跨平台高畫質本地無浮水印 AI 繪圖引擎 (RTX 4070 + Jetson AGX Xavier)
-#  支援多模型自動熱切換、原生 1024px 高解析度、DPM++ SDE Karras 與負面提示詞 (Negative Prompt)：
+#  支援硬體分級自動選模、多模型熱切換與負面提示詞 (Negative Prompt)：
+#  [RTX 4070 / 獨立顯卡模式 (SD_LOW_MEM=0, 原生 1024px SDXL)]
 #    - realvis_v5     : SG161222/RealVisXL_V5.0_Lightning (寫實人像/攝影旗艦, 6步, CFG 2.0)
 #    - dreamshaper_xl : Lykon/dreamshaper-xl-v2-turbo     (動漫/漫畫/賽博龐克旗艦, 7步, CFG 2.0)
 #    - sdxl_turbo     : stabilityai/sdxl-turbo            (極速草圖模式, 4步, CFG 0.0)
+#  [Jetson AGX Xavier 16GB 統一記憶體安全模式 (SD_LOW_MEM=1, 峰值 <3.5GB, 零 OOM)]
+#    - realvis_v5     : SG161222/Realistic_Vision_V5.1_noVAE (寫實人像旗艦 2GB FP16, 18步 DPM++ 2M Karras)
+#    - dreamshaper_xl : Lykon/dreamshaper-8                  (動漫插畫旗艦 2GB FP16, 18步 DPM++ 2M Karras)
+#    - sdxl_turbo     : stabilityai/sd-turbo                 (極速模式 1.7GB FP16, 4步)
 #  特性：
-#    - 自動偵測 Windows RTX 4070 / Linux ARM64 Jetson AGX Xavier (16GB Unified RAM)
 #    - 智慧顯存協調：出圖前向本機 Ollama 借出顯存；完圖／閒置自動直接釋放 CUDA 參照 (無死鎖)
 # ==============================================================================
 
@@ -40,38 +44,85 @@ IDLE_UNLOAD_SECS = int(os.environ.get("SD_IDLE_UNLOAD_SECS", "60"))
 OLLAMA_LOCAL = os.environ.get("OLLAMA_LOCAL_URL", "http://127.0.0.1:11435" if IS_ARM64 else "http://127.0.0.1:11434")
 DEFAULT_PRESET = os.environ.get("SD_DEFAULT_PRESET", "realvis_v5")
 
-MODEL_PRESETS: Dict[str, Dict[str, Any]] = {
-    "realvis_v5": {
-        "repo": "SG161222/RealVisXL_V5.0_Lightning",
-        "label": "RealVisXL V5.0 Lightning (寫實人像旗艦)",
-        "steps": 6,
-        "cfg": 2.0,
-        "scheduler": "dpm_sde_karras",
-        "native_sq": (896, 896) if LOW_MEM_MODE else (1024, 1024),
-        "native_land": (1024, 640) if LOW_MEM_MODE else (1152, 768),
-        "native_port": (640, 1024) if LOW_MEM_MODE else (768, 1152),
-    },
-    "dreamshaper_xl": {
-        "repo": "Lykon/dreamshaper-xl-v2-turbo",
-        "label": "DreamShaper XL v2 Turbo (動漫插畫旗艦)",
-        "steps": 7,
-        "cfg": 2.0,
-        "scheduler": "dpm_sde_karras",
-        "native_sq": (896, 896) if LOW_MEM_MODE else (1024, 1024),
-        "native_land": (1024, 640) if LOW_MEM_MODE else (1152, 768),
-        "native_port": (640, 1024) if LOW_MEM_MODE else (768, 1152),
-    },
-    "sdxl_turbo": {
-        "repo": "stabilityai/sdxl-turbo",
-        "label": "SDXL-Turbo (極速模式)",
-        "steps": 4,
-        "cfg": 0.0,
-        "scheduler": "default",
-        "native_sq": (512, 512),
-        "native_land": (768, 512),
-        "native_port": (512, 768),
-    },
-}
+MODEL_PRESETS: Dict[str, Dict[str, Any]] = (
+    {
+        "realvis_v5": {
+            "repo": "SG161222/Realistic_Vision_V5.1_noVAE",
+            "pipe_type": "sd15",
+            "variant": None,
+            "label": "Realistic Vision V5.1 (Jetson 寫實人像 2GB)",
+            "steps": 18,
+            "cfg": 6.5,
+            "scheduler": "dpm_2m_karras",
+            "native_sq": (576, 576),
+            "native_land": (640, 448),
+            "native_port": (448, 640),
+        },
+        "dreamshaper_xl": {
+            "repo": "Lykon/dreamshaper-8",
+            "pipe_type": "sd15",
+            "variant": "fp16",
+            "label": "DreamShaper 8 (Jetson 動漫插畫 2GB)",
+            "steps": 18,
+            "cfg": 6.5,
+            "scheduler": "dpm_2m_karras",
+            "native_sq": (576, 576),
+            "native_land": (640, 448),
+            "native_port": (448, 640),
+        },
+        "sdxl_turbo": {
+            "repo": "stabilityai/sd-turbo",
+            "pipe_type": "sd15",
+            "variant": "fp16",
+            "label": "SD-Turbo (Jetson 極速模式 1.7GB)",
+            "steps": 4,
+            "cfg": 0.0,
+            "scheduler": "default",
+            "native_sq": (512, 512),
+            "native_land": (640, 448),
+            "native_port": (448, 640),
+        },
+    }
+    if LOW_MEM_MODE
+    else {
+        "realvis_v5": {
+            "repo": "SG161222/RealVisXL_V5.0_Lightning",
+            "pipe_type": "sdxl",
+            "variant": "fp16",
+            "label": "RealVisXL V5.0 Lightning (寫實人像旗艦)",
+            "steps": 6,
+            "cfg": 2.0,
+            "scheduler": "dpm_sde_karras",
+            "native_sq": (1024, 1024),
+            "native_land": (1152, 768),
+            "native_port": (768, 1152),
+        },
+        "dreamshaper_xl": {
+            "repo": "Lykon/dreamshaper-xl-v2-turbo",
+            "pipe_type": "sdxl",
+            "variant": "fp16",
+            "label": "DreamShaper XL v2 Turbo (動漫插畫旗艦)",
+            "steps": 7,
+            "cfg": 2.0,
+            "scheduler": "dpm_sde_karras",
+            "native_sq": (1024, 1024),
+            "native_land": (1152, 768),
+            "native_port": (768, 1152),
+        },
+        "sdxl_turbo": {
+            "repo": "stabilityai/sdxl-turbo",
+            "pipe_type": "sdxl",
+            "variant": "fp16",
+            "label": "SDXL-Turbo (極速模式)",
+            "steps": 4,
+            "cfg": 0.0,
+            "scheduler": "default",
+            "native_sq": (512, 512),
+            "native_land": (768, 512),
+            "native_port": (512, 768),
+        },
+    }
+)
 
 DEFAULT_NEGATIVE_PROMPT = (
     "lowres, worst quality, low quality, bad anatomy, bad hands, extra fingers, missing fingers, "
@@ -98,8 +149,9 @@ def _free_vram_mb() -> int:
 
 
 def _ask_ollama_yield_vram():
-    """若顯存不足以載入 SDXL (~6.8GB)，通知本機 Ollama 暫時釋放顯存"""
-    if _free_vram_mb() >= 7200:
+    """若顯存不足，通知本機 Ollama 暫時釋放顯存"""
+    min_free = 4200 if LOW_MEM_MODE else 7200
+    if _free_vram_mb() >= min_free:
         return
     try:
         req = urllib.request.Request(f"{OLLAMA_LOCAL}/api/ps", method="GET")
@@ -161,19 +213,28 @@ def _ensure_pipe_locked(preset_key: str):
     if _pipe is not None:
         _unload_pipe_locked()
 
-    from diffusers import StableDiffusionXLPipeline, DPMSolverSinglestepScheduler
+    from diffusers import (
+        StableDiffusionPipeline,
+        StableDiffusionXLPipeline,
+        DPMSolverSinglestepScheduler,
+        DPMSolverMultistepScheduler,
+    )
 
     spec = MODEL_PRESETS[preset_key]
     _ask_ollama_yield_vram()
     dtype = torch.float16 if torch.cuda.is_available() else torch.float32
-    kwargs: Dict[str, Any] = {"torch_dtype": dtype, "use_safetensors": True}
-    if dtype == torch.float16:
-        kwargs["variant"] = "fp16"
+    kwargs: Dict[str, Any] = {"torch_dtype": dtype, "use_safetensors": True, "low_cpu_mem_usage": True}
+    if dtype == torch.float16 and spec.get("variant"):
+        kwargs["variant"] = spec["variant"]
+    if spec.get("pipe_type") == "sd15":
+        kwargs["safety_checker"] = None
+        kwargs["requires_safety_checker"] = False
 
+    pipe_cls = StableDiffusionPipeline if spec.get("pipe_type") == "sd15" else StableDiffusionXLPipeline
     try:
-        pipe = StableDiffusionXLPipeline.from_pretrained(spec["repo"], local_files_only=True, **kwargs)
+        pipe = pipe_cls.from_pretrained(spec["repo"], local_files_only=True, **kwargs)
     except Exception:
-        pipe = StableDiffusionXLPipeline.from_pretrained(spec["repo"], **kwargs)
+        pipe = pipe_cls.from_pretrained(spec["repo"], **kwargs)
 
     if spec.get("scheduler") == "dpm_sde_karras":
         try:
@@ -183,16 +244,27 @@ def _ensure_pipe_locked(preset_key: str):
             )
         except Exception:
             pass
+    elif spec.get("scheduler") == "dpm_2m_karras":
+        try:
+            pipe.scheduler = DPMSolverMultistepScheduler.from_config(
+                pipe.scheduler.config,
+                use_karras_sigmas=True,
+            )
+        except Exception:
+            pass
 
     if torch.cuda.is_available():
-        pipe.to("cuda")
         try:
+            pipe.to("cuda")
             pipe.enable_vae_slicing()
             if LOW_MEM_MODE:
                 pipe.enable_attention_slicing("auto")
                 pipe.enable_vae_tiling()
         except Exception:
-            pass
+            del pipe
+            gc.collect()
+            torch.cuda.empty_cache()
+            raise
 
     _pipe = pipe
     _loaded_preset = preset_key
