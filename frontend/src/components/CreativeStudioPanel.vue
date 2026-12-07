@@ -11,13 +11,13 @@
           </p>
         </div>
         <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+          <span v-for="sn in sdNodes" :key="sn.url" class="px-2 py-1 rounded-md border"
+            :class="sn.online ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10' : 'border-rack-border rm-text-muted'">
+            {{ sn.label }}: {{ sn.online ? $t('生圖就緒') : $t('待命') }}
+          </span>
           <span class="px-2 py-1 rounded-md border"
             :class="caps.ffmpeg ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10' : 'border-amber-500/40 text-amber-400'">
             ffmpeg: {{ caps.ffmpeg ? 'OK' : 'N/A' }}
-          </span>
-          <span class="px-2 py-1 rounded-md border"
-            :class="caps.edge_tts ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10' : 'border-amber-500/40 text-amber-400'">
-            Neural TTS: {{ caps.edge_tts ? 'OK' : 'Offline' }}
           </span>
           <button @click="showEngineCfg = !showEngineCfg" class="px-3 py-1 rounded-lg rm-btn-ghost border border-rack-border font-sans">
             {{ $t('繪圖與語音引擎設定') }} {{ showEngineCfg ? '▲' : '▼' }}
@@ -25,12 +25,17 @@
         </div>
       </div>
 
-      <!-- 選配外掛引擎設定（本機 RTX 4070 SD WebUI / 雲端 Image API / 免費 Flux） -->
+      <!-- 選配外掛引擎設定（RTX 4070 主力 + AGX Xavier 24/7 備援 + 選配雲端 API） -->
       <div v-if="showEngineCfg" class="rm-inset p-4 space-y-3 text-xs">
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <label class="space-y-1">
-            <span class="rm-text-muted">{{ $t('本地 SD WebUI 位址（選填）') }}</span>
+            <span class="rm-text-muted">{{ $t('主力生圖節點 (RTX 4070)') }}</span>
             <input v-model="cfgForm.sd_webui_url" placeholder="http://192.168.50.59:7860"
+              class="w-full bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 font-mono rm-text outline-none" />
+          </label>
+          <label class="space-y-1">
+            <span class="rm-text-muted">{{ $t('常駐備援節點 (AGX Xavier)') }}</span>
+            <input v-model="cfgForm.sd_fallback_url" placeholder="http://192.168.50.253:7860"
               class="w-full bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 font-mono rm-text outline-none" />
           </label>
           <label class="space-y-1">
@@ -76,6 +81,13 @@
           <span class="rm-text-muted">{{ $t('視覺畫風') }}</span>
           <select v-model="form.style" class="w-full rm-inset px-3 py-2 rm-text outline-none">
             <option v-for="s in styles" :key="s.id" :value="s.id">{{ $td(s.name) }}</option>
+          </select>
+        </label>
+
+        <label v-if="['comic', 'image', 'video'].includes(form.kind)" class="space-y-1">
+          <span class="rm-text-muted">{{ $t('本地高畫質生圖模型') }}</span>
+          <select v-model="form.sd_model" class="w-full rm-inset px-3 py-2 rm-text outline-none">
+            <option v-for="m in sdModels" :key="m.id" :value="m.id">{{ $td(m.name) }}</option>
           </select>
         </label>
 
@@ -303,6 +315,8 @@ const emit = defineEmits(['toast'])
 const busy = ref(false)
 const showEngineCfg = ref(false)
 const caps = ref({ ffmpeg: true, edge_tts: true, cjk_font: true, pillow: true })
+const sdNodes = ref([])
+const sdModels = ref([])
 const styles = ref([])
 const voices = ref([])
 const jobs = ref([])
@@ -311,10 +325,11 @@ let pollTimer = null
 
 const cfgForm = reactive({
   sd_webui_url: '',
+  sd_fallback_url: 'http://192.168.50.253:7860',
   image_api_base: '',
   image_model: 'dall-e-3',
   image_api_key: '',
-  allow_free_pollinations: true,
+  allow_free_pollinations: false,
   default_voice: 'zh-TW-HsiaoChenNeural',
 })
 
@@ -322,6 +337,7 @@ const form = reactive({
   kind: 'comic',
   prompt: '',
   style: 'anime',
+  sd_model: 'auto',
   aspect: '16:9',
   voice: 'zh-TW-HsiaoChenNeural',
   rate: '+0%',
@@ -366,14 +382,17 @@ async function loadOverview() {
   try {
     const res = await apiFetch('/api/creative/overview')
     caps.value = res.capabilities || caps.value
+    sdNodes.value = res.sd_nodes || []
+    sdModels.value = res.sd_models || []
     styles.value = res.styles || []
     voices.value = res.voices || []
     jobs.value = res.jobs || []
     if (res.config) {
       cfgForm.sd_webui_url = res.config.sd_webui_url || ''
+      cfgForm.sd_fallback_url = res.config.sd_fallback_url || 'http://192.168.50.253:7860'
       cfgForm.image_api_base = res.config.image_api_base || ''
       cfgForm.image_model = res.config.image_model || 'dall-e-3'
-      cfgForm.allow_free_pollinations = res.config.allow_free_pollinations !== false
+      cfgForm.allow_free_pollinations = Boolean(res.config.allow_free_pollinations)
       cfgForm.default_voice = res.config.default_voice || 'zh-TW-HsiaoChenNeural'
     }
     if (activeJob.value) {

@@ -1,24 +1,26 @@
 # ==============================================================================
-#  Rack Master v6.2 - RTX 4070 100% 本地無浮水印 AI 繪圖引擎 (SDXL-Turbo Worker)
+#  Rack Master v6.3 - 跨平台高畫質本地無浮水印 AI 繪圖引擎 (RTX 4070 + Jetson AGX Xavier)
+#  支援多模型自動熱切換、原生 1024px 高解析度、DPM++ SDE Karras 與負面提示詞 (Negative Prompt)：
+#    - realvis_v5     : SG161222/RealVisXL_V5.0_Lightning (寫實人像/攝影旗艦, 6步, CFG 2.0)
+#    - dreamshaper_xl : Lykon/dreamshaper-xl-v2-turbo     (動漫/漫畫/賽博龐克旗艦, 7步, CFG 2.0)
+#    - sdxl_turbo     : stabilityai/sdxl-turbo            (極速草圖模式, 4步, CFG 0.0)
 #  特性：
-#    - 100% 本地開源 SDXL-Turbo (fp16)，零浮水印、零外洩、不限次數、單張 ~1.2s
-#    - 相容 Automatic1111 POST /sdapi/v1/txt2img 介面，Pi 4 創作工廠原生直連
-#    - 智慧顯存協調：出圖前若顯存不足自動向本機 Ollama 借出顯存；閒置 60s 自動釋放回 0MB
-#    - 支援 Windows pythonw.exe 無黑窗背景常駐與開機自啟
+#    - 自動偵測 Windows RTX 4070 / Linux ARM64 Jetson AGX Xavier (16GB Unified RAM)
+#    - 智慧顯存協調：出圖前向本機 Ollama 借出顯存；完圖／閒置自動直接釋放 CUDA 參照 (無死鎖)
 # ==============================================================================
 
 import io
 import os
 import gc
 import sys
+import json
 import time
 import base64
+import platform
 import threading
 import urllib.request
-import json
-from typing import Optional
+from typing import Optional, Dict, Any
 
-# Windows pythonw.exe 無主控台保護
 if sys.stdout is None:
     sys.stdout = open(os.devnull, "w", encoding="utf-8")
 if sys.stderr is None:
@@ -30,15 +32,57 @@ from PIL import Image
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
-MODEL_ID = os.environ.get("SD_MODEL_ID", "stabilityai/sdxl-turbo")
+IS_ARM64 = platform.machine().lower() in ("aarch64", "arm64")
+LOW_MEM_MODE = os.environ.get("SD_LOW_MEM", "1" if IS_ARM64 else "0") == "1"
+
 PORT = int(os.environ.get("SD_WORKER_PORT", "7860"))
 IDLE_UNLOAD_SECS = int(os.environ.get("SD_IDLE_UNLOAD_SECS", "60"))
-OLLAMA_LOCAL = os.environ.get("OLLAMA_LOCAL_URL", "http://127.0.0.1:11434")
+OLLAMA_LOCAL = os.environ.get("OLLAMA_LOCAL_URL", "http://127.0.0.1:11435" if IS_ARM64 else "http://127.0.0.1:11434")
+DEFAULT_PRESET = os.environ.get("SD_DEFAULT_PRESET", "realvis_v5")
 
-app = FastAPI(title="Rack Master Local SDXL-Turbo Worker", version="6.2.0")
+MODEL_PRESETS: Dict[str, Dict[str, Any]] = {
+    "realvis_v5": {
+        "repo": "SG161222/RealVisXL_V5.0_Lightning",
+        "label": "RealVisXL V5.0 Lightning (寫實人像旗艦)",
+        "steps": 6,
+        "cfg": 2.0,
+        "scheduler": "dpm_sde_karras",
+        "native_sq": (896, 896) if LOW_MEM_MODE else (1024, 1024),
+        "native_land": (1024, 640) if LOW_MEM_MODE else (1152, 768),
+        "native_port": (640, 1024) if LOW_MEM_MODE else (768, 1152),
+    },
+    "dreamshaper_xl": {
+        "repo": "Lykon/dreamshaper-xl-v2-turbo",
+        "label": "DreamShaper XL v2 Turbo (動漫插畫旗艦)",
+        "steps": 7,
+        "cfg": 2.0,
+        "scheduler": "dpm_sde_karras",
+        "native_sq": (896, 896) if LOW_MEM_MODE else (1024, 1024),
+        "native_land": (1024, 640) if LOW_MEM_MODE else (1152, 768),
+        "native_port": (640, 1024) if LOW_MEM_MODE else (768, 1152),
+    },
+    "sdxl_turbo": {
+        "repo": "stabilityai/sdxl-turbo",
+        "label": "SDXL-Turbo (極速模式)",
+        "steps": 4,
+        "cfg": 0.0,
+        "scheduler": "default",
+        "native_sq": (512, 512),
+        "native_land": (768, 512),
+        "native_port": (512, 768),
+    },
+}
+
+DEFAULT_NEGATIVE_PROMPT = (
+    "lowres, worst quality, low quality, bad anatomy, bad hands, extra fingers, missing fingers, "
+    "deformed face, distorted eyes, ugly, blurry, plastic skin, doll-like, watermark, text, logo, signature, cropped"
+)
+
+app = FastAPI(title="Rack Master HD Local SDXL Worker", version="6.3.0")
 
 _lock = threading.Lock()
 _pipe = None
+_loaded_preset = ""
 _last_used_ts = 0.0
 _total_generated = 0
 
@@ -46,13 +90,16 @@ _total_generated = 0
 def _free_vram_mb() -> int:
     if not torch.cuda.is_available():
         return 0
-    free_b, _ = torch.cuda.mem_get_info()
-    return int(free_b // (1024 * 1024))
+    try:
+        free_b, _ = torch.cuda.mem_get_info()
+        return int(free_b // (1024 * 1024))
+    except Exception:
+        return 0
 
 
 def _ask_ollama_yield_vram():
-    """若目前顯存不足以載入 SDXL-Turbo (~6.5GB)，先禮貌通知本機 Ollama 暫時釋放顯存"""
-    if _free_vram_mb() >= 6800:
+    """若顯存不足以載入 SDXL (~6.8GB)，通知本機 Ollama 暫時釋放顯存"""
+    if _free_vram_mb() >= 7200:
         return
     try:
         req = urllib.request.Request(f"{OLLAMA_LOCAL}/api/ps", method="GET")
@@ -74,7 +121,7 @@ def _ask_ollama_yield_vram():
                     pass
             except Exception:
                 pass
-        time.sleep(0.6)
+        time.sleep(0.8)
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
     except Exception:
@@ -82,10 +129,11 @@ def _ask_ollama_yield_vram():
 
 
 def _unload_pipe_locked():
-    global _pipe
+    global _pipe, _loaded_preset
     if _pipe is not None:
         ref = _pipe
         _pipe = None
+        _loaded_preset = ""
         del ref
         gc.collect()
         if torch.cuda.is_available():
@@ -96,29 +144,55 @@ def _unload_pipe_locked():
                 pass
 
 
-def _ensure_pipe_locked():
-    global _pipe, _last_used_ts
-    if _pipe is not None:
+def _resolve_preset(preset_req: Optional[str]) -> str:
+    p = (preset_req or "").strip().lower()
+    if p in MODEL_PRESETS:
+        return p
+    return DEFAULT_PRESET if DEFAULT_PRESET in MODEL_PRESETS else "realvis_v5"
+
+
+def _ensure_pipe_locked(preset_key: str):
+    global _pipe, _loaded_preset, _last_used_ts
+    if _pipe is not None and _loaded_preset == preset_key:
         _last_used_ts = time.time()
         return _pipe
 
-    from diffusers import AutoPipelineForText2Image
+    # 切換模型前先徹底釋放舊模型 CUDA 記憶體
+    if _pipe is not None:
+        _unload_pipe_locked()
 
+    from diffusers import StableDiffusionXLPipeline, DPMSolverSinglestepScheduler
+
+    spec = MODEL_PRESETS[preset_key]
     _ask_ollama_yield_vram()
     dtype = torch.float16 if torch.cuda.is_available() else torch.float32
-    pipe = AutoPipelineForText2Image.from_pretrained(
-        MODEL_ID,
-        torch_dtype=dtype,
-        variant="fp16" if dtype == torch.float16 else None,
-        use_safetensors=True,
-    )
+    kwargs: Dict[str, Any] = {"torch_dtype": dtype, "use_safetensors": True}
+    if dtype == torch.float16:
+        kwargs["variant"] = "fp16"
+
+    pipe = StableDiffusionXLPipeline.from_pretrained(spec["repo"], **kwargs)
+
+    if spec.get("scheduler") == "dpm_sde_karras":
+        try:
+            pipe.scheduler = DPMSolverSinglestepScheduler.from_config(
+                pipe.scheduler.config,
+                use_karras_sigmas=True,
+            )
+        except Exception:
+            pass
+
     if torch.cuda.is_available():
         pipe.to("cuda")
         try:
             pipe.enable_vae_slicing()
+            if LOW_MEM_MODE:
+                pipe.enable_attention_slicing("auto")
+                pipe.enable_vae_tiling()
         except Exception:
             pass
+
     _pipe = pipe
+    _loaded_preset = preset_key
     _last_used_ts = time.time()
     return _pipe
 
@@ -139,25 +213,31 @@ class Txt2ImgRequest(BaseModel):
     negative_prompt: str = ""
     width: int = 1024
     height: int = 1024
-    steps: int = 4
+    steps: Optional[int] = None
+    cfg_scale: Optional[float] = None
     seed: Optional[int] = None
+    model_preset: Optional[str] = None
 
 
-def _pick_turbo_native_size(req_w: int, req_h: int):
-    """SDXL-Turbo 最佳原生出圖比例（避免多頭畸變並保持 1.2s 極速），再高品質等比放大"""
+def _pick_native_size(spec: Dict[str, Any], req_w: int, req_h: int):
     ratio = req_w / max(1, req_h)
-    if ratio >= 1.35:
-        return 768, 512
-    if ratio <= 0.75:
-        return 512, 768
-    return 512, 512
+    if ratio >= 1.25:
+        return spec["native_land"]
+    if ratio <= 0.80:
+        return spec["native_port"]
+    return spec["native_sq"]
 
 
 @app.get("/api/health")
 def health():
     return {
         "ok": True,
-        "model": MODEL_ID,
+        "version": "6.3.0",
+        "arch": platform.machine(),
+        "low_mem_mode": LOW_MEM_MODE,
+        "default_preset": DEFAULT_PRESET,
+        "loaded_preset": _loaded_preset or None,
+        "available_presets": {k: v["label"] for k, v in MODEL_PRESETS.items()},
         "cuda": torch.cuda.is_available(),
         "gpu": torch.cuda.get_device_name(0) if torch.cuda.is_available() else "CPU",
         "loaded": _pipe is not None,
@@ -181,24 +261,30 @@ def txt2img(req: Txt2ImgRequest):
         raise HTTPException(status_code=400, detail="prompt required")
 
     t0 = time.time()
-    gen_w, gen_h = _pick_turbo_native_size(req.width, req.height)
-    # SDXL-Turbo 專為 1~4 步 distillation 訓練，4 步畫質最佳且 guidance_scale=0.0
-    steps = max(1, min(6, int(req.steps) if req.steps <= 6 else 4))
+    preset_key = _resolve_preset(req.model_preset)
+    spec = MODEL_PRESETS[preset_key]
+    gen_w, gen_h = _pick_native_size(spec, req.width, req.height)
+    steps = int(req.steps) if (req.steps and 1 <= int(req.steps) <= 30) else int(spec["steps"])
+    cfg = float(req.cfg_scale) if (req.cfg_scale is not None) else float(spec["cfg"])
+    neg = (req.negative_prompt or "").strip() or (DEFAULT_NEGATIVE_PROMPT if cfg > 0.1 else "")
     seed = int(req.seed) if (req.seed is not None and int(req.seed) >= 0) else int(time.time() * 1000) % 2147483647
 
     with _lock:
-        pipe = _ensure_pipe_locked()
+        pipe = _ensure_pipe_locked(preset_key)
         device = "cuda" if torch.cuda.is_available() else "cpu"
         generator = torch.Generator(device=device).manual_seed(seed)
+        call_kwargs: Dict[str, Any] = {
+            "prompt": prompt,
+            "num_inference_steps": steps,
+            "guidance_scale": cfg,
+            "width": gen_w,
+            "height": gen_h,
+            "generator": generator,
+        }
+        if cfg > 0.1 and neg:
+            call_kwargs["negative_prompt"] = neg
         with torch.inference_mode():
-            out = pipe(
-                prompt=prompt,
-                num_inference_steps=steps,
-                guidance_scale=0.0,
-                width=gen_w,
-                height=gen_h,
-                generator=generator,
-            )
+            out = pipe(**call_kwargs)
         img: Image.Image = out.images[0].convert("RGB")
         if req.width > 0 and req.height > 0 and (img.width != req.width or img.height != req.height):
             img = img.resize((min(1536, req.width), min(1536, req.height)), Image.Resampling.LANCZOS)
@@ -212,9 +298,11 @@ def txt2img(req: Txt2ImgRequest):
     return {
         "images": [b64],
         "info": json.dumps({
-            "model": MODEL_ID,
+            "preset": preset_key,
+            "model": spec["repo"],
             "seed": seed,
             "steps": steps,
+            "cfg": cfg,
             "native_size": f"{gen_w}x{gen_h}",
             "output_size": f"{img.width}x{img.height}",
             "elapsed_secs": dt,

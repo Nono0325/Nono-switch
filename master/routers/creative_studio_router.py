@@ -20,7 +20,7 @@ def create_creative_studio_router(listener, extract_ip) -> APIRouter:
 
     @router.get("/api/creative/overview")
     async def get_creative_overview():
-        return listener.creative_studio.get_overview()
+        return await listener.creative_studio.get_overview_async()
 
     @router.post("/api/creative/settings")
     async def save_creative_settings(request: Request):

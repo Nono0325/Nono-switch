@@ -34,13 +34,55 @@ from core.database import DatabaseManager
 logger = logging.getLogger("RackMaster.CreativeStudio")
 
 CREATIVE_STYLES = {
-    "anime": {"name": "日系動漫風", "prompt_suffix": "high quality Japanese anime illustration, vibrant cel shading, clean lineart, expressive lighting, masterpiece"},
+    "anime": {"name": "日系動漫風", "prompt_suffix": "high quality Japanese anime illustration, vibrant cel shading, clean lineart, expressive lighting, detailed eyes, masterpiece"},
     "manga": {"name": "黑白日漫網點風", "prompt_suffix": "Japanese manga ink art, dramatic screentone shading, expressive speed lines, clean black and white comic illustration"},
-    "cyberpunk": {"name": "賽博龐克霓虹風", "prompt_suffix": "cyberpunk futuristic neon city, dramatic volumetric lighting, sci-fi cinematic atmosphere, ultra detailed"},
-    "photoreal": {"name": "寫實電影攝影", "prompt_suffix": "cinematic photorealistic film still, 35mm lens, shallow depth of field, natural lighting, 8k detail"},
+    "cyberpunk": {"name": "賽博龐克霓虹風", "prompt_suffix": "cyberpunk futuristic neon city, dramatic volumetric lighting, sci-fi cinematic atmosphere, ultra detailed, sharp focus"},
+    "photoreal": {"name": "寫實電影攝影", "prompt_suffix": "raw candid photograph, natural skin texture, 35mm lens, soft natural window lighting, shallow depth of field, sharp eyes, realistic proportions, film grain"},
     "watercolor": {"name": "溫暖水彩繪本", "prompt_suffix": "warm storybook watercolor illustration, soft pastel brushstrokes, charming hand-painted art"},
     "pixel": {"name": "復古像素遊戲風", "prompt_suffix": "16-bit retro pixel art, crisp sprite aesthetics, cozy indie game background, vibrant palette"},
 }
+
+SD_MODEL_OPTIONS = [
+    {"id": "auto", "name": "智慧自動選模（寫實→RealVisXL V5 / 動漫→DreamShaper XL）"},
+    {"id": "realvis_v5", "name": "RealVisXL V5.0 Lightning（寫實人像 / 攝影旗艦 · 1024px）"},
+    {"id": "dreamshaper_xl", "name": "DreamShaper XL v2 Turbo（動漫 / 漫畫 / 賽博龐克 · 1024px）"},
+    {"id": "sdxl_turbo", "name": "SDXL-Turbo（極速草圖預覽 · 4步）"},
+]
+
+STYLE_NEGATIVE_PROMPTS = {
+    "photoreal": (
+        "plastic skin, wax face, uncanny valley, deformed face, asymmetrical eyes, extra fingers, bad hands, "
+        "mutated limbs, blurry, lowres, bad anatomy, watermark, signature, text, subtitle, caption, "
+        "3d render, cgi, cartoon, anime, oversaturated, airbrushed"
+    ),
+    "anime": (
+        "bad anatomy, extra fingers, deformed hands, blurry, lowres, worst quality, watermark, signature, "
+        "text, logo, ugly face, distorted eyes, messy lineart, monochrome"
+    ),
+    "manga": (
+        "blurry, lowres, bad anatomy, extra fingers, watermark, text, logo, messy ink, deformed face"
+    ),
+    "default": (
+        "blurry, lowres, bad anatomy, deformed face, extra fingers, bad hands, mutated limbs, "
+        "watermark, signature, text, logo, worst quality, artifacts"
+    ),
+}
+
+_CJK_RE = re.compile(r"[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]+")
+_META_NOISE_RE = re.compile(
+    r"\b(?:REFERENCE\s+IMAGE|TEMPLATE|USER\s+PHOTO|CHARACTER\s+REFERENCE|IMAGE\s+PROMPT|OUTPUT\s+ONLY|PROMPT)\b\s*[:=\-]*",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_english_prompt(text: str) -> str:
+    """清除混入的中文字元與參考圖模板雜訊，避免 SDXL CLIP Tokenizer 產生畸形臉或亂碼文字"""
+    cleaned = _META_NOISE_RE.sub(" ", text or "")
+    cleaned = _CJK_RE.sub(" ", cleaned)
+    cleaned = re.sub(r"[\r\n\"'`]+", " ", cleaned)
+    cleaned = re.sub(r"\s*,\s*,+", ", ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.;:-=")
+    return cleaned
 
 CREATIVE_VOICES = [
     {"id": "zh-TW-HsiaoChenNeural", "label": "台灣女聲 · 曉臻 (自然溫暖)", "lang": "zh-TW"},
@@ -223,6 +265,8 @@ class CreativeStudioService:
         self.output_root = os.path.join(self.db.data_dir, "creative_outputs")
         os.makedirs(self.output_root, exist_ok=True)
         self._tasks: Dict[str, asyncio.Task] = {}
+        self._sd_nodes_cache: List[Dict[str, Any]] = []
+        self._sd_nodes_ts: float = 0.0
         self._load_or_init_config()
 
     def _load_or_init_config(self):
@@ -233,9 +277,11 @@ class CreativeStudioService:
                 True,
                 {
                     "sd_webui_url": "",
+                    "sd_fallback_url": "",
+                    "default_sd_model": "auto",
                     "image_api_base": "",
                     "image_model": "dall-e-3",
-                    "allow_free_pollinations": True,
+                    "allow_free_pollinations": False,
                     "default_voice": "zh-TW-HsiaoChenNeural",
                 },
                 {"image_api_key": ""},
@@ -245,9 +291,11 @@ class CreativeStudioService:
         cfg = self.db.get_service_config("creative_studio", include_secrets=include_secrets) or {}
         return {
             "sd_webui_url": cfg.get("sd_webui_url", ""),
+            "sd_fallback_url": cfg.get("sd_fallback_url", ""),
+            "default_sd_model": cfg.get("default_sd_model", "auto") or "auto",
             "image_api_base": cfg.get("image_api_base", ""),
             "image_model": cfg.get("image_model", "dall-e-3"),
-            "allow_free_pollinations": bool(cfg.get("allow_free_pollinations", True)),
+            "allow_free_pollinations": bool(cfg.get("allow_free_pollinations", False)),
             "default_voice": cfg.get("default_voice", "zh-TW-HsiaoChenNeural"),
             "has_image_api_key": bool(self.db.get_service_config("creative_studio", include_secrets=True).get("image_api_key")),
             **({"image_api_key": cfg.get("image_api_key", "")} if include_secrets else {}),
@@ -257,6 +305,8 @@ class CreativeStudioService:
         cur = self.get_config(include_secrets=True)
         pub = {
             "sd_webui_url": str(payload.get("sd_webui_url", cur["sd_webui_url"]) or "").strip().rstrip("/"),
+            "sd_fallback_url": str(payload.get("sd_fallback_url", cur["sd_fallback_url"]) or "").strip().rstrip("/"),
+            "default_sd_model": str(payload.get("default_sd_model", cur["default_sd_model"]) or "auto").strip(),
             "image_api_base": str(payload.get("image_api_base", cur["image_api_base"]) or "").strip().rstrip("/"),
             "image_model": str(payload.get("image_model", cur["image_model"]) or "dall-e-3").strip(),
             "allow_free_pollinations": bool(payload.get("allow_free_pollinations", cur["allow_free_pollinations"])),
@@ -266,7 +316,57 @@ class CreativeStudioService:
         if "image_api_key" in payload and payload["image_api_key"] and payload["image_api_key"] != "********":
             sec["image_api_key"] = str(payload["image_api_key"]).strip()
         self.db.set_service_config("creative_studio", True, pub, sec)
+        self._sd_nodes_ts = 0.0
         return self.get_config(include_secrets=False)
+
+    def _sd_node_targets(self, cfg: Optional[Dict[str, Any]] = None) -> List[Tuple[str, str, str]]:
+        c = cfg or self.get_config(include_secrets=False)
+        targets: List[Tuple[str, str, str]] = []
+        primary = (c.get("sd_webui_url") or "").strip().rstrip("/")
+        fallback = (c.get("sd_fallback_url") or "").strip().rstrip("/")
+        if primary:
+            targets.append(("RTX 4070", "local_rtx4070", primary))
+        if fallback and fallback != primary:
+            targets.append(("AGX Xavier", "local_xavier", fallback))
+        return targets
+
+    async def _probe_sd_nodes(self, force: bool = False) -> List[Dict[str, Any]]:
+        if not force and self._sd_nodes_cache and (time.time() - self._sd_nodes_ts) < 8.0:
+            return self._sd_nodes_cache
+        targets = self._sd_node_targets()
+        if not targets:
+            self._sd_nodes_cache = []
+            self._sd_nodes_ts = time.time()
+            return []
+
+        async def _check_one(label: str, tag: str, url: str) -> Dict[str, Any]:
+            info: Dict[str, Any] = {"label": label, "tag": tag, "url": url, "online": False, "device": "", "version": "", "loaded_preset": None}
+            try:
+                async with httpx.AsyncClient(timeout=1.5) as client:
+                    r = await client.get(f"{url}/api/health")
+                    if r.status_code == 200:
+                        d = r.json()
+                        info["online"] = bool(d.get("ok", True))
+                        info["device"] = str(d.get("device") or "")
+                        info["version"] = str(d.get("version") or "")
+                        info["loaded_preset"] = d.get("loaded_preset")
+                        info["low_mem_mode"] = bool(d.get("low_mem_mode", False))
+            except Exception:
+                pass
+            return info
+
+        results = await asyncio.gather(*(_check_one(lbl, tag, url) for lbl, tag, url in targets))
+        self._sd_nodes_cache = list(results)
+        self._sd_nodes_ts = time.time()
+        return self._sd_nodes_cache
+
+    def _resolve_sd_model_preset(self, requested: str, style: str) -> str:
+        req = (requested or "auto").strip().lower()
+        if req in ("realvis_v5", "dreamshaper_xl", "sdxl_turbo"):
+            return req
+        if style == "photoreal":
+            return "realvis_v5"
+        return "dreamshaper_xl"
 
     def _check_capabilities(self) -> Dict[str, Any]:
         has_ffmpeg = bool(shutil.which("ffmpeg"))
@@ -287,10 +387,16 @@ class CreativeStudioService:
         return {
             "capabilities": self._check_capabilities(),
             "config": self.get_config(include_secrets=False),
+            "sd_nodes": self._sd_nodes_cache,
+            "sd_models": SD_MODEL_OPTIONS,
             "styles": [{"id": k, "name": v["name"]} for k, v in CREATIVE_STYLES.items()],
             "voices": CREATIVE_VOICES,
             "jobs": self.db.list_creative_jobs(limit=24),
         }
+
+    async def get_overview_async(self) -> Dict[str, Any]:
+        await self._probe_sd_nodes(force=False)
+        return self.get_overview()
 
     def _job_dir(self, job_id: str) -> str:
         safe_id = re.sub(r"[^a-zA-Z0-9_-]", "", job_id)
@@ -319,15 +425,15 @@ class CreativeStudioService:
     # LLM 劇本／提示詞引擎（自動走彈性算力池 RTX 4070 14B -> Xavier 7B）
     # ------------------------------------------------------------------
     async def _release_local_sd_vram(self):
-        cfg = self.get_config(include_secrets=False)
-        sd_url = cfg.get("sd_webui_url")
-        if not sd_url:
+        targets = self._sd_node_targets()
+        if not targets:
             return
-        try:
-            async with httpx.AsyncClient(timeout=3.0) as client:
-                await client.post(f"{sd_url}/api/unload")
-        except Exception:
-            pass
+        async with httpx.AsyncClient(timeout=2.5) as client:
+            for _, _, sd_url in targets:
+                try:
+                    await client.post(f"{sd_url}/api/unload")
+                except Exception:
+                    pass
 
     async def _call_llm(self, system_prompt: str, user_prompt: str, max_tokens: int = 900) -> Tuple[str, str]:
         await self._release_local_sd_vram()
@@ -374,29 +480,56 @@ class CreativeStudioService:
         height: int,
         caption: str = "",
         seed: Optional[int] = None,
+        sd_model: str = "auto",
     ) -> Tuple[bytes, str]:
         cfg = self.get_config(include_secrets=True)
         suffix = CREATIVE_STYLES.get(style, CREATIVE_STYLES["anime"])["prompt_suffix"]
-        full_en = f"{visual_en or prompt_zh}, {suffix}".strip(", ")
+        clean_en = _sanitize_english_prompt(visual_en)
+        if not clean_en:
+            clean_en = _sanitize_english_prompt(prompt_zh) or "detailed cinematic scene, expressive lighting"
+        full_en = f"{clean_en}, {suffix}".strip(", ")
+        neg_prompt = STYLE_NEGATIVE_PROMPTS.get(style, STYLE_NEGATIVE_PROMPTS["default"])
+        preset = self._resolve_sd_model_preset(sd_model or cfg.get("default_sd_model", "auto"), style)
         sd_seed = seed if seed is not None else random.randint(1, 999999)
 
-        # 1. 本地 Stable Diffusion / RTX 4070 SDXL-Turbo Worker (例如 192.168.50.59:7860)
-        if cfg.get("sd_webui_url"):
+        # 1. 本地雙節點高畫質 SDXL 生圖池（RTX 4070 主力 -> AGX Xavier 24/7 常駐備援）
+        for label, tag, sd_url in self._sd_node_targets(cfg):
             try:
-                async with httpx.AsyncClient(timeout=90.0) as client:
+                node_timeout = 240.0 if tag == "local_xavier" else 120.0
+                async with httpx.AsyncClient(timeout=node_timeout) as client:
                     r = await client.post(
-                        f"{cfg['sd_webui_url']}/sdapi/v1/txt2img",
-                        json={"prompt": full_en, "width": min(1280, width), "height": min(1280, height), "steps": 4, "seed": sd_seed},
+                        f"{sd_url}/sdapi/v1/txt2img",
+                        json={
+                            "prompt": full_en,
+                            "negative_prompt": neg_prompt,
+                            "model": preset,
+                            "style": style,
+                            "width": min(1280, width),
+                            "height": min(1280, height),
+                            "seed": sd_seed,
+                        },
                     )
                     if r.status_code == 200 and r.json().get("images"):
                         import base64
-                        raw = base64.b64decode(r.json()["images"][0])
-                        im = Image.open(io.BytesIO(raw)).convert("RGB").resize((width, height), Image.Resampling.LANCZOS)
+                        data = r.json()
+                        raw = base64.b64decode(data["images"][0])
+                        im = Image.open(io.BytesIO(raw)).convert("RGB")
+                        if im.size != (width, height):
+                            im = im.resize((width, height), Image.Resampling.LANCZOS)
                         out = io.BytesIO()
                         im.save(out, format="PNG")
-                        return out.getvalue(), "local_rtx4070_sdxl_turbo"
+                        used_preset = preset
+                        info_raw = data.get("info")
+                        if isinstance(info_raw, str):
+                            try:
+                                used_preset = json.loads(info_raw).get("preset") or preset
+                            except Exception:
+                                pass
+                        elif isinstance(info_raw, dict):
+                            used_preset = info_raw.get("preset") or preset
+                        return out.getvalue(), f"{tag}:{used_preset}"
             except Exception as e:
-                logger.warning("Local SD Worker failed (%s): %s", cfg.get("sd_webui_url"), e)
+                logger.warning("Local SD Worker %s (%s) failed, trying next: %s", label, sd_url, e)
 
         # 2. 雲端 OpenAI 相容繪圖 API
         if cfg.get("image_api_base") and cfg.get("image_api_key"):
@@ -733,6 +866,7 @@ class CreativeStudioService:
         prompt = job["prompt"]
         style = job["style"]
         aspect = str(payload.get("aspect") or ("16:9" if kind == "video" else "1:1"))
+        sd_model = str(payload.get("sd_model") or self.get_config().get("default_sd_model") or "auto").strip()
         voice = str(payload.get("voice") or self.get_config()["default_voice"])
         rate = str(payload.get("rate") or "+0%")
         w, h = ASPECT_SIZES.get(aspect, (1024, 1024))
@@ -773,15 +907,23 @@ class CreativeStudioService:
                 )
 
             elif kind == "image":
-                self._update_job(job_id, progress_pct=20, stage_text="正在將繁中靈感轉譯為高細節繪圖提示詞...")
+                self._update_job(job_id, progress_pct=20, stage_text="正在將繁中靈感轉譯為高細節純英文攝影/繪圖提示詞...")
                 raw_en, llm_eng = await self._call_llm(
-                    "Translate and expand the user's idea into ONE vivid English image generation prompt (under 45 words, no explanation, no quotes).",
+                    (
+                        "Convert the user's description into ONE vivid, natural English prompt for SDXL image generation "
+                        "(30-60 words). Describe subject, expression, clothing, pose, setting, lighting, and camera framing. "
+                        "STRICT RULES: Output ONLY plain English words; NEVER include Chinese/Japanese characters, "
+                        "NEVER include meta words like 'REFERENCE IMAGE', 'TEMPLATE', 'USER PHOTO', or quotes."
+                    ),
                     prompt,
-                    max_tokens=100,
+                    max_tokens=130,
                 )
-                visual_en = re.sub(r"[\r\n\"]+", " ", raw_en).strip() or prompt
-                self._update_job(job_id, progress_pct=50, stage_text="正在透過 AI 繪圖引擎生成高解析度圖片...")
-                img_bytes, img_eng = await self._generate_image_bytes(prompt, visual_en, style, w, h, caption=prompt[:36])
+                visual_en = _sanitize_english_prompt(raw_en) or _sanitize_english_prompt(prompt) or "cinematic portrait with natural soft lighting"
+                preset_preview = self._resolve_sd_model_preset(sd_model, style)
+                self._update_job(job_id, progress_pct=50, stage_text=f"正在透過本地高畫質生圖池（{preset_preview}）生成圖片...")
+                img_bytes, img_eng = await self._generate_image_bytes(
+                    prompt, visual_en, style, w, h, caption=prompt[:36], sd_model=sd_model
+                )
                 fn = "artwork.png"
                 with open(os.path.join(jdir, fn), "wb") as f:
                     f.write(img_bytes)
@@ -791,7 +933,7 @@ class CreativeStudioService:
                     status="completed",
                     progress_pct=100,
                     stage_text=f"圖片生成完成（{w}×{h} PNG）",
-                    script={"visual_en": visual_en, "width": w, "height": h},
+                    script={"visual_en": visual_en, "width": w, "height": h, "sd_model": sd_model},
                     outputs={"image_file": fn, "width": w, "height": h, "visual_en": visual_en},
                 )
                 await self._release_local_sd_vram()
@@ -809,10 +951,11 @@ class CreativeStudioService:
                         prompt,
                         p.get("visual_en") or prompt,
                         style,
-                        600,
-                        640,
+                        768,
+                        768,
                         caption="",
                         seed=random.randint(100, 999999),
+                        sd_model=sd_model,
                     )
                     pfn = f"panel_{idx + 1}.png"
                     with open(os.path.join(jdir, pfn), "wb") as f:
@@ -884,6 +1027,7 @@ class CreativeStudioService:
                         vh,
                         caption="",
                         seed=random.randint(100, 999999),
+                        sd_model=sd_model,
                     )
                     sub_img = self._burn_subtitle_frame(raw_img, sb.get("title") or "", p.get("dialogue") or "", idx + 1, scene_cnt, vw, vh)
                     fp = os.path.join(jdir, f"scene_{idx + 1}.png")

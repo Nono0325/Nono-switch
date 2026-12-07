@@ -1179,5 +1179,9 @@ export default {
   '已啟動 AI 多模態創作任務，背景產製中...': 'Creative job started in background...',
   'AI 創作作品已完成！': 'AI creation completed!',
   '生成失敗': 'Generation failed',
-  '已刪除創作作品': 'Creation deleted'
+  '已刪除創作作品': 'Creation deleted',
+  '生圖就緒': 'SDXL Ready',
+  '主力生圖節點 (RTX 4070)': 'Primary SDXL Node (RTX 4070)',
+  '常駐備援節點 (AGX Xavier)': '24/7 Failover Node (AGX Xavier)',
+  '本地高畫質生圖模型': 'Local HD Image Model'
 }
