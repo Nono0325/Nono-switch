@@ -394,6 +394,24 @@ class DatabaseManager:
                     status_code INTEGER DEFAULT 200
                 );
                 CREATE INDEX IF NOT EXISTS idx_sched_tel_ts ON scheduler_telemetry(ts DESC);
+
+                CREATE TABLE IF NOT EXISTS creative_jobs (
+                    job_id TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL DEFAULT 'image',
+                    title TEXT DEFAULT '',
+                    prompt TEXT NOT NULL,
+                    style TEXT DEFAULT 'anime',
+                    engine TEXT DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'queued',
+                    progress_pct INTEGER DEFAULT 0,
+                    stage_text TEXT DEFAULT '',
+                    script_json TEXT DEFAULT '{}',
+                    outputs_json TEXT DEFAULT '{}',
+                    error_text TEXT DEFAULT '',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_creative_jobs_ts ON creative_jobs(created_at DESC);
                 CREATE INDEX IF NOT EXISTS idx_uptime_svc_ts ON service_uptime_checks(service_id, ts DESC);
 
                 CREATE TABLE IF NOT EXISTS backup_history (
@@ -955,3 +973,74 @@ class DatabaseManager:
             "total_samples": len(rows),
             "by_mode": {k: _agg(v) for k, v in groups.items()},
         }
+
+    # ------------------------------------------------------------------
+    # v6.2 Creative Studio Jobs (Comic / Image / Video / Voice / Script)
+    # ------------------------------------------------------------------
+    def upsert_creative_job(self, job: Dict[str, Any]):
+        now = time.time()
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                """INSERT INTO creative_jobs (
+                    job_id, kind, title, prompt, style, engine, status, progress_pct,
+                    stage_text, script_json, outputs_json, error_text, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(job_id) DO UPDATE SET
+                    kind = excluded.kind,
+                    title = excluded.title,
+                    prompt = excluded.prompt,
+                    style = excluded.style,
+                    engine = excluded.engine,
+                    status = excluded.status,
+                    progress_pct = excluded.progress_pct,
+                    stage_text = excluded.stage_text,
+                    script_json = excluded.script_json,
+                    outputs_json = excluded.outputs_json,
+                    error_text = excluded.error_text,
+                    updated_at = excluded.updated_at""",
+                (
+                    job["job_id"],
+                    job.get("kind", "image"),
+                    job.get("title", ""),
+                    job.get("prompt", ""),
+                    job.get("style", "anime"),
+                    job.get("engine", ""),
+                    job.get("status", "queued"),
+                    int(job.get("progress_pct", 0)),
+                    job.get("stage_text", ""),
+                    json.dumps(job.get("script") or {}, ensure_ascii=False),
+                    json.dumps(job.get("outputs") or {}, ensure_ascii=False),
+                    job.get("error_text", ""),
+                    float(job.get("created_at") or now),
+                    now,
+                ),
+            )
+
+    def _hydrate_creative_row(self, r) -> Dict[str, Any]:
+        d = dict(r)
+        try:
+            d["script"] = json.loads(d.pop("script_json", "{}") or "{}")
+        except Exception:
+            d["script"] = {}
+        try:
+            d["outputs"] = json.loads(d.pop("outputs_json", "{}") or "{}")
+        except Exception:
+            d["outputs"] = {}
+        return d
+
+    def get_creative_job(self, job_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            r = conn.execute("SELECT * FROM creative_jobs WHERE job_id = ?", (job_id,)).fetchone()
+            return self._hydrate_creative_row(r) if r else None
+
+    def list_creative_jobs(self, limit: int = 30) -> List[Dict[str, Any]]:
+        with self._lock, self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM creative_jobs ORDER BY created_at DESC LIMIT ?",
+                (max(1, min(100, int(limit))),),
+            ).fetchall()
+            return [self._hydrate_creative_row(r) for r in rows]
+
+    def delete_creative_job(self, job_id: str):
+        with self._lock, self._connect() as conn:
+            conn.execute("DELETE FROM creative_jobs WHERE job_id = ?", (job_id,))

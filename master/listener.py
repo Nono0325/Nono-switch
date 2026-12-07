@@ -25,6 +25,7 @@ from services.alert_service import AlertService
 from services.ota_manager import OTAManager
 from services.quant_engine import QuantTradingEngine
 from services.dev_studio import DevStudioService
+from services.creative_studio import CreativeStudioService
 from services.firewall_service import FirewallService
 from services.news_service import NewsService
 from services.compute_queue import XavierComputeQueue
@@ -120,6 +121,7 @@ class RackListener:
         self.soft_gate = SoftGateRouter(self.consent, self.ldp)
         self.drl_scheduler = DuelingDDQNScheduler()
         self.sketch_pipeline = SemanticSketchPipeline(self.consent, self.ldp, self.soft_gate, self.drl_scheduler)
+        self.creative_studio = CreativeStudioService(self.db, listener=self)
 
         self._running = False
         self._tasks = []

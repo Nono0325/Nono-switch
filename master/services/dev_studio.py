@@ -41,6 +41,10 @@ PROJECT_TEMPLATES = {
         "name": "純前端單頁互動工具 (HTML/JS)",
         "desc": "產出零外部相依之響應式單頁 HTML 工具與結構驗證腳本",
     },
+    "automation_script": {
+        "name": "系統維運 / 爬蟲 / 自動化腳本 (Python/Shell)",
+        "desc": "產出可排程執行之自動化腳本、CLI 參數介面、日誌紀錄與安全單元測試",
+    },
 }
 
 

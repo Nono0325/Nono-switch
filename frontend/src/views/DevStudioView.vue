@@ -1,5 +1,25 @@
 <template>
   <div class="space-y-5">
+    <!-- AI 開發與創作工廠頂部雙模式切換 -->
+    <div class="rm-card p-3 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button type="button" @click="studioMode = 'creative'"
+          class="px-4 py-2 rounded-lg text-xs font-semibold transition border"
+          :class="studioMode === 'creative' ? 'rm-btn-primary border-transparent' : 'rm-btn-ghost border-rack-border'">
+          {{ $t('🎨 多模態創作（漫畫 · 圖片 · 影片 · 語音 · 分鏡）') }}
+        </button>
+        <button type="button" @click="studioMode = 'code'"
+          class="px-4 py-2 rounded-lg text-xs font-semibold transition border"
+          :class="studioMode === 'code' ? 'rm-btn-primary border-transparent' : 'rm-btn-ghost border-rack-border'">
+          {{ $t('💻 程式與自動化腳本開發（安檢 · 沙盒 · GitHub）') }}
+        </button>
+      </div>
+      <span class="text-[11px] font-mono rm-text-muted hidden sm:inline">RTX 4070 + Xavier · ffmpeg · Neural TTS</span>
+    </div>
+
+    <CreativeStudioPanel v-if="studioMode === 'creative'" @toast="(m, tp) => $emit('toast', m, tp)" />
+
+    <template v-else>
     <div class="bg-gradient-to-r from-sky-950/60 via-rack-panel to-indigo-950/60 border border-sky-500/35 rounded-2xl p-4 sm:p-5 shadow-lg space-y-4">
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
@@ -111,6 +131,7 @@
             <option value="data_processor">{{ $t('資料處理 / 報表統計分析腳本') }}</option>
             <option value="fastapi_service">{{ $t('FastAPI 輕量後端 API 微服務') }}</option>
             <option value="web_widget">{{ $t('純前端單頁互動工具 (HTML/JS)') }}</option>
+            <option value="automation_script">{{ $t('系統維運 / 爬蟲 / 自動化腳本 (Python/Shell)') }}</option>
           </select>
         </label>
         <label class="space-y-1">
@@ -296,6 +317,7 @@
         {{ $t('尚未建立過 AI 開發任務，試試點擊上方的快速範例或輸入任何想法！') }}
       </div>
     </div>
+    </template>
   </div>
 </template>
 
@@ -303,9 +325,12 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
+import CreativeStudioPanel from '../components/CreativeStudioPanel.vue'
 
 const { t, locale } = useI18n()
 const emit = defineEmits(['toast'])
+
+const studioMode = ref('creative')
 
 const overview = ref({})
 const activeJob = ref(null)
