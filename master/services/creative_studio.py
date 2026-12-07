@@ -318,7 +318,19 @@ class CreativeStudioService:
     # ------------------------------------------------------------------
     # LLM 劇本／提示詞引擎（自動走彈性算力池 RTX 4070 14B -> Xavier 7B）
     # ------------------------------------------------------------------
+    async def _release_local_sd_vram(self):
+        cfg = self.get_config(include_secrets=False)
+        sd_url = cfg.get("sd_webui_url")
+        if not sd_url:
+            return
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                await client.post(f"{sd_url}/api/unload")
+        except Exception:
+            pass
+
     async def _call_llm(self, system_prompt: str, user_prompt: str, max_tokens: int = 900) -> Tuple[str, str]:
+        await self._release_local_sd_vram()
         backends: List[Tuple[str, str]] = []
         if self.listener and getattr(self.listener, "compute_pool", None):
             try:
@@ -782,6 +794,7 @@ class CreativeStudioService:
                     script={"visual_en": visual_en, "width": w, "height": h},
                     outputs={"image_file": fn, "width": w, "height": h, "visual_en": visual_en},
                 )
+                await self._release_local_sd_vram()
 
             elif kind == "comic":
                 self._update_job(job_id, progress_pct=15, stage_text="Step 1/3：AI 編劇正在規劃起承轉合四格漫畫分鏡與對白...")
@@ -821,6 +834,7 @@ class CreativeStudioService:
                     script=sb,
                     outputs={"comic_file": "comic_page.png", "panel_files": panel_files},
                 )
+                await self._release_local_sd_vram()
 
             elif kind == "voice":
                 expand = bool(payload.get("expand_script", False))
@@ -906,6 +920,7 @@ class CreativeStudioService:
                         "height": vh,
                     },
                 )
+                await self._release_local_sd_vram()
         except Exception as e:
             logger.exception("Creative job %s failed", job_id)
             self._update_job(job_id, status="failed", error_text=str(e), stage_text=f"生成失敗：{e}")
