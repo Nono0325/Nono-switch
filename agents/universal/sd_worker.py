@@ -84,14 +84,16 @@ def _ask_ollama_yield_vram():
 def _unload_pipe_locked():
     global _pipe
     if _pipe is not None:
-        try:
-            _pipe.to("cpu")
-        except Exception:
-            pass
+        ref = _pipe
         _pipe = None
+        del ref
         gc.collect()
         if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+            try:
+                torch.cuda.empty_cache()
+                torch.cuda.ipc_collect()
+            except Exception:
+                pass
 
 
 def _ensure_pipe_locked():
@@ -124,9 +126,12 @@ def _ensure_pipe_locked():
 def _idle_watchdog():
     while True:
         time.sleep(10)
-        with _lock:
-            if _pipe is not None and (time.time() - _last_used_ts) > IDLE_UNLOAD_SECS:
-                _unload_pipe_locked()
+        try:
+            with _lock:
+                if _pipe is not None and (time.time() - _last_used_ts) > IDLE_UNLOAD_SECS:
+                    _unload_pipe_locked()
+        except Exception:
+            pass
 
 
 class Txt2ImgRequest(BaseModel):
