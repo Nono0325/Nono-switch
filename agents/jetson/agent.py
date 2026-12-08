@@ -34,7 +34,16 @@ except ImportError:
 import hmac
 import stat
 
-AGENT_VERSION = "2.0.0"
+_AGENT_DIR = os.path.dirname(os.path.abspath(__file__))
+for _cand_dir in (_AGENT_DIR, os.path.dirname(_AGENT_DIR)):
+    if _cand_dir not in sys.path:
+        sys.path.insert(0, _cand_dir)
+try:
+    import storage_ops as _storage_ops
+except Exception:
+    _storage_ops = None
+
+AGENT_VERSION = "2.1.0"
 TOKEN_FILE = os.environ.get("AGENT_TOKEN_FILE", os.path.expanduser("~/.rack-agent-token"))
 
 def _load_agent_token():
@@ -906,6 +915,158 @@ if HAS_FASTAPI:
     def api_get_nas_storage():
         return scan_storage_devices()
 
+    @app.get("/api/storage/block-devices")
+    def api_storage_block_devices(smart: bool = False):
+        if _storage_ops is None:
+            return {"ok": False, "error": "storage_ops unavailable", "devices": []}
+        return _storage_ops.list_block_devices(include_smart=smart)
+
+    @app.post("/api/storage/mount")
+    async def api_storage_mount(request: Request):
+        _require_token(request)
+        if _storage_ops is None:
+            raise HTTPException(status_code=501, detail="storage_ops unavailable")
+        body = await request.json()
+        try:
+            return _storage_ops.mount_device(
+                body.get("device", ""),
+                body.get("mount_name", ""),
+                auto_mount=bool(body.get("auto_mount", True)),
+                read_only=bool(body.get("read_only", False)),
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.post("/api/storage/unmount")
+    async def api_storage_unmount(request: Request):
+        _require_token(request)
+        if _storage_ops is None:
+            raise HTTPException(status_code=501, detail="storage_ops unavailable")
+        body = await request.json()
+        try:
+            return _storage_ops.unmount_device(
+                body.get("mountpoint", ""),
+                remove_fstab=bool(body.get("remove_fstab", True)),
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.post("/api/storage/format")
+    async def api_storage_format(request: Request):
+        _require_token(request)
+        if _storage_ops is None:
+            raise HTTPException(status_code=501, detail="storage_ops unavailable")
+        body = await request.json()
+        try:
+            return _storage_ops.format_device(
+                body.get("device", ""),
+                fstype=body.get("fstype", "ext4"),
+                label=body.get("label", "RACK_NAS"),
+                confirm_name=body.get("confirm_name", ""),
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.get("/api/storage/fs/list")
+    def api_storage_fs_list(request: Request, root: str = "", path: str = ""):
+        _require_token(request)
+        if _storage_ops is None:
+            raise HTTPException(status_code=501, detail="storage_ops unavailable")
+        try:
+            return _storage_ops.fs_list(root, path)
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.get("/api/storage/fs/stat")
+    def api_storage_fs_stat(request: Request, root: str = "", path: str = ""):
+        _require_token(request)
+        if _storage_ops is None:
+            raise HTTPException(status_code=501, detail="storage_ops unavailable")
+        try:
+            return _storage_ops.fs_stat(root, path)
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.get("/api/storage/fs/download")
+    def api_storage_fs_download(request: Request, root: str = "", path: str = "", start: int = 0, end: int = -1):
+        _require_token(request)
+        from fastapi.responses import Response
+        if _storage_ops is None:
+            raise HTTPException(status_code=501, detail="storage_ops unavailable")
+        try:
+            end_v = None if end < 0 else end
+            chunk, s, e_pos, total = _storage_ops.fs_read_range(root, path, start=start, end=end_v)
+            hdrs = {
+                "X-Total-Size": str(total),
+                "Content-Range": f"bytes {s}-{e_pos}/{total}" if total > 0 else "bytes */0",
+                "Accept-Ranges": "bytes",
+            }
+            return Response(content=chunk, media_type="application/octet-stream", headers=hdrs)
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.post("/api/storage/fs/upload")
+    async def api_storage_fs_upload(request: Request, root: str = "", path: str = "", offset: int = 0, truncate: bool = False):
+        _require_token(request)
+        if _storage_ops is None:
+            raise HTTPException(status_code=501, detail="storage_ops unavailable")
+        data = await request.body()
+        try:
+            return _storage_ops.fs_write_chunk(root, path, data, offset=offset, truncate=truncate)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.post("/api/storage/fs/mkdir")
+    async def api_storage_fs_mkdir(request: Request):
+        _require_token(request)
+        if _storage_ops is None:
+            raise HTTPException(status_code=501, detail="storage_ops unavailable")
+        body = await request.json()
+        try:
+            return _storage_ops.fs_mkdir(body.get("root", ""), body.get("path", ""))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.post("/api/storage/fs/rename")
+    async def api_storage_fs_rename(request: Request):
+        _require_token(request)
+        if _storage_ops is None:
+            raise HTTPException(status_code=501, detail="storage_ops unavailable")
+        body = await request.json()
+        try:
+            return _storage_ops.fs_rename(body.get("root", ""), body.get("old_path", ""), body.get("new_path", ""))
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @app.post("/api/storage/fs/delete")
+    async def api_storage_fs_delete(request: Request):
+        _require_token(request)
+        if _storage_ops is None:
+            raise HTTPException(status_code=501, detail="storage_ops unavailable")
+        body = await request.json()
+        try:
+            return _storage_ops.fs_delete(body.get("root", ""), body.get("path", ""))
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     @app.post("/api/power-mode/{mode_id}")
     def api_set_power_mode(mode_id: int, request: Request):
         _require_token(request)
@@ -991,6 +1152,40 @@ class JetsonHTTPHandler(http.server.BaseHTTPRequestHandler):
             self.send_json({"agent_version": AGENT_VERSION, "id": DEVICE_ID, "paired": bool(_PAIRED_AGENT_TOKEN)})
         elif parsed.path == "/api/nas/storage":
             self.send_json(scan_storage_devices())
+        elif parsed.path == "/api/storage/block-devices":
+            qs = urllib.parse.parse_qs(parsed.query)
+            sm = qs.get("smart", ["false"])[0].lower() in ("1", "true", "yes")
+            self.send_json(_storage_ops.list_block_devices(include_smart=sm) if _storage_ops else {"ok": False, "devices": []})
+        elif parsed.path in ("/api/storage/fs/list", "/api/storage/fs/stat", "/api/storage/fs/download"):
+            if not verify_agent_token(self.headers.get("X-Rack-Agent-Token", "")):
+                self.send_json({"detail": "Unauthorized Agent Token"}, status_code=401)
+                return
+            if not _storage_ops:
+                self.send_json({"detail": "storage_ops unavailable"}, status_code=501)
+                return
+            qs = urllib.parse.parse_qs(parsed.query)
+            root = qs.get("root", [""])[0]
+            rel = qs.get("path", [""])[0]
+            try:
+                if parsed.path == "/api/storage/fs/list":
+                    self.send_json(_storage_ops.fs_list(root, rel))
+                elif parsed.path == "/api/storage/fs/stat":
+                    self.send_json(_storage_ops.fs_stat(root, rel))
+                else:
+                    st_i = int(qs.get("start", ["0"])[0] or 0)
+                    en_raw = int(qs.get("end", ["-1"])[0] or -1)
+                    chunk, s, e_pos, total = _storage_ops.fs_read_range(root, rel, start=st_i, end=(None if en_raw < 0 else en_raw))
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(len(chunk)))
+                    self.send_header("X-Total-Size", str(total))
+                    self.send_header("Content-Range", f"bytes {s}-{e_pos}/{total}" if total > 0 else "bytes */0")
+                    self.end_headers()
+                    self.wfile.write(chunk)
+            except FileNotFoundError as e:
+                self.send_json({"detail": str(e)}, status_code=404)
+            except Exception as e:
+                self.send_json({"detail": str(e)}, status_code=400)
         else:
             self.send_json({"error": "Not Found", "path": parsed.path}, status_code=404)
 
@@ -1023,6 +1218,49 @@ class JetsonHTTPHandler(http.server.BaseHTTPRequestHandler):
                 mode_id = int(path.split("/")[-1])
                 res = apply_power_mode(mode_id)
                 self.send_json(res)
+            except Exception as e:
+                self.send_json({"detail": str(e)}, status_code=500)
+        elif path == "/api/storage/fs/upload":
+            if not _storage_ops:
+                self.send_json({"detail": "storage_ops unavailable"}, status_code=501)
+                return
+            qs = urllib.parse.parse_qs(parsed.query)
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            raw_bytes = self.rfile.read(length) if length > 0 else b""
+            try:
+                res = _storage_ops.fs_write_chunk(
+                    qs.get("root", [""])[0],
+                    qs.get("path", [""])[0],
+                    raw_bytes,
+                    offset=int(qs.get("offset", ["0"])[0] or 0),
+                    truncate=qs.get("truncate", ["false"])[0].lower() in ("1", "true"),
+                )
+                self.send_json(res)
+            except Exception as e:
+                self.send_json({"detail": str(e)}, status_code=400)
+        elif path in ("/api/storage/mount", "/api/storage/unmount", "/api/storage/format", "/api/storage/fs/mkdir", "/api/storage/fs/rename", "/api/storage/fs/delete"):
+            if not _storage_ops:
+                self.send_json({"detail": "storage_ops unavailable"}, status_code=501)
+                return
+            length = int(self.headers.get("Content-Length", 0) or 0)
+            body = json.loads((self.rfile.read(length).decode("utf-8") if length > 0 else "{}") or "{}")
+            try:
+                if path == "/api/storage/mount":
+                    self.send_json(_storage_ops.mount_device(body.get("device", ""), body.get("mount_name", ""), auto_mount=bool(body.get("auto_mount", True)), read_only=bool(body.get("read_only", False))))
+                elif path == "/api/storage/unmount":
+                    self.send_json(_storage_ops.unmount_device(body.get("mountpoint", ""), remove_fstab=bool(body.get("remove_fstab", True))))
+                elif path == "/api/storage/format":
+                    self.send_json(_storage_ops.format_device(body.get("device", ""), fstype=body.get("fstype", "ext4"), label=body.get("label", "RACK_NAS"), confirm_name=body.get("confirm_name", "")))
+                elif path == "/api/storage/fs/mkdir":
+                    self.send_json(_storage_ops.fs_mkdir(body.get("root", ""), body.get("path", "")))
+                elif path == "/api/storage/fs/rename":
+                    self.send_json(_storage_ops.fs_rename(body.get("root", ""), body.get("old_path", ""), body.get("new_path", "")))
+                else:
+                    self.send_json(_storage_ops.fs_delete(body.get("root", ""), body.get("path", "")))
+            except FileNotFoundError as e:
+                self.send_json({"detail": str(e)}, status_code=404)
+            except ValueError as e:
+                self.send_json({"detail": str(e)}, status_code=400)
             except Exception as e:
                 self.send_json({"detail": str(e)}, status_code=500)
         else:

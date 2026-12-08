@@ -30,6 +30,7 @@ from routers.v43_v50_router import create_v43_v50_router
 from routers.compute_pool_router import create_compute_pool_router
 from routers.v60_research_router import create_v60_research_router
 from routers.creative_studio_router import create_creative_studio_router
+from routers.nas_portal_router import create_nas_admin_router, create_nas_portal_app
 from core.licensing import LicenseManager
 from services.ssh_bridge import SSHWebBridge
 from services.homeassistant_service import HomeAssistantService
@@ -292,6 +293,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     app.include_router(create_compute_pool_router(listener))
     app.include_router(create_v60_research_router(listener, _extract_client_ip))
     app.include_router(create_creative_studio_router(listener, _extract_client_ip))
+    app.include_router(create_nas_admin_router(listener, _extract_client_ip))
 
     # ==========================================================================
     # 1. 健康檢查、首次開機設定精靈 (Onboarding Wizard) 與登入驗證 API
@@ -1152,6 +1154,18 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
-    server_app = create_app()
+    _listener = RackListener()
+    server_app = create_app(_listener)
+    nas_portal_app = create_nas_portal_app(_listener)
     port = int(os.environ.get("RACKMASTER_PORT", "8080"))
-    uvicorn.run(server_app, host="0.0.0.0", port=port)
+    nas_port = int(os.environ.get("RACKMASTER_NAS_PORT") or _listener.nas_portal.get_settings().get("port") or 8090)
+
+    async def _serve_dual():
+        cfg_main = uvicorn.Config(server_app, host="0.0.0.0", port=port)
+        cfg_nas = uvicorn.Config(nas_portal_app, host="0.0.0.0", port=nas_port)
+        srv_main = uvicorn.Server(cfg_main)
+        srv_nas = uvicorn.Server(cfg_nas)
+        logger.info("Rack Master Admin (:%s) + Standalone Cloud NAS Portal (:%s) starting...", port, nas_port)
+        await asyncio.gather(srv_main.serve(), srv_nas.serve())
+
+    asyncio.run(_serve_dual())

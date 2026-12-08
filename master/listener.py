@@ -38,6 +38,7 @@ from services.audit_2fa_service import AuditAnd2FAService
 from services.lan_scanner_service import LanScannerService
 from services.ups_service import UpsService
 from services.nas_file_service import NasFileService
+from services.nas_portal_service import NasPortalService
 from services.compute_pool_service import ElasticComputePoolService
 from services.consent_ledger import ConsentLedger
 from services.mdns_registry import CapabilityRegistry
@@ -122,6 +123,7 @@ class RackListener:
         self.drl_scheduler = DuelingDDQNScheduler()
         self.sketch_pipeline = SemanticSketchPipeline(self.consent, self.ldp, self.soft_gate, self.drl_scheduler)
         self.creative_studio = CreativeStudioService(self.db, listener=self)
+        self.nas_portal = NasPortalService(self.db, listener=self)
 
         self._running = False
         self._tasks = []

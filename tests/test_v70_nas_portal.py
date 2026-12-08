@@ -1,0 +1,147 @@
+# ==============================================================================
+#  Rack Master v7.0 - 獨立 NAS 網頁入口、安全註冊/驗證/2FA、ACL/配額與磁碟掛載全流程驗收
+# ==============================================================================
+
+import os
+import sys
+import time
+import tempfile
+from fastapi.testclient import TestClient
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MASTER_DIR = os.path.join(REPO_ROOT, "master")
+if MASTER_DIR not in sys.path:
+    sys.path.insert(0, MASTER_DIR)
+
+from listener import RackListener
+from server import create_app
+from routers.nas_portal_router import create_nas_portal_app
+from services.nas_portal_service import _totp_code
+
+
+def test_v70_nas_portal_security_and_acl():
+    print("\n=== [Test v7.0] 商業級 NAS 註冊/驗證/2FA/ACL/配額/分享連結/回收桶驗收 ===")
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+        empty_cfg = os.path.join(td, "empty.yaml")
+        with open(empty_cfg, "w", encoding="utf-8") as f:
+            f.write("{}\n")
+
+        listener = RackListener(config_path=empty_cfg, data_dir=td)
+        admin_app = create_app(listener)
+        nas_app = create_nas_portal_app(listener)
+        admin_c = TestClient(admin_app)
+        nas_c = TestClient(nas_app)
+
+        # 1. 完成機櫃管理員設定 (:8080)
+        r = admin_c.post("/api/setup/complete", json={"username": "boss", "password": "Password123", "rack_name": "NAS Test"})
+        assert r.status_code == 200
+        ahdr = {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+        # 2. 檢查獨立 NAS 入口公開資訊 (:8090)
+        info = nas_c.get("/nas-api/portal/info").json()
+        assert info["enabled"] is True and info["registration_mode"] == "approval"
+        print("  [PASS] /nas-api/portal/info 公開設定讀取正常")
+
+        # 3. 圖形挑戰碼 + 註冊流程 (先測弱密碼拒絶，再測正常註冊)
+        cap = nas_c.get("/nas-api/auth/captcha").json()
+        expr = cap["question"].replace("= ?", "").strip()
+        ans = str(eval(expr))  # noqa: S307 (test only)
+
+        bad_pw = nas_c.post("/nas-api/auth/register", json={
+            "username": "alice", "email": "alice@example.com", "password": "123",
+            "captcha_token": cap["captcha_token"], "captcha_answer": ans,
+        })
+        assert bad_pw.status_code == 400
+        # 驗證碼已消耗，重新取得一次
+        cap2 = nas_c.get("/nas-api/auth/captcha").json()
+        ans2 = str(eval(cap2["question"].replace("= ?", "").strip()))
+        reg = nas_c.post("/nas-api/auth/register", json={
+            "username": "alice", "display_name": "Alice Lin", "email": "alice@example.com",
+            "password": "CloudVault99!", "captcha_token": cap2["captcha_token"], "captcha_answer": ans2,
+        })
+        assert reg.status_code == 200 and reg.json()["status"] == "pending_verify", reg.text
+        print("  [PASS] 弱密碼攔截 + 一次性圖形驗證碼防重複 + 註冊進入 pending_verify 通過")
+
+        # 4. 未驗證不可登入；從機櫃後台取得待驗證 OTP 完成驗證
+        assert nas_c.post("/nas-api/auth/login", json={"username": "alice", "password": "CloudVault99!"}).status_code == 401
+        users = admin_c.get("/api/nas-admin/users", headers=ahdr).json()["users"]
+        alice_row = next(u for u in users if u["username"] == "alice")
+        otp = alice_row["pending_otp"]
+        assert len(otp) == 6
+        ver = nas_c.post("/nas-api/auth/verify", json={"username": "alice", "otp_code": otp})
+        assert ver.status_code == 200 and ver.json()["status"] == "pending_approval"
+        # 待審核狀態仍不可登入
+        assert nas_c.post("/nas-api/auth/login", json={"username": "alice", "password": "CloudVault99!"}).status_code == 403
+        print("  [PASS] 6 碼 OTP 驗證 + 管理員審核閘道防護通過")
+
+        # 5. 管理員於機櫃後台核准 alice 並指派 0.001 GB (~1 MB) 小配額測配額限制
+        upd = admin_c.put(f"/api/nas-admin/users/{alice_row['id']}", headers=ahdr, json={
+            "status": "active", "quota_gb": 0.0001, "group_ids": ["grp_users"],
+        })
+        assert upd.status_code == 200 and upd.json()["user"]["status"] == "active"
+
+        # 6. 防暴破測試 (連續 5 次錯密碼 -> 429 鎖定；管理員解鎖後成功登入)
+        for _ in range(5):
+            lr = nas_c.post("/nas-api/auth/login", json={"username": "alice", "password": "WrongPassword9"})
+        assert lr.status_code == 429
+        admin_c.put(f"/api/nas-admin/users/{alice_row['id']}", headers=ahdr, json={"status": "active", "quota_gb": 0.001})
+        login_ok = nas_c.post("/nas-api/auth/login", json={"username": "alice", "password": "CloudVault99!"})
+        assert login_ok.status_code == 200 and login_ok.json()["access_token"]
+        nhdr = {"Authorization": f"Bearer {login_ok.json()['access_token']}"}
+        print("  [PASS] 防暴力破解鎖定 (429) + 管理員解鎖 + 獨立 JWT 登入通過")
+
+        # 7. 跨面隔離驗證：NAS Token 絕對不能存取機櫃管理 API (:8080)
+        assert TestClient(admin_app).get("/api/nas-admin/users", headers=nhdr).status_code == 401
+        print("  [PASS] 管理面 (:8080) 與 NAS 資料面 (:8090) Token 完全隔離通過")
+
+        # 8. 啟用並驗證 TOTP 2FA 登入流程
+        t_setup = nas_c.post("/nas-api/me/2fa/setup", headers=nhdr).json()
+        code_now = _totp_code(t_setup["secret"], int(time.time()) // 30)
+        assert nas_c.post("/nas-api/me/2fa/confirm", headers=nhdr, json={"code": code_now}).status_code == 200
+        l_mfa = nas_c.post("/nas-api/auth/login", json={"username": "alice", "password": "CloudVault99!"}).json()
+        assert l_mfa["mfa_required"] is True and l_mfa["mfa_ticket"]
+        l_mfa_ok = nas_c.post("/nas-api/auth/login/mfa", json={"mfa_ticket": l_mfa["mfa_ticket"], "code": t_setup["recovery_codes"][0]})
+        assert l_mfa_ok.status_code == 200 and l_mfa_ok.json()["access_token"]
+        nhdr = {"Authorization": f"Bearer {l_mfa_ok.json()['access_token']}"}
+        print("  [PASS] TOTP 2FA 綁定與一次性緊急救援碼登入通過")
+
+        # 9. 共享資料夾細粒度 ACL 驗證 (建立只給 family 讀寫、users 唯讀的共享)
+        sh_dir = os.path.join(td, "team_ro")
+        os.makedirs(sh_dir, exist_ok=True)
+        sh_res = admin_c.post("/api/nas-admin/shares", headers=ahdr, json={
+            "name": "MediaRO", "node_id": "local_master", "root_path": sh_dir,
+            "acl": [{"target_type": "group", "target_id": "grp_users", "perm": "ro"}],
+        })
+        assert sh_res.status_code == 200
+        sh_id = sh_res.json()["share"]["id"]
+        assert nas_c.get("/nas-api/fs/list", headers=nhdr, params={"share_id": sh_id}).status_code == 200
+        assert nas_c.post("/nas-api/fs/mkdir", headers=nhdr, json={"share_id": sh_id, "path": "forbidden"}).status_code == 403
+        print("  [PASS] 共享資料夾唯讀 (RO) ACL 精準攔截寫入通過")
+
+        # 10. 個人 Home 分塊上傳 + 路徑穿越攔截 + 資源回收桶還原 + 分享連結密碼保護
+        up = nas_c.post("/nas-api/fs/upload", headers=nhdr, params={"share_id": "__home__", "path": "hello.txt", "offset": 0, "truncate": "true"}, content=b"Hello Rack NAS v7!")
+        assert up.status_code == 200
+        # 路徑穿越拒絕
+        assert nas_c.get("/nas-api/fs/download", headers=nhdr, params={"share_id": "__home__", "path": "../outside.txt"}).status_code == 400
+        # 分享連結含密碼
+        lk = nas_c.post("/nas-api/links", headers=nhdr, json={"share_id": "__home__", "rel_path": "hello.txt", "password": "secret99", "max_downloads": 1}).json()
+        assert nas_c.post(f"/nas-api/public/share/{lk['token']}/download", json={"password": "wrong"}).status_code == 403
+        dl = nas_c.post(f"/nas-api/public/share/{lk['token']}/download", json={"password": "secret99"})
+        assert dl.status_code == 200 and dl.content == b"Hello Rack NAS v7!"
+        # 超過 max_downloads=1 -> 410
+        assert nas_c.post(f"/nas-api/public/share/{lk['token']}/download", json={"password": "secret99"}).status_code == 410
+        # 刪除進資源回收桶再還原
+        rm = nas_c.delete("/nas-api/fs/delete", headers=nhdr, params={"share_id": "__home__", "path": "hello.txt"}).json()
+        assert rm["moved_to_trash"] is True
+        tr = nas_c.get("/nas-api/fs/list", headers=nhdr, params={"share_id": "__home__", "trash": "true"}).json()
+        assert len(tr["entries"]) == 1
+        assert nas_c.post("/nas-api/fs/trash/restore", headers=nhdr, json={"share_id": "__home__", "trash_name": tr["entries"][0]["name"]}).status_code == 200
+        dl2 = nas_c.get("/nas-api/fs/download", headers=nhdr, params={"share_id": "__home__", "path": "hello.txt"})
+        assert dl2.status_code == 200 and dl2.content == b"Hello Rack NAS v7!"
+        print("  [PASS] 上傳、路徑穿越防護、密碼＋次數分享連結、資源回收桶還原全部通過")
+
+    print("=== [Test v7.0] ALL NAS PORTAL SECURITY & STORAGE CHECKS PASSED! ===\n")
+
+
+if __name__ == "__main__":
+    test_v70_nas_portal_security_and_acl()

@@ -1,5 +1,8 @@
 <template>
   <div class="space-y-8">
+    <!-- v7.0 企業級獨立 NAS 網頁、帳號權限與全機櫃 USB/PCIe 磁碟掛載中心 -->
+    <NasAdminControlPanel v-if="mode === 'nas'" @toast="(m, tp) => $emit('toast', m, tp)" />
+
     <div v-if="mode === 'nas'" class="rm-card p-6 space-y-5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -172,6 +175,7 @@
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
+import NasAdminControlPanel from '../components/NasAdminControlPanel.vue'
 
 const { t } = useI18n()
 

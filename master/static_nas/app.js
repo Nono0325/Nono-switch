@@ -1,0 +1,855 @@
+/* Rack Master v7.0 Standalone Cloud NAS Web Portal (:8090) */
+(() => {
+  const CHUNK_SIZE = 2 * 1024 * 1024;
+  const state = {
+    theme: localStorage.getItem('nas_theme') || 'dark',
+    portal: { enabled: true, site_name: 'Nono Cloud NAS', subtitle: 'Rack Master 私有雲端儲存中心', registration_mode: 'approval', require_email_verify: true, max_upload_mb: 2048 },
+    token: localStorage.getItem('nas_access_token') || '',
+    user: null,
+    shares: [],
+    favorites: [],
+    links: [],
+    sessions: [],
+    authTab: 'login', // login | register | verify | mfa
+    mfaTicket: '',
+    mfaUsername: '',
+    verifyUsername: '',
+    captcha: null,
+    authMsg: null, // { type: 'err'|'ok'|'info', text }
+    // Workspace state
+    view: 'files', // files | favorites | links | trash | security
+    shareId: '__home__',
+    path: '',
+    entries: [],
+    perm: 'rw',
+    layout: localStorage.getItem('nas_layout') || 'list',
+    search: '',
+    loading: false,
+    uploadProgress: null, // { name, pct }
+    totpSetup: null,
+    // Public share link (?share=TOKEN)
+    publicToken: new URLSearchParams(window.location.search).get('share') || '',
+    publicMeta: null,
+    publicErr: '',
+  };
+
+  document.documentElement.setAttribute('data-theme', state.theme);
+
+  function esc(s) {
+    return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function fmtBytes(b) {
+    const n = Number(b || 0);
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 ** 2) return `${(n / 1024).toFixed(1)} KB`;
+    if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+    return `${(n / 1024 ** 3).toFixed(2)} GB`;
+  }
+  function fmtTime(ts) {
+    if (!ts) return '—';
+    return new Date(ts * 1000).toLocaleString('zh-TW', { hour12: false });
+  }
+  function fileIcon(e) {
+    if (e.is_dir) return '📁';
+    const ext = (e.name.split('.').pop() || '').toLowerCase();
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(ext)) return '🖼️';
+    if (['mp4', 'webm', 'mov', 'mkv', 'avi'].includes(ext)) return '🎬';
+    if (['mp3', 'wav', 'flac', 'ogg', 'm4a'].includes(ext)) return '🎵';
+    if (['pdf'].includes(ext)) return '📕';
+    if (['zip', 'tar', 'gz', '7z', 'rar'].includes(ext)) return '🗜️';
+    if (['txt', 'md', 'json', 'py', 'js', 'ts', 'vue', 'html', 'css', 'yaml', 'yml', 'csv', 'log'].includes(ext)) return '📝';
+    return '📄';
+  }
+  function toast(text, isErr = false) {
+    const el = document.getElementById('toast-root');
+    el.innerHTML = `<div class="toast" style="border-color:${isErr ? 'var(--err)' : 'var(--accent)'}">${esc(text)}</div>`;
+    clearTimeout(toast._t);
+    toast._t = setTimeout(() => { el.innerHTML = ''; }, 3600);
+  }
+  function closeModal() {
+    document.getElementById('modal-root').innerHTML = '';
+  }
+
+  async function api(url, opts = {}) {
+    const headers = Object.assign({}, opts.headers || {});
+    if (state.token) headers['Authorization'] = `Bearer ${state.token}`;
+    let body = opts.body;
+    if (body && !(body instanceof Blob) && !(body instanceof ArrayBuffer) && typeof body !== 'string') {
+      headers['Content-Type'] = 'application/json';
+      body = JSON.stringify(body);
+    }
+    let res = await fetch(url, { method: opts.method || 'GET', headers, body, credentials: 'include' });
+    if (res.status === 401 && state.user && !url.includes('/auth/')) {
+      // 嘗試靜默 Refresh Session
+      const rf = await fetch('/nas-api/auth/refresh', { method: 'POST', credentials: 'include' });
+      if (rf.ok) {
+        const d = await rf.json();
+        state.token = d.access_token;
+        localStorage.setItem('nas_access_token', state.token);
+        headers['Authorization'] = `Bearer ${state.token}`;
+        res = await fetch(url, { method: opts.method || 'GET', headers, body, credentials: 'include' });
+      } else {
+        logoutLocal();
+        throw new Error('登入憑證已過期，請重新登入');
+      }
+    }
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try { const j = await res.json(); msg = j.detail || msg; } catch {}
+      throw new Error(msg);
+    }
+    return opts.raw ? res : res.json();
+  }
+
+  function logoutLocal() {
+    state.token = '';
+    state.user = null;
+    localStorage.removeItem('nas_access_token');
+    render();
+  }
+
+  async function loadCaptcha() {
+    try {
+      state.captcha = await api('/nas-api/auth/captcha');
+    } catch {
+      state.captcha = null;
+    }
+    render();
+  }
+
+  async function loadMeAndFiles() {
+    const me = await api('/nas-api/me');
+    state.user = me.user;
+    state.shares = me.shares || [];
+    state.favorites = me.favorites || [];
+    await loadCurrentView();
+  }
+
+  async function loadCurrentView() {
+    state.loading = true;
+    render();
+    try {
+      if (state.view === 'files') {
+        const res = await api(`/nas-api/fs/list?share_id=${encodeURIComponent(state.shareId)}&path=${encodeURIComponent(state.path)}`);
+        state.entries = res.entries || [];
+        state.perm = res.perm || 'ro';
+      } else if (state.view === 'trash') {
+        const res = await api(`/nas-api/fs/list?share_id=${encodeURIComponent(state.shareId)}&trash=true`);
+        state.entries = res.entries || [];
+        state.perm = res.perm || 'ro';
+      } else if (state.view === 'links') {
+        const res = await api('/nas-api/links');
+        state.links = res.links || [];
+      } else if (state.view === 'security') {
+        const res = await api('/nas-api/me/sessions');
+        state.sessions = res.sessions || [];
+      } else if (state.view === 'favorites') {
+        const me = await api('/nas-api/me');
+        state.favorites = me.favorites || [];
+      }
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      state.loading = false;
+      render();
+    }
+  }
+
+  function fileUrl(shareId, relPath, inline = false) {
+    return `/nas-api/fs/download?share_id=${encodeURIComponent(shareId)}&path=${encodeURIComponent(relPath)}&inline=${inline ? 'true' : 'false'}&token=${encodeURIComponent(state.token)}`;
+  }
+
+  async function uploadFiles(fileList) {
+    if (!fileList || !fileList.length) return;
+    if (state.perm !== 'rw') { toast('目前共享空間為唯讀權限，無法上傳', true); return; }
+    for (const file of Array.from(fileList)) {
+      const targetPath = state.path ? `${state.path}/${file.name}` : file.name;
+      const total = Math.max(1, file.size);
+      let offset = 0;
+      try {
+        while (offset < file.size || (file.size === 0 && offset === 0)) {
+          const slice = file.slice(offset, offset + CHUNK_SIZE);
+          state.uploadProgress = { name: file.name, pct: Math.min(99, Math.round((offset / total) * 100)) };
+          render();
+          await api(
+            `/nas-api/fs/upload?share_id=${encodeURIComponent(state.shareId)}&path=${encodeURIComponent(targetPath)}&offset=${offset}&truncate=${offset === 0 ? 'true' : 'false'}`,
+            { method: 'POST', body: slice }
+          );
+          offset += slice.size;
+          if (file.size === 0) break;
+        }
+        toast(`已上傳 ${file.name}`);
+      } catch (e) {
+        toast(`上傳失敗 (${file.name})：${e.message}`, true);
+      }
+    }
+    state.uploadProgress = null;
+    await loadMeAndFiles();
+  }
+
+  function openPreview(entry) {
+    const ext = (entry.name.split('.').pop() || '').toLowerCase();
+    const url = fileUrl(state.shareId, entry.path, true);
+    const dlUrl = fileUrl(state.shareId, entry.path, false);
+    let bodyHtml = `<div class="muted" style="padding:24px 0">此格式暫不支援直接預覽，請點擊下方按鈕下載檔案。</div>`;
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(ext)) {
+      bodyHtml = `<img class="preview-media" src="${url}" alt="${esc(entry.name)}" />`;
+    } else if (['mp4', 'webm', 'mov'].includes(ext)) {
+      bodyHtml = `<video class="preview-media" controls autoplay src="${url}"></video>`;
+    } else if (['mp3', 'wav', 'ogg', 'm4a', 'flac'].includes(ext)) {
+      bodyHtml = `<audio controls style="width:100%;margin:20px 0" src="${url}"></audio>`;
+    } else if (ext === 'pdf') {
+      bodyHtml = `<iframe src="${url}" style="width:100%;height:65vh;border:none;border-radius:10px;background:#fff"></iframe>`;
+    } else if (['txt', 'md', 'json', 'py', 'js', 'ts', 'vue', 'html', 'css', 'yaml', 'yml', 'csv', 'log'].includes(ext)) {
+      bodyHtml = `<pre id="txt-preview-pre" class="mono" style="max-height:60vh;overflow:auto;background:var(--panel-2);padding:14px;border-radius:10px;font-size:12.5px;white-space:pre-wrap">讀取文字內容中...</pre>`;
+      fetch(url).then(r => r.text()).then(t => {
+        const pre = document.getElementById('txt-preview-pre');
+        if (pre) pre.textContent = t.slice(0, 120000);
+      });
+    }
+    document.getElementById('modal-root').innerHTML = `
+      <div class="modal-backdrop" onclick="if(event.target===this)window._nasCloseModal()">
+        <div class="modal-box">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px">
+            <div style="font-weight:700;font-size:15px;overflow:hidden;text-overflow:ellipsis">${fileIcon(entry)} ${esc(entry.name)}</div>
+            <div style="display:flex;gap:8px">
+              <a class="btn btn-primary btn-sm" href="${dlUrl}" download>⬇️ 下載</a>
+              <button class="btn btn-sm" onclick="window._nasCloseModal()">關閉</button>
+            </div>
+          </div>
+          ${bodyHtml}
+        </div>
+      </div>`;
+  }
+
+  function openShareModal(entry) {
+    document.getElementById('modal-root').innerHTML = `
+      <div class="modal-backdrop" onclick="if(event.target===this)window._nasCloseModal()">
+        <div class="modal-box" style="max-width:460px">
+          <h3 style="margin:0 0 6px">🔗 建立加密分享連結</h3>
+          <div class="muted" style="margin-bottom:14px">檔案：${esc(entry.name)}</div>
+          <div class="field"><label>提取密碼（選填，留空則免密碼）</label><input id="sl-pw" class="input" type="password" placeholder="建議設定 4–16 碼分享密碼" /></div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div class="field"><label>有效天數（0=永久）</label><input id="sl-days" class="input" type="number" value="${state.portal.link_default_days || 7}" min="0" max="365" /></div>
+            <div class="field"><label>下載次數上限（0=不限）</label><input id="sl-max" class="input" type="number" value="0" min="0" max="999" /></div>
+          </div>
+          <div id="sl-result"></div>
+          <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px">
+            <button class="btn" onclick="window._nasCloseModal()">關閉</button>
+            <button class="btn btn-primary" id="sl-create-btn">產生分享連結</button>
+          </div>
+        </div>
+      </div>`;
+    document.getElementById('sl-create-btn').onclick = async () => {
+      try {
+        const res = await api('/nas-api/links', {
+          method: 'POST',
+          body: {
+            share_id: state.shareId,
+            rel_path: entry.path,
+            password: document.getElementById('sl-pw').value,
+            expires_days: Number(document.getElementById('sl-days').value || 0),
+            max_downloads: Number(document.getElementById('sl-max').value || 0),
+          },
+        });
+        const fullUrl = `${window.location.origin}/?share=${encodeURIComponent(res.token)}`;
+        document.getElementById('sl-result').innerHTML = `
+          <div class="alert alert-ok" style="margin-top:10px">
+            分享連結已建立！<br/>
+            <input class="input mono" style="margin-top:6px;font-size:12px" value="${esc(fullUrl)}" readonly onclick="this.select()" />
+          </div>`;
+        try { await navigator.clipboard.writeText(fullUrl); toast('分享連結已複製到剪貼簿'); } catch {}
+      } catch (e) {
+        toast(e.message, true);
+      }
+    };
+  }
+
+  function renderPublicShare() {
+    const m = state.publicMeta;
+    document.getElementById('app').innerHTML = `
+      <div class="auth-wrap">
+        <div class="auth-card">
+          <div class="brand-row">
+            <div class="brand-logo">☁</div>
+            <div><h1 class="brand-title">${esc(state.portal.site_name)}</h1><p class="brand-sub">外部分享檔案提取</p></div>
+          </div>
+          ${state.publicErr ? `<div class="alert alert-err">${esc(state.publicErr)}</div>` : ''}
+          ${m ? `
+            <div class="card" style="background:var(--panel-2);margin-bottom:16px">
+              <div style="font-size:15px;font-weight:700">📄 ${esc(m.filename)}</div>
+              <div class="muted" style="margin-top:6px">
+                下載次數：${m.download_count}${m.max_downloads ? ' / ' + m.max_downloads : '（不限）'} ·
+                到期：${m.expires_at ? fmtTime(m.expires_at) : '永久有效'}
+              </div>
+            </div>
+            ${m.has_password ? `<div class="field"><label>此分享受密碼保護，請輸入提取密碼</label><input id="pub-pw" class="input" type="password" placeholder="輸入分享密碼" /></div>` : ''}
+            <button id="pub-dl-btn" class="btn btn-primary btn-block">⬇️ 立即安全下載檔案</button>
+          ` : ''}
+          <div style="text-align:center;margin-top:16px"><a href="/">← 返回 NAS 登入頁</a></div>
+        </div>
+      </div>`;
+    const btn = document.getElementById('pub-dl-btn');
+    if (btn) {
+      btn.onclick = async () => {
+        try {
+          const pw = document.getElementById('pub-pw')?.value || '';
+          const res = await fetch(`/nas-api/public/share/${encodeURIComponent(state.publicToken)}/download`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }),
+          });
+          if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.detail || '下載失敗'); }
+          const blob = await res.blob();
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = m.filename;
+          a.click();
+          toast('開始下載檔案');
+        } catch (e) {
+          toast(e.message, true);
+        }
+      };
+    }
+  }
+
+  function renderAuth() {
+    const p = state.portal;
+    const regClosed = p.registration_mode === 'closed';
+    const msgHtml = state.authMsg ? `<div class="alert alert-${state.authMsg.type}">${esc(state.authMsg.text)}</div>` : '';
+    let formHtml = '';
+
+    if (!p.enabled) {
+      formHtml = `<div class="alert alert-err">此 NAS 網頁目前由機櫃管理員暫停維護中，請稍後再試。</div>`;
+    } else if (state.authTab === 'mfa') {
+      formHtml = `
+        <div class="alert alert-info">帳號 <b>${esc(state.mfaUsername)}</b> 已啟用雙重驗證（2FA），請輸入手機驗證器 6 碼動態碼或緊急救援碼。</div>
+        <form id="f-mfa">
+          <div class="field"><label>6 碼動態驗證碼 / 救援碼</label><input id="mfa-code" class="input mono" placeholder="123456" autofocus required /></div>
+          <button class="btn btn-primary btn-block" type="submit">驗證並安全登入</button>
+          <button type="button" class="btn btn-block" style="margin-top:8px" onclick="window._nasSetTab('login')">返回重新登入</button>
+        </form>`;
+    } else if (state.authTab === 'login') {
+      formHtml = `
+        <form id="f-login">
+          <div class="field"><label>NAS 帳號名稱</label><input id="l-user" class="input" autocomplete="username" placeholder="輸入帳號" required /></div>
+          <div class="field"><label>密碼</label><input id="l-pw" class="input" type="password" autocomplete="current-password" placeholder="輸入密碼" required /></div>
+          <button class="btn btn-primary btn-block" type="submit">🔐 安全登入私有雲端</button>
+        </form>
+        <div class="muted" style="margin-top:14px;text-align:center">連續錯誤達門檻將自動安全鎖定 · 所有權限由機櫃中心控管</div>`;
+    } else if (state.authTab === 'register') {
+      if (regClosed) {
+        formHtml = `<div class="alert alert-info">機櫃管理員已關閉公開自助註冊，請向機櫃管理員申請建立 NAS 帳號。</div>`;
+      } else {
+        const capHtml = state.captcha
+          ? `<img class="captcha-img" src="${state.captcha.svg_data_uri}" title="點擊重新整理驗證碼" onclick="window._nasReloadCaptcha()" />`
+          : `<button type="button" class="btn btn-sm" onclick="window._nasReloadCaptcha()">載入驗證碼</button>`;
+        formHtml = `
+          <form id="f-reg">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              <div class="field"><label>帳號 (3–32 英數)</label><input id="r-user" class="input" required /></div>
+              <div class="field"><label>顯示暱稱</label><input id="r-name" class="input" placeholder="例如：Nono" /></div>
+            </div>
+            <div class="field"><label>電子信箱（接收 6 碼驗證碼）</label><input id="r-email" class="input" type="email" placeholder="you@example.com" /></div>
+            <div class="field">
+              <label>密碼（≥8 碼，須含英文字母與數字）</label>
+              <input id="r-pw" class="input" type="password" required oninput="window._nasPwCheck(this.value)" />
+              <div class="pw-meter"><div id="pw-bar" style="width:0%;background:var(--err)"></div></div>
+            </div>
+            <div class="field"><label>確認密碼</label><input id="r-pw2" class="input" type="password" required /></div>
+            <div class="field">
+              <label>邀請碼（${p.registration_mode === 'invite_only' ? '必填' : '選填，持邀請碼可自動開通'}）</label>
+              <input id="r-inv" class="input mono" placeholder="NAS-XXXXXXXX" ${p.registration_mode === 'invite_only' ? 'required' : ''} />
+            </div>
+            <div class="field">
+              <label>防機器人驗證（點擊圖片可換題）</label>
+              <div class="captcha-row">${capHtml}<input id="r-cap" class="input mono" placeholder="輸入算式結果" required /></div>
+            </div>
+            <button class="btn btn-primary btn-block" type="submit">送出安全註冊申請</button>
+          </form>`;
+      }
+    } else if (state.authTab === 'verify') {
+      formHtml = `
+        <form id="f-verify">
+          <div class="field"><label>註冊帳號名稱</label><input id="v-user" class="input" value="${esc(state.verifyUsername)}" required /></div>
+          <div class="field"><label>6 碼一次性驗證碼（OTP）</label><input id="v-otp" class="input mono" placeholder="輸入 6 位數字" maxlength="6" required /></div>
+          <button class="btn btn-primary btn-block" type="submit">完成帳號驗證</button>
+          <button type="button" class="btn btn-block" style="margin-top:8px" id="v-resend-btn">重新寄發 / 產生驗證碼</button>
+        </form>
+        <div class="muted" style="margin-top:12px">若未設定 SMTP 郵件伺服器，機櫃管理員可直接於機櫃管理網頁檢視您的 6 碼驗證碼並協助核准。</div>`;
+    }
+
+    document.getElementById('app').innerHTML = `
+      <div class="auth-wrap">
+        <div class="auth-card">
+          <div class="brand-row">
+            <div class="brand-logo">☁</div>
+            <div>
+              <h1 class="brand-title">${esc(p.site_name)}</h1>
+              <p class="brand-sub">${esc(p.subtitle)}</p>
+            </div>
+          </div>
+          ${state.authTab !== 'mfa' ? `
+            <div class="auth-tabs">
+              <button class="auth-tab ${state.authTab === 'login' ? 'active' : ''}" onclick="window._nasSetTab('login')">安全登入</button>
+              <button class="auth-tab ${state.authTab === 'register' ? 'active' : ''}" onclick="window._nasSetTab('register')">註冊帳號</button>
+              <button class="auth-tab ${state.authTab === 'verify' ? 'active' : ''}" onclick="window._nasSetTab('verify')">輸入驗證碼</button>
+            </div>` : ''}
+          ${msgHtml}
+          ${formHtml}
+        </div>
+      </div>`;
+
+    const fl = document.getElementById('f-login');
+    if (fl) fl.onsubmit = async (ev) => {
+      ev.preventDefault();
+      state.authMsg = null;
+      try {
+        const res = await api('/nas-api/auth/login', {
+          method: 'POST',
+          body: { username: document.getElementById('l-user').value, password: document.getElementById('l-pw').value },
+        });
+        if (res.mfa_required) {
+          state.mfaTicket = res.mfa_ticket;
+          state.mfaUsername = res.username;
+          state.authTab = 'mfa';
+          render();
+          return;
+        }
+        state.token = res.access_token;
+        localStorage.setItem('nas_access_token', state.token);
+        await loadMeAndFiles();
+      } catch (e) {
+        state.authMsg = { type: 'err', text: e.message };
+        render();
+      }
+    };
+
+    const fm = document.getElementById('f-mfa');
+    if (fm) fm.onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        const res = await api('/nas-api/auth/login/mfa', {
+          method: 'POST',
+          body: { mfa_ticket: state.mfaTicket, code: document.getElementById('mfa-code').value },
+        });
+        state.token = res.access_token;
+        localStorage.setItem('nas_access_token', state.token);
+        state.authTab = 'login';
+        await loadMeAndFiles();
+      } catch (e) {
+        state.authMsg = { type: 'err', text: e.message };
+        render();
+      }
+    };
+
+    const fr = document.getElementById('f-reg');
+    if (fr) fr.onsubmit = async (ev) => {
+      ev.preventDefault();
+      const pw = document.getElementById('r-pw').value;
+      if (pw !== document.getElementById('r-pw2').value) {
+        state.authMsg = { type: 'err', text: '兩次輸入的密碼不一致' };
+        render(); return;
+      }
+      try {
+        const uname = document.getElementById('r-user').value.trim();
+        const res = await api('/nas-api/auth/register', {
+          method: 'POST',
+          body: {
+            username: uname,
+            display_name: document.getElementById('r-name').value.trim(),
+            email: document.getElementById('r-email').value.trim(),
+            password: pw,
+            invite_code: document.getElementById('r-inv').value.trim(),
+            captcha_token: state.captcha?.captcha_token || '',
+            captcha_answer: document.getElementById('r-cap').value.trim(),
+          },
+        });
+        state.verifyUsername = uname;
+        state.authMsg = { type: 'ok', text: res.message };
+        state.authTab = res.require_verification ? 'verify' : 'login';
+        render();
+      } catch (e) {
+        state.authMsg = { type: 'err', text: e.message };
+        await loadCaptcha();
+      }
+    };
+
+    const fv = document.getElementById('f-verify');
+    if (fv) fv.onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        const res = await api('/nas-api/auth/verify', {
+          method: 'POST',
+          body: { username: document.getElementById('v-user').value.trim(), otp_code: document.getElementById('v-otp').value.trim() },
+        });
+        state.authMsg = { type: 'ok', text: res.message };
+        state.authTab = 'login';
+        render();
+      } catch (e) {
+        state.authMsg = { type: 'err', text: e.message };
+        render();
+      }
+    };
+    const vrb = document.getElementById('v-resend-btn');
+    if (vrb) vrb.onclick = async () => {
+      try {
+        const res = await api('/nas-api/auth/resend-otp', { method: 'POST', body: { username: document.getElementById('v-user').value.trim() } });
+        state.authMsg = { type: 'info', text: res.message };
+        render();
+      } catch (e) {
+        state.authMsg = { type: 'err', text: e.message };
+        render();
+      }
+    };
+  }
+
+  function renderApp() {
+    const u = state.user;
+    const quotaBytes = (u.quota_gb || 0) * (1024 ** 3);
+    const pct = quotaBytes > 0 ? Math.min(100, Math.round((u.used_bytes / quotaBytes) * 100)) : 0;
+    const curShare = state.shares.find(s => s.id === state.shareId) || state.shares[0];
+
+    const filteredEntries = state.entries.filter(e => !state.search || e.name.toLowerCase().includes(state.search.toLowerCase()));
+    const crumbs = state.path ? state.path.split('/') : [];
+    const favSet = new Set(state.favorites.map(f => `${f.share_id}::${f.rel_path}`));
+
+    let mainHtml = '';
+    if (state.view === 'files' || state.view === 'trash') {
+      const isTrash = state.view === 'trash';
+      const crumbsHtml = isTrash
+        ? `<span style="font-weight:700">🗑️ 資源回收桶 — ${esc(curShare?.name || '')}</span>`
+        : `<button class="crumb-btn" onclick="window._nasGoPath('')">${esc(curShare?.name || '空間')}</button>` +
+          crumbs.map((c, i) => ` / <button class="crumb-btn" onclick="window._nasGoPath('${esc(crumbs.slice(0, i + 1).join('/'))}')">${esc(c)}</button>`).join('');
+
+      const progressHtml = state.uploadProgress
+        ? `<div class="alert alert-info">正在分塊上傳 <b>${esc(state.uploadProgress.name)}</b>（${state.uploadProgress.pct}%）...</div>` : '';
+
+      const rowsHtml = filteredEntries.length === 0
+        ? `<div class="muted" style="text-align:center;padding:48px 16px">${state.loading ? '載入中...' : (isTrash ? '資源回收桶是空的' : '此目錄尚無檔案，可直接拖曳檔案至此上傳')}</div>`
+        : (state.layout === 'grid' && !isTrash
+          ? `<div class="file-grid">${filteredEntries.map(e => `
+              <div class="grid-card">
+                <div class="grid-icon" onclick="window._nasOpenEntry('${esc(e.path)}', ${e.is_dir})">${fileIcon(e)}</div>
+                <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(e.name)}">${esc(e.name)}</div>
+                <div class="muted" style="font-size:11px">${e.is_dir ? '資料夾' : fmtBytes(e.size_bytes)}</div>
+                <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:auto">
+                  ${!e.is_dir ? `<a class="btn btn-sm" href="${fileUrl(state.shareId, e.path)}" download>⬇</a>` : ''}
+                  ${!e.is_dir ? `<button class="btn btn-sm" onclick="window._nasShareEntry('${esc(e.path)}')">🔗</button>` : ''}
+                  ${state.perm === 'rw' ? `<button class="btn btn-sm btn-danger" onclick="window._nasDelEntry('${esc(e.path)}', false)">🗑</button>` : ''}
+                </div>
+              </div>`).join('')}</div>`
+          : `<table class="file-table">
+              <thead><tr><th>名稱</th><th>大小</th><th>修改時間</th><th style="text-align:right">操作</th></tr></thead>
+              <tbody>${filteredEntries.map(e => {
+                const isFav = favSet.has(`${state.shareId}::${e.path}`);
+                return `<tr>
+                  <td><button class="file-name-btn" onclick="${isTrash ? '' : `window._nasOpenEntry('${esc(e.path)}', ${e.is_dir})`}">${fileIcon(e)} ${esc(e.name)}</button></td>
+                  <td class="mono muted">${e.is_dir ? '—' : fmtBytes(e.size_bytes)}</td>
+                  <td class="mono muted">${fmtTime(e.mtime)}</td>
+                  <td><div class="actions-cell">
+                    ${isTrash ? `
+                      <button class="btn btn-sm btn-primary" onclick="window._nasRestoreTrash('${esc(e.name)}')">♻️ 還原</button>
+                      <button class="btn btn-sm btn-danger" onclick="window._nasDelEntry('.rack_trash/${esc(e.name)}', true)">永久刪除</button>
+                    ` : `
+                      <button class="btn btn-sm" title="收藏" onclick="window._nasToggleFav('${esc(e.path)}')">${isFav ? '⭐' : '☆'}</button>
+                      ${!e.is_dir ? `<button class="btn btn-sm" onclick="window._nasOpenEntry('${esc(e.path)}', false)">預覽</button>` : ''}
+                      ${!e.is_dir ? `<a class="btn btn-sm" href="${fileUrl(state.shareId, e.path)}" download>下載</a>` : ''}
+                      ${!e.is_dir ? `<button class="btn btn-sm" onclick="window._nasShareEntry('${esc(e.path)}')">分享</button>` : ''}
+                      ${state.perm === 'rw' ? `<button class="btn btn-sm" onclick="window._nasRenameEntry('${esc(e.path)}', '${esc(e.name)}')">改名</button>` : ''}
+                      ${state.perm === 'rw' ? `<button class="btn btn-sm btn-danger" onclick="window._nasDelEntry('${esc(e.path)}', false)">刪除</button>` : ''}
+                    `}
+                  </div></td>
+                </tr>`;
+              }).join('')}</tbody></table>`);
+
+      mainHtml = `
+        <div class="toolbar">
+          <div class="crumbs">${crumbsHtml}</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap">
+            ${!isTrash && state.perm === 'rw' ? `
+              <button class="btn btn-sm" onclick="window._nasMkdir()">＋ 新增資料夾</button>
+              <label class="btn btn-primary btn-sm" style="cursor:pointer">⬆️ 上傳檔案<input id="file-upload-inp" type="file" multiple class="hidden" /></label>
+            ` : ''}
+            ${!isTrash ? `<button class="btn btn-sm" onclick="window._nasToggleLayout()">${state.layout === 'grid' ? '☰ 清單' : '⊞ 網格'}</button>` : ''}
+            <button class="btn btn-sm" onclick="window._nasRefresh()">↻ 重新整理</button>
+          </div>
+        </div>
+        ${progressHtml}
+        <div id="nas-dropzone" class="dropzone">${rowsHtml}</div>`;
+    } else if (state.view === 'favorites') {
+      mainHtml = `
+        <div class="card">
+          <h3>⭐ 星號收藏檔案</h3>
+          <div class="muted" style="margin-bottom:14px">快速存取您標記的重要文件與影音</div>
+          ${state.favorites.length === 0 ? '<div class="muted">尚無收藏項目</div>' : `
+            <table class="file-table"><thead><tr><th>名稱</th><th>路徑</th><th style="text-align:right">操作</th></tr></thead><tbody>
+              ${state.favorites.map(f => `<tr>
+                <td><b>${esc(f.name)}</b></td>
+                <td class="mono muted">${esc(f.share_id)} / ${esc(f.rel_path)}</td>
+                <td style="text-align:right"><a class="btn btn-sm btn-primary" href="${fileUrl(f.share_id, f.rel_path)}" download>下載</a></td>
+              </tr>`).join('')}
+            </tbody></table>`}
+        </div>`;
+    } else if (state.view === 'links') {
+      mainHtml = `
+        <div class="card">
+          <h3>🔗 我建立的分享連結</h3>
+          <div class="muted" style="margin-bottom:14px">可隨時撤銷公開分享連結或檢視下載次數</div>
+          ${state.links.length === 0 ? '<div class="muted">尚未建立任何分享連結</div>' : `
+            <table class="file-table"><thead><tr><th>檔案路徑</th><th>保護</th><th>下載次數</th><th>到期日</th><th style="text-align:right">操作</th></tr></thead><tbody>
+              ${state.links.map(l => {
+                const u = `${window.location.origin}/?share=${encodeURIComponent(l.token)}`;
+                return `<tr>
+                  <td class="mono">${esc(l.rel_path)}</td>
+                  <td>${l.has_password ? '🔒 密碼保護' : '🌐 公開'}</td>
+                  <td class="mono">${l.download_count}${l.max_downloads ? ' / ' + l.max_downloads : ''}</td>
+                  <td class="mono muted">${l.expires_at ? fmtTime(l.expires_at) : '永久'}</td>
+                  <td style="text-align:right;display:flex;gap:6px;justify-content:flex-end">
+                    <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(u)}');window._nasToast('已複製連結')">複製連結</button>
+                    <button class="btn btn-sm btn-danger" onclick="window._nasDelLink('${esc(l.token)}')">撤銷</button>
+                  </td>
+                </tr>`;
+              }).join('')}
+            </tbody></table>`}
+        </div>`;
+    } else if (state.view === 'security') {
+      const ts = state.totpSetup;
+      mainHtml = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px">
+          <div class="card">
+            <h3>🔑 變更登入密碼</h3>
+            <div class="muted" style="margin-bottom:12px">變更密碼後將立即強制登出所有其他裝置</div>
+            <form id="f-chpw">
+              <div class="field"><label>目前密碼</label><input id="cp-old" class="input" type="password" required /></div>
+              <div class="field"><label>新密碼（≥8 碼含英數）</label><input id="cp-new" class="input" type="password" required /></div>
+              <button class="btn btn-primary" type="submit">更新密碼</button>
+            </form>
+          </div>
+          <div class="card">
+            <h3>🛡️ 雙重驗證 (TOTP 2FA)</h3>
+            <div class="muted" style="margin-bottom:12px">支援 Google Authenticator / Authy，大幅提升雲端帳號安全性</div>
+            ${u.totp_enabled ? `
+              <div class="alert alert-ok">✅ 已啟用 TOTP 雙重驗證保護</div>
+              <form id="f-dis2fa">
+                <div class="field"><label>輸入目前密碼以停用 2FA</label><input id="d2-pw" class="input" type="password" required /></div>
+                <button class="btn btn-danger" type="submit">停用雙重驗證</button>
+              </form>
+            ` : (ts ? `
+              <div class="alert alert-info">請於手機驗證器新增金鑰（Secret）：<br/><b class="mono" style="font-size:14px">${esc(ts.secret)}</b></div>
+              <div class="muted" style="margin-bottom:8px">一次性緊急救援碼（請妥善保存）：</div>
+              <div class="mono" style="background:var(--panel-2);padding:10px;border-radius:10px;font-size:12px;margin-bottom:12px">${ts.recovery_codes.map(esc).join(' · ')}</div>
+              <form id="f-cf2fa">
+                <div class="field"><label>輸入驗證器顯示之 6 碼動態碼</label><input id="c2-code" class="input mono" maxlength="6" required /></div>
+                <button class="btn btn-primary" type="submit">確認啟用 2FA</button>
+              </form>
+            ` : `<button class="btn btn-primary" onclick="window._nasSetup2FA()">開始設定 TOTP 雙重驗證</button>`)}
+          </div>
+        </div>
+        <div class="card">
+          <h3>💻 活躍登入裝置與工作階段</h3>
+          <div class="muted" style="margin-bottom:12px">若發現異常裝置登入可立即單筆踢除</div>
+          <table class="file-table"><thead><tr><th>裝置</th><th>來源 IP</th><th>最後活躍</th><th style="text-align:right">操作</th></tr></thead><tbody>
+            ${state.sessions.map(s => `<tr>
+              <td><b>${esc(s.device_label)}</b><div class="muted" style="font-size:11px;max-width:320px;overflow:hidden;text-overflow:ellipsis">${esc(s.user_agent)}</div></td>
+              <td class="mono">${esc(s.ip)}</td>
+              <td class="mono muted">${fmtTime(s.last_seen_at)}</td>
+              <td style="text-align:right"><button class="btn btn-sm btn-danger" onclick="window._nasRevokeSess('${esc(s.session_id)}')">踢除登出</button></td>
+            </tr>`).join('')}
+          </tbody></table>
+        </div>`;
+    }
+
+    document.getElementById('app').innerHTML = `
+      <div class="app-shell">
+        <aside class="sidebar">
+          <div class="brand-row" style="margin-bottom:4px">
+            <div class="brand-logo" style="width:36px;height:36px;font-size:18px">☁</div>
+            <div style="min-width:0">
+              <div style="font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(state.portal.site_name)}</div>
+              <div class="muted" style="font-size:11px">${esc(u.display_name || u.username)}</div>
+            </div>
+          </div>
+
+          <div>
+            <div class="nav-section">雲端儲存空間</div>
+            ${state.shares.map(s => `
+              <button class="nav-item ${state.view === 'files' && state.shareId === s.id ? 'active' : ''}" onclick="window._nasPickShare('${esc(s.id)}')">
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${s.is_home ? '🏠' : '📂'} ${esc(s.name)}</span>
+                <span class="badge ${s.perm === 'rw' ? 'badge-rw' : 'badge-ro'}">${s.perm.toUpperCase()}</span>
+              </button>`).join('')}
+          </div>
+
+          <div>
+            <div class="nav-section">快捷與安全</div>
+            <button class="nav-item ${state.view === 'favorites' ? 'active' : ''}" onclick="window._nasSetView('favorites')"><span>⭐ 星號收藏</span><span class="badge">${state.favorites.length}</span></button>
+            <button class="nav-item ${state.view === 'links' ? 'active' : ''}" onclick="window._nasSetView('links')"><span>🔗 分享連結</span></button>
+            <button class="nav-item ${state.view === 'trash' ? 'active' : ''}" onclick="window._nasSetView('trash')"><span>🗑️ 資源回收桶</span></button>
+            <button class="nav-item ${state.view === 'security' ? 'active' : ''}" onclick="window._nasSetView('security')"><span>🛡️ 帳號安全與 2FA</span>${u.totp_enabled ? '<span class="badge badge-rw">2FA</span>' : ''}</button>
+          </div>
+
+          <div class="quota-box">
+            <div style="display:flex;justify-content:space-between"><span>個人 Home 配額</span><span class="mono">${u.quota_gb > 0 ? pct + '%' : '無上限'}</span></div>
+            <div class="quota-bar"><div style="width:${u.quota_gb > 0 ? pct : 12}%"></div></div>
+            <div class="muted mono">${fmtBytes(u.used_bytes)} / ${u.quota_gb > 0 ? u.quota_gb + ' GB' : '∞'}</div>
+          </div>
+        </aside>
+
+        <div class="main-col">
+          <header class="topbar">
+            <input id="nas-search" class="input search-input" placeholder="🔍 搜尋目前目錄檔案名稱..." value="${esc(state.search)}" />
+            <div style="display:flex;align-items:center;gap:8px">
+              <button class="btn btn-sm" onclick="window._nasToggleTheme()">${state.theme === 'dark' ? '☀️ 淺色' : '🌙 深色'}</button>
+              <button class="btn btn-sm btn-danger" onclick="window._nasLogout()">登出</button>
+            </div>
+          </header>
+          <main class="workspace">${mainHtml}</main>
+        </div>
+      </div>`;
+
+    const si = document.getElementById('nas-search');
+    if (si) si.oninput = (ev) => { state.search = ev.target.value; render(); };
+
+    const fu = document.getElementById('file-upload-inp');
+    if (fu) fu.onchange = (ev) => uploadFiles(ev.target.files);
+
+    const dz = document.getElementById('nas-dropzone');
+    if (dz) {
+      dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('drag-over'); };
+      dz.ondragleave = () => dz.classList.remove('drag-over');
+      dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('drag-over'); uploadFiles(e.dataTransfer.files); };
+    }
+
+    const fcp = document.getElementById('f-chpw');
+    if (fcp) fcp.onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        const res = await api('/nas-api/me/password', {
+          method: 'POST',
+          body: { old_password: document.getElementById('cp-old').value, new_password: document.getElementById('cp-new').value },
+        });
+        toast(res.message);
+        logoutLocal();
+      } catch (e) { toast(e.message, true); }
+    };
+    const fcf = document.getElementById('f-cf2fa');
+    if (fcf) fcf.onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        await api('/nas-api/me/2fa/confirm', { method: 'POST', body: { code: document.getElementById('c2-code').value } });
+        state.totpSetup = null;
+        toast('已成功啟用 TOTP 2FA 雙重驗證！');
+        await loadMeAndFiles();
+      } catch (e) { toast(e.message, true); }
+    };
+    const fdis = document.getElementById('f-dis2fa');
+    if (fdis) fdis.onsubmit = async (ev) => {
+      ev.preventDefault();
+      try {
+        await api('/nas-api/me/2fa/disable', { method: 'POST', body: { password: document.getElementById('d2-pw').value } });
+        toast('已停用 2FA');
+        await loadMeAndFiles();
+      } catch (e) { toast(e.message, true); }
+    };
+  }
+
+  function render() {
+    if (state.publicToken) return renderPublicShare();
+    if (!state.user) return renderAuth();
+    return renderApp();
+  }
+
+  // Global handlers
+  window._nasCloseModal = closeModal;
+  window._nasToast = toast;
+  window._nasSetTab = (t) => { state.authTab = t; state.authMsg = null; if (t === 'register') loadCaptcha(); else render(); };
+  window._nasReloadCaptcha = () => loadCaptcha();
+  window._nasPwCheck = (v) => {
+    const bar = document.getElementById('pw-bar');
+    if (!bar) return;
+    let score = 0;
+    if (v.length >= 8) score += 35;
+    if (/[A-Za-z]/.test(v) && /\d/.test(v)) score += 35;
+    if (v.length >= 12 || /[^A-Za-z0-9]/.test(v)) score += 30;
+    bar.style.width = `${score}%`;
+    bar.style.background = score >= 70 ? 'var(--ok)' : (score >= 40 ? 'var(--warn)' : 'var(--err)');
+  };
+  window._nasToggleTheme = () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    localStorage.setItem('nas_theme', state.theme);
+    document.documentElement.setAttribute('data-theme', state.theme);
+    render();
+  };
+  window._nasToggleLayout = () => {
+    state.layout = state.layout === 'list' ? 'grid' : 'list';
+    localStorage.setItem('nas_layout', state.layout);
+    render();
+  };
+  window._nasPickShare = (sid) => { state.shareId = sid; state.path = ''; state.view = 'files'; loadCurrentView(); };
+  window._nasSetView = (v) => { state.view = v; loadCurrentView(); };
+  window._nasGoPath = (p) => { state.path = p; loadCurrentView(); };
+  window._nasRefresh = () => loadCurrentView();
+  window._nasOpenEntry = (relPath, isDir) => {
+    if (isDir) { state.path = relPath; loadCurrentView(); return; }
+    const e = state.entries.find(x => x.path === relPath);
+    if (e) openPreview(e);
+  };
+  window._nasShareEntry = (relPath) => {
+    const e = state.entries.find(x => x.path === relPath);
+    if (e) openShareModal(e);
+  };
+  window._nasMkdir = async () => {
+    const name = prompt('請輸入新資料夾名稱：');
+    if (!name || !name.trim()) return;
+    const p = state.path ? `${state.path}/${name.trim()}` : name.trim();
+    try { await api('/nas-api/fs/mkdir', { method: 'POST', body: { share_id: state.shareId, path: p } }); toast('已建立資料夾'); loadCurrentView(); }
+    catch (e) { toast(e.message, true); }
+  };
+  window._nasRenameEntry = async (oldPath, oldName) => {
+    const nn = prompt('請輸入新名稱：', oldName);
+    if (!nn || !nn.trim() || nn.trim() === oldName) return;
+    const dir = oldPath.includes('/') ? oldPath.slice(0, oldPath.lastIndexOf('/')) : '';
+    const newPath = dir ? `${dir}/${nn.trim()}` : nn.trim();
+    try { await api('/nas-api/fs/rename', { method: 'POST', body: { share_id: state.shareId, old_path: oldPath, new_path: newPath } }); toast('已重新命名'); loadCurrentView(); }
+    catch (e) { toast(e.message, true); }
+  };
+  window._nasDelEntry = async (relPath, perm) => {
+    if (!confirm(perm ? `確定永久刪除 ${relPath}？（無法復原）` : `確定移至資源回收桶：${relPath}？`)) return;
+    try { await api(`/nas-api/fs/delete?share_id=${encodeURIComponent(state.shareId)}&path=${encodeURIComponent(relPath)}&permanent=${perm}`, { method: 'DELETE' }); toast(perm ? '已永久刪除' : '已移至資源回收桶'); loadMeAndFiles(); }
+    catch (e) { toast(e.message, true); }
+  };
+  window._nasRestoreTrash = async (tname) => {
+    try { await api('/nas-api/fs/trash/restore', { method: 'POST', body: { share_id: state.shareId, trash_name: tname } }); toast('已還原至原目錄'); loadCurrentView(); }
+    catch (e) { toast(e.message, true); }
+  };
+  window._nasToggleFav = async (relPath) => {
+    try { await api('/nas-api/favorites/toggle', { method: 'POST', body: { share_id: state.shareId, path: relPath } }); const me = await api('/nas-api/me'); state.favorites = me.favorites || []; render(); }
+    catch (e) { toast(e.message, true); }
+  };
+  window._nasDelLink = async (tok) => {
+    try { await api(`/nas-api/links/${encodeURIComponent(tok)}`, { method: 'DELETE' }); toast('已撤銷分享連結'); loadCurrentView(); }
+    catch (e) { toast(e.message, true); }
+  };
+  window._nasSetup2FA = async () => {
+    try { state.totpSetup = await api('/nas-api/me/2fa/setup', { method: 'POST' }); render(); }
+    catch (e) { toast(e.message, true); }
+  };
+  window._nasRevokeSess = async (sid) => {
+    try { await api(`/nas-api/me/sessions/${encodeURIComponent(sid)}/revoke`, { method: 'POST' }); toast('已踢除該裝置工作階段'); loadCurrentView(); }
+    catch (e) { toast(e.message, true); }
+  };
+  window._nasLogout = async () => {
+    try { await api('/nas-api/auth/logout', { method: 'POST' }); } catch {}
+    logoutLocal();
+  };
+
+  async function boot() {
+    try { state.portal = await api('/nas-api/portal/info'); document.title = `${state.portal.site_name} · 私有雲端儲存中心`; } catch {}
+    if (state.publicToken) {
+      try { state.publicMeta = await api(`/nas-api/public/share/${encodeURIComponent(state.publicToken)}`); }
+      catch (e) { state.publicErr = e.message; }
+      render(); return;
+    }
+    try { await loadMeAndFiles(); }
+    catch { state.user = null; render(); }
+  }
+  boot();
+})();
