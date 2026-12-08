@@ -6,16 +6,26 @@
 
 import os
 import re
+import time
 import mimetypes
+from collections import defaultdict, deque
 from typing import Callable, Optional
 from urllib.parse import quote
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Request, Response
 from fastapi.staticfiles import StaticFiles
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 NAS_COOKIE_NAME = "rm_nas_session"
 NAS_REFRESH_COOKIE = "rm_nas_refresh"
+UNSAFE_INLINE_MIMES = {
+    "text/html",
+    "application/xhtml+xml",
+    "image/svg+xml",
+    "application/javascript",
+    "text/javascript",
+    "application/xml",
+    "text/xml",
+}
 
 
 def _extract_ip(request: Request) -> str:
@@ -225,20 +235,55 @@ def create_nas_admin_router(listener, extract_ip_fn: Callable[[Request], str]) -
 # 2. 獨立個人雲端 NAS 網頁應用 (預設運行於 :8090，與 :8080 完全隔離)
 # ==============================================================================
 def create_nas_portal_app(listener) -> FastAPI:
-    nas_app = FastAPI(title="Rack Cloud NAS Portal", version="7.0.0")
-    nas_app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+    nas_app = FastAPI(title="Rack Cloud NAS Portal", version="7.0.0", docs_url=None, redoc_url=None, openapi_url=None)
+
+    # OWASP 防禦性安全閘道：同源隔離（移除萬用字元 CORS + credentials 誤配）、滑動視窗限流與完整安全標頭
+    rate_buckets = defaultdict(deque)
+    rate_rules = (
+        ("/nas-api/auth/register", 6, 60),
+        ("/nas-api/auth/verify", 10, 60),
+        ("/nas-api/auth/resend-otp", 6, 60),
+        ("/nas-api/auth/login", 20, 60),
+        ("/nas-api/public/share/", 25, 60),
     )
+
+    @nas_app.middleware("http")
+    async def nas_security_middleware(request: Request, call_next):
+        path = request.url.path
+        ip = _extract_ip(request) or "unknown"
+        now = time.time()
+        for prefix, max_req, win_s in rate_rules:
+            if path.startswith(prefix):
+                dq = rate_buckets[(ip, prefix)]
+                while dq and (now - dq[0]) > win_s:
+                    dq.popleft()
+                if len(dq) >= max_req:
+                    return JSONResponse(status_code=429, content={"detail": f"請求過於頻繁，請於 {win_s} 秒後再試"})
+                dq.append(now)
+                break
+
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        if "Content-Security-Policy" not in response.headers:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "
+                "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+                "object-src 'none'; frame-ancestors 'none'; base-uri 'self'"
+            )
+        if _is_https(request):
+            response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+        if path == "/" or path.startswith("/nas-api/") or path.endswith(".html"):
+            response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        return response
 
     def _current_user(request: Request) -> Optional[dict]:
         auth_h = request.headers.get("Authorization", "")
         tok = auth_h[7:].strip() if auth_h.lower().startswith("bearer ") else ""
         if not tok:
-            tok = request.cookies.get(NAS_COOKIE_NAME) or request.query_params.get("token") or ""
+            tok = request.cookies.get(NAS_COOKIE_NAME) or ""
         if not tok:
             return None
         return listener.nas_portal.verify_nas_jwt(tok, expected_kind="access")
@@ -510,15 +555,23 @@ def create_nas_portal_app(listener) -> FastAPI:
         try:
             chunk, s, e_pos, total, fn = await listener.nas_portal.fs_read_bytes(share_id, path, user=u, start=start, end=end)
             mt, _ = mimetypes.guess_type(fn)
+            safe_mt = mt or "application/octet-stream"
             disp = "inline" if inline else "attachment"
             hdrs = {
                 "Accept-Ranges": "bytes",
                 "Content-Disposition": f"{disp}; filename*=UTF-8''{quote(fn)}",
             }
+            # 防止惡意 HTML / SVG 檔案透過 inline 預覽在同源觸發 Stored XSS
+            if safe_mt.lower() in UNSAFE_INLINE_MIMES:
+                if inline:
+                    safe_mt = "text/plain; charset=utf-8"
+                    hdrs["Content-Security-Policy"] = "sandbox; default-src 'none'"
+                else:
+                    hdrs["Content-Security-Policy"] = "sandbox; default-src 'none'"
             if partial and total > 0:
                 hdrs["Content-Range"] = f"bytes {s}-{e_pos}/{total}"
-                return Response(content=chunk, status_code=206, media_type=mt or "application/octet-stream", headers=hdrs)
-            return Response(content=chunk, status_code=200, media_type=mt or "application/octet-stream", headers=hdrs)
+                return Response(content=chunk, status_code=206, media_type=safe_mt, headers=hdrs)
+            return Response(content=chunk, status_code=200, media_type=safe_mt, headers=hdrs)
         except PermissionError as e:
             raise HTTPException(status_code=403, detail=str(e))
         except FileNotFoundError as e:

@@ -140,6 +140,41 @@ def test_v70_nas_portal_security_and_acl():
         assert dl2.status_code == 200 and dl2.content == b"Hello Rack NAS v7!"
         print("  [PASS] 上傳、路徑穿越防護、密碼＋次數分享連結、資源回收桶還原全部通過")
 
+        # 11. 巢狀資料夾上傳 + 帳號群組動態切換 (users -> family) 立即生效
+        up_dir = nas_c.post("/nas-api/fs/upload", headers=nhdr, params={"share_id": "__home__", "path": "Trip2026/Day1/note.txt", "offset": 0, "truncate": "true"}, content=b"nested-ok")
+        assert up_dir.status_code == 200
+        dl_nest = nas_c.get("/nas-api/fs/download", headers=nhdr, params={"share_id": "__home__", "path": "Trip2026/Day1/note.txt"})
+        assert dl_nest.status_code == 200 and dl_nest.content == b"nested-ok"
+        # 切換 alice 群組為 family，並將 MediaRO 改設為 family RW -> 立刻可寫入
+        admin_c.put(f"/api/nas-admin/shares/{sh_id}", headers=ahdr, json={
+            "acl": [
+                {"target_type": "group", "target_id": "grp_users", "perm": "ro"},
+                {"target_type": "group", "target_id": "grp_family", "perm": "rw"},
+            ],
+        })
+        admin_c.put(f"/api/nas-admin/users/{alice_row['id']}", headers=ahdr, json={"group_ids": ["grp_family"]})
+        assert nas_c.post("/nas-api/fs/mkdir", headers=nhdr, json={"share_id": sh_id, "path": "family_ok"}).status_code == 200
+        print("  [PASS] 巢狀資料夾上傳 + 即時切換群組 (users -> family) 權限生效通過")
+
+        # 12. OWASP 防禦性資安強化驗證 (安全標頭 / 隱藏 docs / 拒絕 URL token / 阻斷 HTML 預覽 Stored XSS)
+        hdr_chk = nas_c.get("/nas-api/portal/info")
+        assert hdr_chk.headers.get("x-content-type-options") == "nosniff"
+        assert hdr_chk.headers.get("x-frame-options") == "DENY"
+        assert "default-src 'self'" in (hdr_chk.headers.get("content-security-policy") or "")
+        assert "access-control-allow-origin" not in hdr_chk.headers
+        assert nas_c.get("/docs").status_code == 404
+        # 拒絕 ?token= 查詢參數驗證
+        fresh_nas = TestClient(nas_app)
+        raw_tok = l_mfa_ok.json()["access_token"]
+        assert fresh_nas.get("/nas-api/fs/download", params={"share_id": "__home__", "path": "hello.txt", "token": raw_tok}).status_code == 401
+        # 上傳 HTML 檔案以 inline 預覽時強制降級 text/plain + CSP sandbox
+        assert nas_c.post("/nas-api/fs/upload", headers=nhdr, params={"share_id": "__home__", "path": "test.html", "offset": 0, "truncate": "true"}, content=b"<script>alert(1)</script>").status_code == 200
+        xss_dl = nas_c.get("/nas-api/fs/download", headers=nhdr, params={"share_id": "__home__", "path": "test.html", "inline": "true"})
+        assert xss_dl.status_code == 200
+        assert xss_dl.headers.get("content-type", "").startswith("text/plain")
+        assert "sandbox" in (xss_dl.headers.get("content-security-policy") or "")
+        print("  [PASS] OWASP 資安標頭、隱藏 /docs、禁止 URL Token、HTML 預覽 Stored XSS 沙盒防護全部通過")
+
     print("=== [Test v7.0] ALL NAS PORTAL SECURITY & STORAGE CHECKS PASSED! ===\n")
 
 

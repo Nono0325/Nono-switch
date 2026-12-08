@@ -239,6 +239,13 @@
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
+            <select :value="(u.groups && u.groups[0] && u.groups[0].id) || 'grp_users'"
+              @change="updateNasUser(u, { group_ids: [$event.target.value] })"
+              :disabled="busy"
+              :title="$t('切換使用者所屬群組')"
+              class="bg-rack-panel border border-rack-border rounded-lg px-2 py-1 font-mono text-xs rm-text outline-none">
+              <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
+            </select>
             <button v-if="u.status !== 'active'" @click="updateNasUser(u, { status: 'active' })" :disabled="busy"
               class="px-3 py-1 rounded-lg rm-btn-primary font-semibold">{{ $t('核准啟用') }}</button>
             <button v-else @click="updateNasUser(u, { status: 'disabled' })" :disabled="busy"

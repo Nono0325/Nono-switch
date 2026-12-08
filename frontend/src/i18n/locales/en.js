@@ -1285,5 +1285,6 @@ export default {
   '已刪除 NAS 帳號': 'NAS account deleted',
   '已產生邀請碼': 'Generated invite code',
   '已儲存獨立 NAS 網頁與安全設定': 'Saved standalone NAS portal & security settings',
-  '已強制踢除該 NAS 連線': 'Revoked NAS session'
+  '已強制踢除該 NAS 連線': 'Revoked NAS session',
+  '切換使用者所屬群組': 'Change user group'
 }

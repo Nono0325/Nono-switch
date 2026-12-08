@@ -156,20 +156,69 @@
   }
 
   function fileUrl(shareId, relPath, inline = false) {
-    return `/nas-api/fs/download?share_id=${encodeURIComponent(shareId)}&path=${encodeURIComponent(relPath)}&inline=${inline ? 'true' : 'false'}&token=${encodeURIComponent(state.token)}`;
+    // 透過 HttpOnly Cookie 驗證，避免 JWT 出現在 URL / 瀏覽器紀錄 / 伺服器存取日誌
+    return `/nas-api/fs/download?share_id=${encodeURIComponent(shareId)}&path=${encodeURIComponent(relPath)}&inline=${inline ? 'true' : 'false'}`;
   }
 
-  async function uploadFiles(fileList) {
-    if (!fileList || !fileList.length) return;
+  async function collectDroppedFiles(dataTransfer) {
+    const items = Array.from(dataTransfer?.items || []);
+    const collected = [];
+    async function walkEntry(entry, prefix) {
+      if (!entry) return;
+      if (entry.isFile) {
+        await new Promise((resolve) => {
+          entry.file((f) => {
+            collected.push({ file: f, relPath: prefix ? `${prefix}/${f.name}` : f.name });
+            resolve();
+          }, () => resolve());
+        });
+      } else if (entry.isDirectory) {
+        const dirRel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        const reader = entry.createReader();
+        const readAll = async () => {
+          const batch = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
+          if (!batch || !batch.length) return;
+          for (const child of batch) {
+            await walkEntry(child, dirRel);
+          }
+          await readAll();
+        };
+        await readAll();
+      }
+    }
+    const hasEntries = items.some((it) => typeof it.webkitGetAsEntry === 'function');
+    if (hasEntries) {
+      for (const it of items) {
+        const entry = it.webkitGetAsEntry();
+        if (entry) await walkEntry(entry, '');
+      }
+      if (collected.length) return collected;
+    }
+    return Array.from(dataTransfer?.files || []).map((f) => ({
+      file: f,
+      relPath: (f.webkitRelativePath || f.name).replace(/^\/+/, ''),
+    }));
+  }
+
+  async function uploadEntries(entriesList) {
+    if (!entriesList || !entriesList.length) return;
     if (state.perm !== 'rw') { toast('目前共享空間為唯讀權限，無法上傳', true); return; }
-    for (const file of Array.from(fileList)) {
-      const targetPath = state.path ? `${state.path}/${file.name}` : file.name;
+    let okCount = 0;
+    const totalCount = entriesList.length;
+    for (let idx = 0; idx < totalCount; idx++) {
+      const { file, relPath } = entriesList[idx];
+      const cleanRel = String(relPath || file.name).replace(/\\/g, '/').replace(/^\/+/, '');
+      if (!cleanRel || cleanRel.includes('..')) continue;
+      const targetPath = state.path ? `${state.path}/${cleanRel}` : cleanRel;
       const total = Math.max(1, file.size);
       let offset = 0;
       try {
         while (offset < file.size || (file.size === 0 && offset === 0)) {
           const slice = file.slice(offset, offset + CHUNK_SIZE);
-          state.uploadProgress = { name: file.name, pct: Math.min(99, Math.round((offset / total) * 100)) };
+          state.uploadProgress = {
+            name: totalCount > 1 ? `(${idx + 1}/${totalCount}) ${cleanRel}` : cleanRel,
+            pct: Math.min(99, Math.round((offset / total) * 100)),
+          };
           render();
           await api(
             `/nas-api/fs/upload?share_id=${encodeURIComponent(state.shareId)}&path=${encodeURIComponent(targetPath)}&offset=${offset}&truncate=${offset === 0 ? 'true' : 'false'}`,
@@ -178,13 +227,25 @@
           offset += slice.size;
           if (file.size === 0) break;
         }
-        toast(`已上傳 ${file.name}`);
+        okCount++;
       } catch (e) {
-        toast(`上傳失敗 (${file.name})：${e.message}`, true);
+        toast(`上傳失敗 (${cleanRel})：${e.message}`, true);
       }
     }
     state.uploadProgress = null;
+    if (okCount > 0) {
+      toast(totalCount > 1 ? `已完成上傳 ${okCount} / ${totalCount} 個檔案（保留完整資料夾結構）` : `已上傳 ${entriesList[0].file.name}`);
+    }
     await loadMeAndFiles();
+  }
+
+  async function uploadFiles(fileList) {
+    if (!fileList || !fileList.length) return;
+    const mapped = Array.from(fileList).map((f) => ({
+      file: f,
+      relPath: (f.webkitRelativePath || f.name).replace(/^\/+/, ''),
+    }));
+    await uploadEntries(mapped);
   }
 
   function openPreview(entry) {
@@ -517,24 +578,24 @@
       const isTrash = state.view === 'trash';
       const crumbsHtml = isTrash
         ? `<span style="font-weight:700">🗑️ 資源回收桶 — ${esc(curShare?.name || '')}</span>`
-        : `<button class="crumb-btn" onclick="window._nasGoPath('')">${esc(curShare?.name || '空間')}</button>` +
-          crumbs.map((c, i) => ` / <button class="crumb-btn" onclick="window._nasGoPath('${esc(crumbs.slice(0, i + 1).join('/'))}')">${esc(c)}</button>`).join('');
+        : `<button class="crumb-btn" data-crumb="">${esc(curShare?.name || '空間')}</button>` +
+          crumbs.map((c, i) => ` / <button class="crumb-btn" data-crumb="${esc(crumbs.slice(0, i + 1).join('/'))}">${esc(c)}</button>`).join('');
 
       const progressHtml = state.uploadProgress
         ? `<div class="alert alert-info">正在分塊上傳 <b>${esc(state.uploadProgress.name)}</b>（${state.uploadProgress.pct}%）...</div>` : '';
 
       const rowsHtml = filteredEntries.length === 0
-        ? `<div class="muted" style="text-align:center;padding:48px 16px">${state.loading ? '載入中...' : (isTrash ? '資源回收桶是空的' : '此目錄尚無檔案，可直接拖曳檔案至此上傳')}</div>`
+        ? `<div class="muted" style="text-align:center;padding:48px 16px">${state.loading ? '載入中...' : (isTrash ? '資源回收桶是空的' : '此目錄尚無檔案，可直接拖曳檔案或整個資料夾至此上傳')}</div>`
         : (state.layout === 'grid' && !isTrash
           ? `<div class="file-grid">${filteredEntries.map(e => `
               <div class="grid-card">
-                <div class="grid-icon" onclick="window._nasOpenEntry('${esc(e.path)}', ${e.is_dir})">${fileIcon(e)}</div>
+                <div class="grid-icon" data-act="open" data-path="${esc(e.path)}" data-isdir="${e.is_dir ? '1' : '0'}">${fileIcon(e)}</div>
                 <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(e.name)}">${esc(e.name)}</div>
                 <div class="muted" style="font-size:11px">${e.is_dir ? '資料夾' : fmtBytes(e.size_bytes)}</div>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:auto">
                   ${!e.is_dir ? `<a class="btn btn-sm" href="${fileUrl(state.shareId, e.path)}" download>⬇</a>` : ''}
-                  ${!e.is_dir ? `<button class="btn btn-sm" onclick="window._nasShareEntry('${esc(e.path)}')">🔗</button>` : ''}
-                  ${state.perm === 'rw' ? `<button class="btn btn-sm btn-danger" onclick="window._nasDelEntry('${esc(e.path)}', false)">🗑</button>` : ''}
+                  ${!e.is_dir ? `<button class="btn btn-sm" data-act="share" data-path="${esc(e.path)}">🔗</button>` : ''}
+                  ${state.perm === 'rw' ? `<button class="btn btn-sm btn-danger" data-act="delete" data-path="${esc(e.path)}" data-perm="0">🗑</button>` : ''}
                 </div>
               </div>`).join('')}</div>`
           : `<table class="file-table">
@@ -542,20 +603,20 @@
               <tbody>${filteredEntries.map(e => {
                 const isFav = favSet.has(`${state.shareId}::${e.path}`);
                 return `<tr>
-                  <td><button class="file-name-btn" onclick="${isTrash ? '' : `window._nasOpenEntry('${esc(e.path)}', ${e.is_dir})`}">${fileIcon(e)} ${esc(e.name)}</button></td>
+                  <td><button class="file-name-btn" ${isTrash ? '' : `data-act="open" data-path="${esc(e.path)}" data-isdir="${e.is_dir ? '1' : '0'}"`}>${fileIcon(e)} ${esc(e.name)}</button></td>
                   <td class="mono muted">${e.is_dir ? '—' : fmtBytes(e.size_bytes)}</td>
                   <td class="mono muted">${fmtTime(e.mtime)}</td>
                   <td><div class="actions-cell">
                     ${isTrash ? `
-                      <button class="btn btn-sm btn-primary" onclick="window._nasRestoreTrash('${esc(e.name)}')">♻️ 還原</button>
-                      <button class="btn btn-sm btn-danger" onclick="window._nasDelEntry('.rack_trash/${esc(e.name)}', true)">永久刪除</button>
+                      <button class="btn btn-sm btn-primary" data-act="restore" data-name="${esc(e.name)}">♻️ 還原</button>
+                      <button class="btn btn-sm btn-danger" data-act="delete" data-path=".rack_trash/${esc(e.name)}" data-perm="1">永久刪除</button>
                     ` : `
-                      <button class="btn btn-sm" title="收藏" onclick="window._nasToggleFav('${esc(e.path)}')">${isFav ? '⭐' : '☆'}</button>
-                      ${!e.is_dir ? `<button class="btn btn-sm" onclick="window._nasOpenEntry('${esc(e.path)}', false)">預覽</button>` : ''}
+                      <button class="btn btn-sm" title="收藏" data-act="fav" data-path="${esc(e.path)}">${isFav ? '⭐' : '☆'}</button>
+                      ${!e.is_dir ? `<button class="btn btn-sm" data-act="open" data-path="${esc(e.path)}" data-isdir="0">預覽</button>` : ''}
                       ${!e.is_dir ? `<a class="btn btn-sm" href="${fileUrl(state.shareId, e.path)}" download>下載</a>` : ''}
-                      ${!e.is_dir ? `<button class="btn btn-sm" onclick="window._nasShareEntry('${esc(e.path)}')">分享</button>` : ''}
-                      ${state.perm === 'rw' ? `<button class="btn btn-sm" onclick="window._nasRenameEntry('${esc(e.path)}', '${esc(e.name)}')">改名</button>` : ''}
-                      ${state.perm === 'rw' ? `<button class="btn btn-sm btn-danger" onclick="window._nasDelEntry('${esc(e.path)}', false)">刪除</button>` : ''}
+                      ${!e.is_dir ? `<button class="btn btn-sm" data-act="share" data-path="${esc(e.path)}">分享</button>` : ''}
+                      ${state.perm === 'rw' ? `<button class="btn btn-sm" data-act="rename" data-path="${esc(e.path)}" data-name="${esc(e.name)}">改名</button>` : ''}
+                      ${state.perm === 'rw' ? `<button class="btn btn-sm btn-danger" data-act="delete" data-path="${esc(e.path)}" data-perm="0">刪除</button>` : ''}
                     `}
                   </div></td>
                 </tr>`;
@@ -568,6 +629,7 @@
             ${!isTrash && state.perm === 'rw' ? `
               <button class="btn btn-sm" onclick="window._nasMkdir()">＋ 新增資料夾</button>
               <label class="btn btn-primary btn-sm" style="cursor:pointer">⬆️ 上傳檔案<input id="file-upload-inp" type="file" multiple class="hidden" /></label>
+              <label class="btn btn-sm" style="cursor:pointer">📁 上傳資料夾<input id="folder-upload-inp" type="file" webkitdirectory directory multiple class="hidden" /></label>
             ` : ''}
             ${!isTrash ? `<button class="btn btn-sm" onclick="window._nasToggleLayout()">${state.layout === 'grid' ? '☰ 清單' : '⊞ 網格'}</button>` : ''}
             <button class="btn btn-sm" onclick="window._nasRefresh()">↻ 重新整理</button>
@@ -708,14 +770,43 @@
     const si = document.getElementById('nas-search');
     if (si) si.oninput = (ev) => { state.search = ev.target.value; render(); };
 
+    const crumbsEl = document.querySelector('.crumbs');
+    if (crumbsEl) {
+      crumbsEl.onclick = (e) => {
+        const b = e.target.closest('[data-crumb]');
+        if (b) window._nasGoPath(b.dataset.crumb || '');
+      };
+    }
+
     const fu = document.getElementById('file-upload-inp');
     if (fu) fu.onchange = (ev) => uploadFiles(ev.target.files);
+
+    const fdu = document.getElementById('folder-upload-inp');
+    if (fdu) fdu.onchange = (ev) => uploadFiles(ev.target.files);
 
     const dz = document.getElementById('nas-dropzone');
     if (dz) {
       dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('drag-over'); };
       dz.ondragleave = () => dz.classList.remove('drag-over');
-      dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('drag-over'); uploadFiles(e.dataTransfer.files); };
+      dz.ondrop = async (e) => {
+        e.preventDefault();
+        dz.classList.remove('drag-over');
+        const entries = await collectDroppedFiles(e.dataTransfer);
+        await uploadEntries(entries);
+      };
+      dz.onclick = (e) => {
+        const el = e.target.closest('[data-act]');
+        if (!el) return;
+        const act = el.dataset.act;
+        const p = el.dataset.path || '';
+        const nm = el.dataset.name || '';
+        if (act === 'open') window._nasOpenEntry(p, el.dataset.isdir === '1');
+        else if (act === 'share') window._nasShareEntry(p);
+        else if (act === 'rename') window._nasRenameEntry(p, nm);
+        else if (act === 'delete') window._nasDelEntry(p, el.dataset.perm === '1');
+        else if (act === 'restore') window._nasRestoreTrash(nm);
+        else if (act === 'fav') window._nasToggleFav(p);
+      };
     }
 
     const fcp = document.getElementById('f-chpw');
