@@ -49,6 +49,46 @@
     if (!ts) return '—';
     return new Date(ts * 1000).toLocaleString('zh-TW', { hour12: false });
   }
+  function fmtEta(secs) {
+    if (!isFinite(secs) || secs < 0) return '計算中...';
+    const s = Math.round(secs);
+    if (s < 60) return `約 ${Math.max(1, s)} 秒`;
+    const m = Math.floor(s / 60);
+    const rs = s % 60;
+    if (m < 60) return `約 ${m} 分 ${rs} 秒`;
+    const h = Math.floor(m / 60);
+    const rm = m % 60;
+    return `約 ${h} 小時 ${rm} 分`;
+  }
+  function renderUploadBannerHtml(p) {
+    if (!p) return '';
+    return `
+      <div class="alert alert-info" style="display:flex;flex-direction:column;gap:8px">
+        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px">
+          <div style="font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:70%">
+            ⬆️ 正在上傳 (${p.doneFiles}/${p.totalFiles}) ${esc(p.currentName)}
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;font-size:12px" class="mono">
+            <span><b>${p.overallPct}%</b></span>
+            <span>速度：${esc(p.speedText)}</span>
+            <span>預估剩餘：<b>${esc(p.etaText)}</b></span>
+            <button type="button" class="btn btn-sm btn-danger" onclick="window._nasCancelUpload()">取消</button>
+          </div>
+        </div>
+        <div style="height:7px;border-radius:99px;background:rgba(148,163,184,0.22);overflow:hidden">
+          <div style="height:100%;width:${p.overallPct}%;background:linear-gradient(90deg,#38bdf8,#34d399);transition:width 0.18s"></div>
+        </div>
+        <div class="muted mono" style="font-size:11px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:6px">
+          <span>已傳輸：${fmtBytes(p.uploadedBytes)} / ${fmtBytes(p.totalBytes)}</span>
+          <span>已耗時：${fmtEta(p.elapsedSecs)}</span>
+        </div>
+      </div>`;
+  }
+  function paintUploadBanner() {
+    const el = document.getElementById('nas-upload-banner');
+    if (el) el.innerHTML = renderUploadBannerHtml(state.uploadProgress);
+    else render();
+  }
   function fileIcon(e) {
     if (e.is_dir) return '📁';
     const ext = (e.name.split('.').pop() || '').toLowerCase();
@@ -205,35 +245,80 @@
     if (state.perm !== 'rw') { toast('目前共享空間為唯讀權限，無法上傳', true); return; }
     let okCount = 0;
     const totalCount = entriesList.length;
+    const totalBytes = entriesList.reduce((acc, it) => acc + (it.file?.size || 0), 0);
+    let uploadedBytes = 0;
+    const startTs = performance.now();
+    let lastPaintTs = 0;
+    state.uploadCancelled = false;
+
+    const updateBanner = (doneFiles, currentName, force = false) => {
+      const now = performance.now();
+      if (!force && now - lastPaintTs < 120) return;
+      lastPaintTs = now;
+      const elapsedSecs = Math.max(0.1, (now - startTs) / 1000);
+      const bps = uploadedBytes / elapsedSecs;
+      const fps = doneFiles / elapsedSecs;
+      // 混合位元組進度與檔案筆數進度（兼顧大檔與數千個小檔的預估準確度）
+      const byteFrac = totalBytes > 0 ? Math.min(1, uploadedBytes / totalBytes) : 0;
+      const fileFrac = totalCount > 0 ? Math.min(1, doneFiles / totalCount) : 0;
+      const overallPct = Math.min(99, Math.round((totalCount > 20 ? (byteFrac * 0.6 + fileFrac * 0.4) : byteFrac) * 100));
+      let etaSecs = -1;
+      if (elapsedSecs >= 0.8 && (uploadedBytes > 0 || doneFiles > 0)) {
+        const etaByBytes = bps > 0 ? Math.max(0, totalBytes - uploadedBytes) / bps : -1;
+        const etaByFiles = fps > 0 ? Math.max(0, totalCount - doneFiles) / fps : -1;
+        if (totalCount > 20 && etaByBytes >= 0 && etaByFiles >= 0) {
+          etaSecs = etaByBytes * 0.5 + etaByFiles * 0.5;
+        } else {
+          etaSecs = etaByBytes >= 0 ? etaByBytes : etaByFiles;
+        }
+      }
+      state.uploadProgress = {
+        doneFiles,
+        totalFiles: totalCount,
+        currentName,
+        uploadedBytes,
+        totalBytes,
+        overallPct,
+        elapsedSecs,
+        speedText: `${fmtBytes(bps)}/s${totalCount > 20 ? ` · ${fps.toFixed(1)} 檔/s` : ''}`,
+        etaText: etaSecs >= 0 ? fmtEta(etaSecs) : '計算中...',
+      };
+      paintUploadBanner();
+    };
+
     for (let idx = 0; idx < totalCount; idx++) {
+      if (state.uploadCancelled) break;
       const { file, relPath } = entriesList[idx];
       const cleanRel = String(relPath || file.name).replace(/\\/g, '/').replace(/^\/+/, '');
       if (!cleanRel || cleanRel.includes('..')) continue;
       const targetPath = state.path ? `${state.path}/${cleanRel}` : cleanRel;
-      const total = Math.max(1, file.size);
       let offset = 0;
+      updateBanner(idx, cleanRel, idx === 0);
       try {
         while (offset < file.size || (file.size === 0 && offset === 0)) {
+          if (state.uploadCancelled) break;
           const slice = file.slice(offset, offset + CHUNK_SIZE);
-          state.uploadProgress = {
-            name: totalCount > 1 ? `(${idx + 1}/${totalCount}) ${cleanRel}` : cleanRel,
-            pct: Math.min(99, Math.round((offset / total) * 100)),
-          };
-          render();
           await api(
             `/nas-api/fs/upload?share_id=${encodeURIComponent(state.shareId)}&path=${encodeURIComponent(targetPath)}&offset=${offset}&truncate=${offset === 0 ? 'true' : 'false'}`,
             { method: 'POST', body: slice }
           );
           offset += slice.size;
+          uploadedBytes += slice.size;
+          updateBanner(idx, cleanRel, false);
           if (file.size === 0) break;
         }
-        okCount++;
+        if (!state.uploadCancelled) okCount++;
       } catch (e) {
         toast(`上傳失敗 (${cleanRel})：${e.message}`, true);
       }
     }
+    const wasCancelled = state.uploadCancelled;
     state.uploadProgress = null;
-    if (okCount > 0) {
+    state.uploadCancelled = false;
+    paintUploadBanner();
+    if (wasCancelled) {
+      toast(`已取消上傳（已完成 ${okCount} / ${totalCount} 個檔案）`, true);
+    } else if (okCount > 0) {
       toast(totalCount > 1 ? `已完成上傳 ${okCount} / ${totalCount} 個檔案（保留完整資料夾結構）` : `已上傳 ${entriesList[0].file.name}`);
     }
     await loadMeAndFiles();
@@ -581,8 +666,7 @@
         : `<button class="crumb-btn" data-crumb="">${esc(curShare?.name || '空間')}</button>` +
           crumbs.map((c, i) => ` / <button class="crumb-btn" data-crumb="${esc(crumbs.slice(0, i + 1).join('/'))}">${esc(c)}</button>`).join('');
 
-      const progressHtml = state.uploadProgress
-        ? `<div class="alert alert-info">正在分塊上傳 <b>${esc(state.uploadProgress.name)}</b>（${state.uploadProgress.pct}%）...</div>` : '';
+      const progressHtml = `<div id="nas-upload-banner">${renderUploadBannerHtml(state.uploadProgress)}</div>`;
 
       const rowsHtml = filteredEntries.length === 0
         ? `<div class="muted" style="text-align:center;padding:48px 16px">${state.loading ? '載入中...' : (isTrash ? '資源回收桶是空的' : '此目錄尚無檔案，可直接拖曳檔案或整個資料夾至此上傳')}</div>`
@@ -850,6 +934,7 @@
 
   // Global handlers
   window._nasCloseModal = closeModal;
+  window._nasCancelUpload = () => { state.uploadCancelled = true; };
   window._nasToast = toast;
   window._nasSetTab = (t) => { state.authTab = t; state.authMsg = null; if (t === 'register') loadCaptcha(); else render(); };
   window._nasReloadCaptcha = () => loadCaptcha();
