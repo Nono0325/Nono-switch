@@ -1300,5 +1300,19 @@ export default {
   '子目錄 (選填，如 nas_shares/data)': 'Subfolder (Optional, e.g. nas_shares/data)',
   '上限 GB': 'Quota GB',
   '儲存配額與 ACL': 'Save Quota & ACL',
-  '已更新共享資料夾權限與配額': 'Updated shared folder quota & ACL'
+  '已更新共享資料夾權限與配額': 'Updated shared folder quota & ACL',
+  '個人 Home 儲存策略：HDD 優先 → 無 HDD 用 SSD → 禁用 SD 卡': 'Personal Home Policy: HDD First → SSD Fallback → No SD Card',
+  '目前預設 Home 磁碟': 'Current Default Home Disk',
+  '尚未掛載 HDD / SSD': 'No HDD / SSD Mounted',
+  '手動指定': 'Pinned',
+  '自動優選': 'Auto',
+  '切回自動 (HDD 優先 → SSD)': 'Reset to Auto (HDD → SSD)',
+  '設為預設 Home 磁碟': 'Set as Default Home Disk',
+  '★ 預設 Home 磁碟': '★ Default Home Disk',
+  '個人 Home 磁碟': 'Personal Home Disk',
+  '尚未指定 HDD/SSD': 'No HDD/SSD Assigned',
+  '指定此使用者的個人 Home 磁碟（僅限 HDD / SSD，禁用 SD 卡）': 'Assign personal Home disk for this user (HDD / SSD only, SD card disabled)',
+  '自動（HDD 優先 → SSD）': 'Auto (HDD First → SSD)',
+  '已將預設個人 Home 磁碟設為': 'Set default Home disk to',
+  '已切回自動策略（HDD 優先 → SSD → 禁用 SD 卡）': 'Switched back to Auto policy (HDD → SSD, no SD card)'
 }

@@ -122,6 +122,9 @@ class NasPortalService:
         self._used_captchas: Dict[str, float] = {}
         self._ip_failures: Dict[str, List[float]] = {}
         self._share_usage_cache: Dict[str, Tuple[int, float]] = {}
+        self._home_usage_cache: Dict[str, Tuple[int, float]] = {}
+        self._disk_cache: List[Dict[str, Any]] = []
+        self._disk_cache_ts: float = 0.0
         self.default_local_root = os.path.realpath(os.path.join(self.db.data_dir, "nas_shared"))
         self.homes_local_root = os.path.realpath(os.path.join(self.db.data_dir, "nas_homes"))
         os.makedirs(self.default_local_root, exist_ok=True)
@@ -261,6 +264,13 @@ class NasPortalService:
             cols = [r[1] for r in conn.execute("PRAGMA table_info(nas_shares)").fetchall()]
             if "quota_gb" not in cols:
                 conn.execute("ALTER TABLE nas_shares ADD COLUMN quota_gb REAL DEFAULT 0.0")
+            ucols = [r[1] for r in conn.execute("PRAGMA table_info(nas_users)").fetchall()]
+            if "home_node_id" not in ucols:
+                conn.execute("ALTER TABLE nas_users ADD COLUMN home_node_id TEXT DEFAULT ''")
+            if "home_root_path" not in ucols:
+                conn.execute("ALTER TABLE nas_users ADD COLUMN home_root_path TEXT DEFAULT ''")
+            if "home_disk_label" not in ucols:
+                conn.execute("ALTER TABLE nas_users ADD COLUMN home_disk_label TEXT DEFAULT ''")
 
     def _init_defaults(self):
         now = time.time()
@@ -365,6 +375,10 @@ class NasPortalService:
             "smtp_user": str(cfg.get("smtp_user") or ""),
             "smtp_from": str(cfg.get("smtp_from") or ""),
             "smtp_use_tls": bool(cfg.get("smtp_use_tls", True)),
+            "home_policy": str(cfg.get("home_policy") or "hdd_first_no_sd"),
+            "default_home_node_id": str(cfg.get("default_home_node_id") or ""),
+            "default_home_root_path": str(cfg.get("default_home_root_path") or ""),
+            "default_home_disk_label": str(cfg.get("default_home_disk_label") or ""),
             "has_smtp_password": bool(sec_chk.get("smtp_password")),
             "smtp_configured": bool(cfg.get("smtp_host") and cfg.get("smtp_user") and sec_chk.get("smtp_password")),
         }
@@ -401,7 +415,14 @@ class NasPortalService:
             "smtp_user": str(payload.get("smtp_user", cur["smtp_user"]) or "").strip(),
             "smtp_from": str(payload.get("smtp_from", cur["smtp_from"]) or "").strip(),
             "smtp_use_tls": bool(payload.get("smtp_use_tls", cur["smtp_use_tls"])),
+            "home_policy": "hdd_first_no_sd",
+            "default_home_node_id": str(payload.get("default_home_node_id", cur["default_home_node_id"]) or "").strip(),
+            "default_home_root_path": str(payload.get("default_home_root_path", cur["default_home_root_path"]) or "").strip(),
+            "default_home_disk_label": str(payload.get("default_home_disk_label", cur["default_home_disk_label"]) or "").strip()[:120],
         }
+        # 嚴格阻擋將 SD 卡系統路徑設為預設 Home 磁碟
+        if pub["default_home_root_path"] and pub["default_home_root_path"] in ("/", "/boot", "/boot/firmware"):
+            raise ValueError("依安全策略禁止將系統 SD 卡設為個人 Home 磁碟，請選擇 HDD 或 SSD 資料磁碟")
         sec = {}
         if "smtp_password" in payload and payload["smtp_password"] and payload["smtp_password"] != "********":
             sec["smtp_password"] = str(payload["smtp_password"]).strip()
@@ -949,6 +970,9 @@ class NasPortalService:
         return d
 
     def _public_user(self, u: Dict[str, Any], include_admin_otp: bool = False) -> Dict[str, Any]:
+        h_info = self._resolve_home_disk_info(u)
+        cached_used = self._home_usage_cache.get(u["username"])
+        used_b = cached_used[0] if cached_used else (self._compute_home_used_bytes(u["username"]) if h_info["node_id"] == "local_master" else 0)
         out = {
             "id": u["id"],
             "username": u["username"],
@@ -958,7 +982,8 @@ class NasPortalService:
             "email_verified": bool(u["email_verified"]),
             "totp_enabled": bool(u["totp_enabled"]),
             "quota_gb": float(u["quota_gb"] or 0.0),
-            "used_bytes": self._compute_home_used_bytes(u["username"]),
+            "used_bytes": used_b,
+            "home_disk": h_info,
             "groups": u.get("groups") or [],
             "is_nas_admin": bool(u.get("is_nas_admin")),
             "failed_attempts": int(u.get("failed_attempts") or 0),
@@ -1026,6 +1051,17 @@ class NasPortalService:
         quota_gb = max(0.0, float(payload.get("quota_gb", u["quota_gb"])))
         display_name = str(payload.get("display_name", u["display_name"])).strip()[:48]
         email = str(payload.get("email", u["email"])).strip()[:120]
+        home_node_id = str(payload.get("home_node_id", u.get("home_node_id") or "")).strip()
+        home_root_path = str(payload.get("home_root_path", u.get("home_root_path") or "")).strip()
+        home_disk_label = str(payload.get("home_disk_label", u.get("home_disk_label") or "")).strip()[:120]
+        if home_root_path in ("/", "/boot", "/boot/firmware"):
+            raise ValueError("依安全策略禁止將系統 SD 卡指定為個人 Home 磁碟")
+        if home_node_id and home_root_path and not home_disk_label:
+            matched_d = next((d for d in self._disk_cache if d.get("node_id") == home_node_id and d.get("mountpoint") == home_root_path), None)
+            if matched_d:
+                if matched_d.get("media_type") == "SD" or matched_d.get("is_system_disk"):
+                    raise ValueError("依安全策略禁止將 SD 卡指定為個人 Home 磁碟，請選擇 HDD 或 SSD")
+                home_disk_label = f"[{matched_d.get('media_type', 'SSD')}] {matched_d.get('node_name')} · {home_root_path}"
         force_revoke = new_status != "active" or bool(payload.get("force_logout"))
         new_pw = str(payload.get("new_password") or "").strip()
 
@@ -1040,11 +1076,12 @@ class NasPortalService:
                 """
                 UPDATE nas_users
                 SET display_name = ?, email = ?, status = ?, email_verified = ?, quota_gb = ?,
+                    home_node_id = ?, home_root_path = ?, home_disk_label = ?,
                     password_hash = ?, token_version = token_version + ?,
                     failed_attempts = 0, locked_until = 0, updated_at = ?
                 WHERE id = ?
                 """,
-                (display_name, email, new_status, email_ver, quota_gb, pw_hash, tv_inc, now, user_id),
+                (display_name, email, new_status, email_ver, quota_gb, home_node_id, home_root_path, home_disk_label, pw_hash, tv_inc, now, user_id),
             )
             if "group_ids" in payload and isinstance(payload["group_ids"], list):
                 conn.execute("DELETE FROM nas_user_groups WHERE user_id = ?", (user_id,))
@@ -1053,6 +1090,7 @@ class NasPortalService:
             if force_revoke or new_pw:
                 conn.execute("UPDATE nas_sessions SET revoked = 1 WHERE user_id = ?", (user_id,))
 
+        self._home_usage_cache.pop(u["username"], None)
         self.record_audit(actor, "nas_user_update", u["username"], "success", f"status={new_status}, quota={quota_gb}GB", ip=ip)
         return self._public_user(self.get_user_by_id(user_id), include_admin_otp=True)
 
@@ -1207,14 +1245,155 @@ class NasPortalService:
 
         unmounted_usb = [d for d in results if d.get("is_usb") and not d.get("mounted") and not d.get("is_system_disk")]
         data_disks = [d for d in results if not d.get("is_system_disk")]
+        eligible_home = self._rank_eligible_home_disks(data_disks)
+        self._disk_cache = data_disks
+        self._disk_cache_ts = time.time()
+        default_home = self._resolve_default_home_disk(eligible_home)
         return {
             "ok": True,
             "nodes": nodes_summary,
             "disks": data_disks,
             "all_disks": results,
+            "eligible_home_disks": eligible_home,
+            "default_home_disk": default_home,
             "unmounted_usb_count": len(unmounted_usb),
             "unmounted_usb": unmounted_usb,
         }
+
+    @staticmethod
+    def _rank_eligible_home_disks(disks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """嚴格依政策排序可用 Home 磁碟：1. HDD 優先  2. 無 HDD 才用 SSD  3. 絕不使用 SD 卡與系統碟"""
+        eligible = []
+        for d in disks:
+            if d.get("is_system_disk") or not d.get("mounted") or not d.get("mountpoint"):
+                continue
+            mt = str(d.get("media_type") or ("SD" if d.get("is_sd") else "SSD")).upper()
+            if mt == "SD" or d.get("is_sd") or str(d.get("kname") or "").startswith("mmcblk"):
+                continue
+            eligible.append({
+                "node_id": d["node_id"],
+                "node_name": d.get("node_name") or d["node_id"],
+                "device": d.get("device") or "",
+                "model": d.get("model") or "",
+                "mountpoint": d["mountpoint"],
+                "media_type": mt,
+                "free_gb": float(d.get("free_gb") or d.get("size_gb") or 0.0),
+                "total_gb": float(d.get("total_gb") or d.get("size_gb") or 0.0),
+                "label": f"[{mt}] {d.get('node_name') or d['node_id']} · {d['mountpoint']} ({d.get('model') or d.get('device')})",
+            })
+        eligible.sort(key=lambda x: (0 if x["media_type"] == "HDD" else 1, -x["free_gb"]))
+        return eligible
+
+    def _resolve_default_home_disk(self, eligible: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+        pool = eligible if eligible is not None else self._rank_eligible_home_disks(self._disk_cache)
+        s = self.get_settings(include_secrets=False)
+        pin_nid = s.get("default_home_node_id") or ""
+        pin_mp = s.get("default_home_root_path") or ""
+        if pin_nid and pin_mp:
+            m = next((x for x in pool if x["node_id"] == pin_nid and x["mountpoint"] == pin_mp), None)
+            if m:
+                return {**m, "mode": "pinned"}
+            return {
+                "node_id": pin_nid,
+                "node_name": (self._resolve_node_agent(pin_nid) or {}).get("name") or pin_nid,
+                "mountpoint": pin_mp,
+                "media_type": "HDD" if "[HDD]" in (s.get("default_home_disk_label") or "") else "SSD",
+                "label": s.get("default_home_disk_label") or f"{pin_nid} · {pin_mp}",
+                "mode": "pinned",
+            }
+        if pool:
+            return {**pool[0], "mode": "auto_hdd_first"}
+        if os.name == "nt":
+            return {
+                "node_id": "local_master",
+                "node_name": "Local Test Host",
+                "mountpoint": self.homes_local_root,
+                "media_type": "SSD",
+                "label": "[SSD] Local Test Storage",
+                "mode": "test_fallback",
+            }
+        return {
+            "node_id": "",
+            "node_name": "",
+            "mountpoint": "",
+            "media_type": "NONE",
+            "label": "尚未掛載 HDD / SSD（已禁用 SD 卡）",
+            "mode": "none",
+        }
+
+    def _resolve_home_disk_info(self, user: Dict[str, Any]) -> Dict[str, Any]:
+        safe_u = re.sub(r"[^a-zA-Z0-9._-]", "_", user["username"])
+        u_nid = (user.get("home_node_id") or "").strip()
+        u_mp = (user.get("home_root_path") or "").strip()
+        if u_nid and u_mp:
+            pool = self._rank_eligible_home_disks(self._disk_cache)
+            m = next((x for x in pool if x["node_id"] == u_nid and x["mountpoint"] == u_mp), None)
+            mt = m["media_type"] if m else ("HDD" if "[HDD]" in (user.get("home_disk_label") or "") else "SSD")
+            lbl = (m["label"] if m else (user.get("home_disk_label") or f"[{mt}] {u_nid} · {u_mp}"))
+            return {
+                "node_id": u_nid,
+                "node_name": m["node_name"] if m else ((self._resolve_node_agent(u_nid) or {}).get("name") or u_nid),
+                "root_path": u_mp,
+                "sub_path": f"nas_homes/{safe_u}",
+                "media_type": mt,
+                "label": lbl,
+                "is_custom": True,
+            }
+        d = self._resolve_default_home_disk()
+        return {
+            "node_id": d["node_id"],
+            "node_name": d["node_name"],
+            "root_path": d["mountpoint"],
+            "sub_path": "" if d["mode"] == "test_fallback" else f"nas_homes/{safe_u}",
+            "media_type": d["media_type"],
+            "label": d["label"],
+            "is_custom": False,
+        }
+
+    async def ensure_disk_cache_warm(self):
+        if os.name != "nt" and (not self._disk_cache or (time.time() - self._disk_cache_ts) > 60.0):
+            try:
+                await self.scan_cluster_disks(include_smart=False)
+            except Exception:
+                pass
+
+    async def get_user_home_used_bytes(self, user: Dict[str, Any], force: bool = False) -> int:
+        await self.ensure_disk_cache_warm()
+        uname = user["username"]
+        now = time.time()
+        cached = self._home_usage_cache.get(uname)
+        if not force and cached and (now - cached[1]) < 15.0:
+            return cached[0]
+        h = self._resolve_home_disk_info(user)
+        used = 0
+        if not h["node_id"] or not h["root_path"]:
+            return 0
+        try:
+            if h["node_id"] == "local_master":
+                base = self._user_home_dir(uname) if not h["sub_path"] else os.path.join(h["root_path"], h["sub_path"])
+                if os.path.isdir(base):
+                    for r, _, files in os.walk(base):
+                        for fn in files:
+                            try:
+                                used += os.path.getsize(os.path.join(r, fn))
+                            except Exception:
+                                pass
+            else:
+                node = self._resolve_node_agent(h["node_id"])
+                if node:
+                    hdrs = {"X-Rack-Agent-Token": node.get("agent_token") or ""} if node.get("agent_token") else {}
+                    async with httpx.AsyncClient(timeout=10.0) as client:
+                        resp = await client.get(
+                            f"http://{node['ip']}:{node.get('port') or 9100}/api/storage/fs/usage",
+                            params={"root": h["root_path"], "path": h["sub_path"]},
+                            headers=hdrs,
+                        )
+                        if resp.status_code == 200:
+                            used = int(resp.json().get("used_bytes") or 0)
+        except Exception:
+            pass
+        self._home_usage_cache[uname] = (used, now)
+        return used
 
     async def mount_cluster_disk(self, payload: Dict[str, Any], actor: str = "admin", ip: str = "") -> Dict[str, Any]:
         node_id = str(payload.get("node_id") or "local_master").strip()
@@ -1530,14 +1709,18 @@ class NasPortalService:
         return best
 
     def list_user_accessible_shares(self, user: Dict[str, Any]) -> List[Dict[str, Any]]:
+        h = self._resolve_home_disk_info(user)
         out = [
             {
                 "id": "__home__",
                 "name": "我的個人空間 (Home)",
-                "description": f"{user['username']} 專屬加密隔離目錄",
-                "node_id": "local_master",
-                "node_name": "Pi 4 主控",
+                "description": f"{user['username']} 專屬隔離目錄 · {h['label']}",
+                "node_id": h["node_id"] or "local_master",
+                "node_name": h["node_name"] or "未掛載 HDD/SSD",
+                "media_type": h["media_type"],
+                "home_disk_label": h["label"],
                 "perm": "rw",
+                "quota_gb": float(user.get("quota_gb") or 0.0),
                 "recycle_bin": True,
                 "is_home": True,
             }
@@ -1589,7 +1772,12 @@ class NasPortalService:
         if need_write and perm != "rw":
             raise PermissionError("您對此共享資料夾僅具唯讀權限 (RO)")
         if share_id == "__home__":
-            return "local_master", self._user_home_dir(user["username"]), "", True
+            h = self._resolve_home_disk_info(user)
+            if not h["node_id"] or not h["root_path"]:
+                raise ValueError("尚未掛載任何 HDD 或 SSD 資料磁碟（系統已禁止使用 SD 卡作為個人空間），請先於機櫃網頁掛載磁碟")
+            if h["node_id"] == "local_master" and not h["sub_path"]:
+                return "local_master", self._user_home_dir(user["username"]), "", True
+            return h["node_id"], h["root_path"], h["sub_path"], True
         sh = self.get_share(share_id)
         if not sh:
             raise FileNotFoundError("找不到共享資料夾")
@@ -1610,12 +1798,16 @@ class NasPortalService:
         return c
 
     async def fs_list(self, user: Dict[str, Any], share_id: str, rel_path: str = "", include_trash: bool = False) -> Dict[str, Any]:
+        if share_id == "__home__":
+            await self.ensure_disk_cache_warm()
         node_id, root_path, sub_prefix, recycle_bin = self._resolve_share_target(user, share_id, need_write=False)
         eff_rel = self._combine_rel(sub_prefix, rel_path)
 
         if node_id == "local_master":
             rp, target = self._local_safe_path(root_path, eff_rel)
             os.makedirs(rp, exist_ok=True)
+            if share_id == "__home__" and not rel_path:
+                os.makedirs(target, exist_ok=True)
             if not os.path.isdir(target):
                 raise FileNotFoundError("指定的目錄不存在")
             entries = []
@@ -1642,6 +1834,10 @@ class NasPortalService:
         hdrs = {"X-Rack-Agent-Token": node.get("agent_token") or ""} if node.get("agent_token") else {}
         async with httpx.AsyncClient(timeout=12.0) as client:
             r = await client.get(f"http://{node['ip']}:{node.get('port') or 9100}/api/storage/fs/list", params={"root": root_path, "path": eff_rel}, headers=hdrs)
+            if r.status_code == 404 and share_id == "__home__" and not rel_path and sub_prefix:
+                # 首次存取遠端個人 Home 時自動於 HDD/SSD 建立 nas_homes/<username>
+                await client.post(f"http://{node['ip']}:{node.get('port') or 9100}/api/storage/fs/mkdir", headers=hdrs, json={"root": root_path, "path": sub_prefix})
+                r = await client.get(f"http://{node['ip']}:{node.get('port') or 9100}/api/storage/fs/list", params={"root": root_path, "path": eff_rel}, headers=hdrs)
             if r.status_code != 200:
                 raise RuntimeError(f"遠端節點 {node['name']} 無法讀取：{r.text[:160]}")
             d = r.json()
@@ -1678,6 +1874,8 @@ class NasPortalService:
     async def fs_upload_chunk(
         self, user: Dict[str, Any], share_id: str, rel_path: str, data: bytes, offset: int = 0, truncate: bool = False, ip: str = ""
     ) -> Dict[str, Any]:
+        if share_id == "__home__":
+            await self.ensure_disk_cache_warm()
         node_id, root_path, sub_prefix, _ = self._resolve_share_target(user, share_id, need_write=True)
         s = self.get_settings()
         max_bytes = int(s["max_upload_mb"]) * 1024 * 1024
@@ -1687,9 +1885,10 @@ class NasPortalService:
         # Home 或共享資料夾配額嚴格檢查
         if share_id == "__home__" and float(user.get("quota_gb") or 0) > 0:
             quota_bytes = int(float(user["quota_gb"]) * (1024 ** 3))
-            used = self._compute_home_used_bytes(user["username"])
+            used = await self.get_user_home_used_bytes(user, force=(offset == 0))
             if used + len(data) > quota_bytes:
                 raise ValueError(f"個人儲存空間已達配額上限 ({user['quota_gb']} GB)，請清理檔案或向管理員申請擴充")
+            self._home_usage_cache[user["username"]] = (used + len(data), time.time())
         elif share_id != "__home__":
             sh = self.get_share(share_id)
             if sh and float(sh.get("quota_gb") or 0) > 0:
@@ -1780,6 +1979,8 @@ class NasPortalService:
                 if r.status_code != 200:
                     raise ValueError(r.text[:200])
         self._share_usage_cache.pop(share_id, None)
+        if share_id == "__home__":
+            self._home_usage_cache.pop(user["username"], None)
         self.record_audit(user["username"], "nas_delete_permanent", f"{share_id}/{clean}", "success", "", ip=ip)
         return {"ok": True, "deleted": True}
 
@@ -1932,9 +2133,15 @@ class NasPortalService:
         return [{"share_id": r["share_id"], "rel_path": r["rel_path"], "name": os.path.basename(r["rel_path"]), "created_at": r["created_at"]} for r in rows]
 
     async def get_admin_overview(self) -> Dict[str, Any]:
-        users = self.list_users_admin()
-        pending_count = sum(1 for u in users if u["status"] in ("pending_approval", "pending_verify"))
         disks_info = await self.scan_cluster_disks(include_smart=False)
+        users = self.list_users_admin()
+        # 併行刷新每位使用者的實際 Home 磁碟用量 (HDD/SSD)
+        for u in users:
+            raw_u = self.get_user_by_id(u["id"])
+            if raw_u:
+                u["used_bytes"] = await self.get_user_home_used_bytes(raw_u, force=False)
+                u["home_disk"] = self._resolve_home_disk_info(raw_u)
+        pending_count = sum(1 for u in users if u["status"] in ("pending_approval", "pending_verify"))
         return {
             "settings": self.get_settings(include_secrets=False),
             "users": users,

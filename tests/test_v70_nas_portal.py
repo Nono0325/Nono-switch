@@ -190,6 +190,16 @@ def test_v70_nas_portal_security_and_acl():
         assert over_r.status_code == 400 and "配額上限" in over_r.text
         print("  [PASS] 共享資料夾隔離子目錄 (sub_path) 與撥出配額上限 (quota_gb) 精準攔截通過")
 
+        # 14. 個人 Home 磁碟策略驗證：HDD 優先 -> 無 HDD 改用 SSD -> 嚴格排除 SD 卡
+        ranked = listener.nas_portal._rank_eligible_home_disks([
+            {"node_id": "local_master", "node_name": "Pi4", "device": "/dev/mmcblk0p2", "kname": "mmcblk0p2", "mountpoint": "/mnt/sd", "mounted": True, "is_system_disk": False, "is_sd": True, "media_type": "SD", "free_gb": 200},
+            {"node_id": "jetson_agx", "node_name": "AGX", "device": "/dev/nvme0n1p1", "kname": "nvme0n1p1", "mountpoint": "/mnt/Xavier", "mounted": True, "is_system_disk": False, "is_sd": False, "media_type": "SSD", "free_gb": 820},
+            {"node_id": "rpi_4g_ha", "node_name": "Pi4-HA", "device": "/dev/sda1", "kname": "sda1", "mountpoint": "/mnt/rack_nas/usb_hdd", "mounted": True, "is_system_disk": False, "is_sd": False, "media_type": "HDD", "free_gb": 500},
+        ])
+        assert len(ranked) == 2 and all(x["media_type"] != "SD" for x in ranked)
+        assert ranked[0]["media_type"] == "HDD" and ranked[1]["media_type"] == "SSD"
+        print("  [PASS] 個人 Home 磁碟自動選取策略 (HDD 優先 -> SSD 備援 -> 禁用 SD 卡) 驗證通過")
+
     print("=== [Test v7.0] ALL NAS PORTAL SECURITY & STORAGE CHECKS PASSED! ===\n")
 
 

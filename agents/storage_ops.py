@@ -102,7 +102,7 @@ def list_block_devices(include_smart: bool = False) -> Dict[str, Any]:
         return {"ok": True, "platform": "windows", "devices": []}
 
     rc, stdout, stderr = _run_cmd(
-        ["lsblk", "-J", "-b", "-o", "NAME,KNAME,PKNAME,TYPE,SIZE,FSTYPE,TRAN,MODEL,SERIAL,UUID,LABEL,MOUNTPOINT,RM,HOTPLUG"],
+        ["lsblk", "-J", "-b", "-o", "NAME,KNAME,PKNAME,TYPE,SIZE,FSTYPE,TRAN,MODEL,SERIAL,UUID,LABEL,MOUNTPOINT,RM,HOTPLUG,ROTA"],
         timeout=6.0,
     )
     if rc != 0 or not stdout:
@@ -141,6 +141,15 @@ def list_block_devices(include_smart: bool = False) -> Dict[str, Any]:
             (tran == "usb") or (rm and not kname.startswith("nvme")) or (hotplug and tran != "nvme")
         )
         is_nvme = (tran == "nvme") or kname.startswith("nvme")
+        is_sd = kname.startswith("mmcblk") or tran == "mmc"
+        rota_raw = disk.get("rota")
+        rotational = bool(int(rota_raw)) if isinstance(rota_raw, (int, str)) and str(rota_raw).isdigit() else bool(rota_raw)
+        if is_sd:
+            media_type = "SD"
+        elif rotational and not is_nvme:
+            media_type = "HDD"
+        else:
+            media_type = "SSD"
         smart = _probe_smart(kname) if (include_smart and not disk_is_sys) else {"smart_healthy": True, "temp_c": None}
 
         children = disk.get("children") or []
@@ -185,6 +194,9 @@ def list_block_devices(include_smart: bool = False) -> Dict[str, Any]:
                 "is_system_disk": disk_is_sys,
                 "is_usb": is_usb,
                 "is_nvme": is_nvme,
+                "is_sd": is_sd,
+                "rotational": rotational,
+                "media_type": media_type,
                 "can_mount": can_mount,
                 "can_unmount": can_unmount,
                 "can_format": can_format,

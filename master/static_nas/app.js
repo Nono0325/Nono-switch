@@ -836,6 +836,7 @@
             <div style="display:flex;justify-content:space-between"><span>個人 Home 配額</span><span class="mono">${u.quota_gb > 0 ? pct + '%' : '無上限'}</span></div>
             <div class="quota-bar"><div style="width:${u.quota_gb > 0 ? pct : 12}%"></div></div>
             <div class="muted mono">${fmtBytes(u.used_bytes)} / ${u.quota_gb > 0 ? u.quota_gb + ' GB' : '∞'}</div>
+            ${u.home_disk?.label ? `<div class="muted mono" style="font-size:10.5px;margin-top:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(u.home_disk.label)}">💾 ${esc(u.home_disk.label)}</div>` : ''}
           </div>
         </aside>
 

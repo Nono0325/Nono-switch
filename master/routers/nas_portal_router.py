@@ -403,10 +403,14 @@ def create_nas_portal_app(listener) -> FastAPI:
 
     # --- 個人安全設定 (密碼 / 2FA / 工作階段) ---
     @nas_app.get("/nas-api/me")
-    def get_me(request: Request):
+    async def get_me(request: Request):
         u = _require_nas_user(request)
+        await listener.nas_portal.ensure_disk_cache_warm()
+        used_b = await listener.nas_portal.get_user_home_used_bytes(u, force=False)
+        pub_u = listener.nas_portal._public_user(u)
+        pub_u["used_bytes"] = used_b
         return {
-            "user": listener.nas_portal._public_user(u),
+            "user": pub_u,
             "shares": listener.nas_portal.list_user_accessible_shares(u),
             "favorites": listener.nas_portal.list_favorites(u["id"]),
         }

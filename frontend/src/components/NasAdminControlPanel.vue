@@ -42,6 +42,23 @@
 
     <!-- ==================== TAB 1: 全機櫃磁碟與 USB 掛載 ==================== -->
     <div v-if="activeTab === 'disks'" class="space-y-4">
+      <!-- 個人 Home 預設儲存策略橫幅：HDD 優先 -> SSD -> 嚴禁 SD 卡 -->
+      <div class="p-3.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 text-xs flex flex-wrap items-center justify-between gap-2">
+        <div class="space-y-0.5">
+          <div class="font-semibold text-emerald-300">{{ $t('個人 Home 儲存策略：HDD 優先 → 無 HDD 用 SSD → 禁用 SD 卡') }}</div>
+          <div class="font-mono rm-text-secondary">
+            {{ $t('目前預設 Home 磁碟') }}：
+            <span class="rm-text font-semibold">{{ storage.default_home_disk?.label || $t('尚未掛載 HDD / SSD') }}</span>
+            <span v-if="settings.default_home_root_path" class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300">{{ $t('手動指定') }}</span>
+            <span v-else class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">{{ $t('自動優選') }}</span>
+          </div>
+        </div>
+        <button v-if="settings.default_home_root_path" @click="setDefaultHomeDisk('', '', '')" :disabled="busy"
+          class="px-3 py-1 rounded-lg rm-btn-ghost border border-rack-border text-xs">
+          {{ $t('切回自動 (HDD 優先 → SSD)') }}
+        </button>
+      </div>
+
       <div v-if="unmountedUsbCount > 0" class="p-3.5 rounded-xl border border-sky-500/40 bg-sky-500/10 text-xs text-sky-300 flex flex-wrap items-center justify-between gap-2">
         <span>{{ $t('偵測到 {count} 顆尚未掛載的外接 USB 硬碟／隨身碟，可直接於下方一鍵掛載並加入 NAS 共享空間！', { count: unmountedUsbCount }) }}</span>
       </div>
@@ -64,6 +81,8 @@
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="text-sm font-semibold rm-text">{{ d.model }}</span>
                 <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-rack-panel border border-rack-border rm-text-secondary">{{ d.device }}</span>
+                <span v-if="d.media_type === 'HDD'" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40">HDD ★</span>
+                <span v-else-if="d.media_type === 'SSD'" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-300 border border-indigo-500/35">SSD</span>
                 <span v-if="d.is_usb" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/30">USB</span>
                 <span v-else-if="d.is_nvme" class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-indigo-500/15 text-indigo-400 border border-indigo-500/30">PCIe NVMe</span>
               </div>
@@ -103,6 +122,14 @@
               <span v-if="d.share_count > 0" class="px-2.5 py-1.5 rounded-lg text-xs border border-emerald-500/35 text-emerald-400 bg-emerald-500/10 font-mono">
                 {{ $t('已建 {count} 個共享', { count: d.share_count }) }}
                 <span v-if="d.allocated_share_gb > 0"> · {{ d.allocated_share_gb }} GB</span>
+              </span>
+              <button v-if="d.media_type !== 'SD' && !isCurrentDefaultHome(d)"
+                @click="setDefaultHomeDisk(d.node_id, d.mountpoint, `[${d.media_type || 'SSD'}] ${d.node_name} · ${d.mountpoint}`)" :disabled="busy"
+                class="px-3 py-1.5 rounded-lg rm-btn-ghost border border-emerald-500/40 text-emerald-400 text-xs">
+                {{ $t('設為預設 Home 磁碟') }}
+              </button>
+              <span v-else-if="isCurrentDefaultHome(d)" class="px-2.5 py-1.5 rounded-lg text-xs border border-sky-500/40 text-sky-300 bg-sky-500/10 font-mono">
+                {{ $t('★ 預設 Home 磁碟') }}
               </span>
               <button v-if="d.can_unmount" @click="unmountDisk(d)" :disabled="busy"
                 class="px-3 py-1.5 rounded-lg text-xs border border-rose-500/40 text-rose-400 hover:bg-rose-500/10">
@@ -283,11 +310,26 @@
             </div>
             <div class="rm-text-muted font-mono">
               {{ u.email || '—' }} · {{ $t('群組') }}: {{ (u.groups || []).map(g => g.name).join(', ') || 'users' }} ·
-              {{ $t('配額') }}: {{ u.quota_gb > 0 ? u.quota_gb + ' GB' : $t('無上限') }}
+              {{ $t('配額') }}: {{ fmtBytes(u.used_bytes) }} / {{ u.quota_gb > 0 ? u.quota_gb + ' GB' : $t('無上限') }}
+            </div>
+            <div class="text-[11px] font-mono text-sky-400">
+              {{ $t('個人 Home 磁碟') }}：{{ u.home_disk?.label || $t('尚未指定 HDD/SSD') }}
+              <span v-if="u.home_disk?.sub_path" class="rm-text-muted"> ({{ u.home_disk.sub_path }})</span>
             </div>
           </div>
 
           <div class="flex flex-wrap items-center gap-2">
+            <select :value="userHomeKey(u)"
+              @change="changeUserHomeDisk(u, $event.target.value)"
+              :disabled="busy"
+              :title="$t('指定此使用者的個人 Home 磁碟（僅限 HDD / SSD，禁用 SD 卡）')"
+              class="bg-rack-panel border border-sky-500/35 rounded-lg px-2 py-1 font-mono text-xs rm-text outline-none max-w-[230px]">
+              <option value="">{{ $t('自動（HDD 優先 → SSD）') }}</option>
+              <option v-for="hd in (storage.eligible_home_disks || [])" :key="hd.node_id + '::' + hd.mountpoint"
+                :value="hd.node_id + '::' + hd.mountpoint">
+                [{{ hd.media_type }}] {{ hd.node_name }} · {{ hd.mountpoint }} ({{ Math.floor(hd.free_gb) }}G)
+              </option>
+            </select>
             <select :value="(u.groups && u.groups[0] && u.groups[0].id) || 'grp_users'"
               @change="updateNasUser(u, { group_ids: [$event.target.value] })"
               :disabled="busy"
@@ -496,6 +538,48 @@ function mountForm(d) {
 function fmtTime(ts) {
   if (!ts) return '—'
   return new Date(ts * 1000).toLocaleString('zh-TW', { hour12: false })
+}
+
+function fmtBytes(b) {
+  const n = Number(b || 0)
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`
+  if (n < 1024 ** 3) return `${(n / (1024 ** 2)).toFixed(1)} MB`
+  return `${(n / (1024 ** 3)).toFixed(2)} GB`
+}
+
+function isCurrentDefaultHome(d) {
+  const dh = storage.value.default_home_disk
+  return Boolean(dh && dh.node_id === d.node_id && dh.mountpoint === d.mountpoint)
+}
+
+function userHomeKey(u) {
+  if (u.home_disk?.is_custom && u.home_disk.node_id && u.home_disk.root_path) {
+    return `${u.home_disk.node_id}::${u.home_disk.root_path}`
+  }
+  return ''
+}
+
+async function setDefaultHomeDisk(nodeId, rootPath, label) {
+  busy.value = true
+  try {
+    await apiFetch('/api/nas-admin/settings', {
+      method: 'POST',
+      body: { default_home_node_id: nodeId, default_home_root_path: rootPath, default_home_disk_label: label },
+    })
+    emit('toast', rootPath ? `${t('已將預設個人 Home 磁碟設為')} ${label}` : t('已切回自動策略（HDD 優先 → SSD → 禁用 SD 卡）'))
+    await loadOverview()
+  } catch (e) { emit('toast', e.message, 'error') }
+  finally { busy.value = false }
+}
+
+async function changeUserHomeDisk(u, compositeKey) {
+  if (!compositeKey) {
+    await updateNasUser(u, { home_node_id: '', home_root_path: '', home_disk_label: '' })
+    return
+  }
+  const [nodeId, rootPath] = compositeKey.split('::')
+  const found = (storage.value.eligible_home_disks || []).find(x => x.node_id === nodeId && x.mountpoint === rootPath)
+  await updateNasUser(u, { home_node_id: nodeId, home_root_path: rootPath, home_disk_label: found ? found.label : `${nodeId} · ${rootPath}` })
 }
 
 async function loadOverview() {
