@@ -175,6 +175,21 @@ def test_v70_nas_portal_security_and_acl():
         assert "sandbox" in (xss_dl.headers.get("content-security-policy") or "")
         print("  [PASS] OWASP 資安標頭、隱藏 /docs、禁止 URL Token、HTML 預覽 Stored XSS 沙盒防護全部通過")
 
+        # 13. 共享資料夾撥出配額 (quota_gb) + 隔離子目錄 (sub_path) 強制上限驗證
+        q_sh = admin_c.post("/api/nas-admin/shares", headers=ahdr, json={
+            "name": "QuotaShare", "node_id": "local_master", "root_path": sh_dir,
+            "sub_path": "nas_shares/QuotaShare", "quota_gb": 0.000001,
+            "acl": [{"target_type": "group", "target_id": "grp_family", "perm": "rw"}],
+        })
+        assert q_sh.status_code == 200 and q_sh.json()["share"]["quota_gb"] == 0.000001
+        q_sid = q_sh.json()["share"]["id"]
+        assert os.path.isdir(os.path.join(sh_dir, "nas_shares", "QuotaShare"))
+        # 500 bytes 通過，超過 1 KB 配額立刻拒絕 (400)
+        assert nas_c.post("/nas-api/fs/upload", headers=nhdr, params={"share_id": q_sid, "path": "ok.bin", "offset": 0, "truncate": "true"}, content=b"x" * 500).status_code == 200
+        over_r = nas_c.post("/nas-api/fs/upload", headers=nhdr, params={"share_id": q_sid, "path": "too_big.bin", "offset": 0, "truncate": "true"}, content=b"y" * 2048)
+        assert over_r.status_code == 400 and "配額上限" in over_r.text
+        print("  [PASS] 共享資料夾隔離子目錄 (sub_path) 與撥出配額上限 (quota_gb) 精準攔截通過")
+
     print("=== [Test v7.0] ALL NAS PORTAL SECURITY & STORAGE CHECKS PASSED! ===\n")
 
 

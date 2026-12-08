@@ -735,7 +735,7 @@
             <div class="nav-section">雲端儲存空間</div>
             ${state.shares.map(s => `
               <button class="nav-item ${state.view === 'files' && state.shareId === s.id ? 'active' : ''}" onclick="window._nasPickShare('${esc(s.id)}')">
-                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${s.is_home ? '🏠' : '📂'} ${esc(s.name)}</span>
+                <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${s.is_home ? '🏠' : '📂'} ${esc(s.name)}${s.quota_gb > 0 ? ` <small class="muted">(${s.quota_gb}G)</small>` : ''}</span>
                 <span class="badge ${s.perm === 'rw' ? 'badge-rw' : 'badge-ro'}">${s.perm.toUpperCase()}</span>
               </button>`).join('')}
           </div>

@@ -121,6 +121,7 @@ class NasPortalService:
         self._captcha_secret = hashlib.sha256(self.security.raw_key + b":rack-nas-captcha").digest()
         self._used_captchas: Dict[str, float] = {}
         self._ip_failures: Dict[str, List[float]] = {}
+        self._share_usage_cache: Dict[str, Tuple[int, float]] = {}
         self.default_local_root = os.path.realpath(os.path.join(self.db.data_dir, "nas_shared"))
         self.homes_local_root = os.path.realpath(os.path.join(self.db.data_dir, "nas_homes"))
         os.makedirs(self.default_local_root, exist_ok=True)
@@ -208,6 +209,7 @@ class NasPortalService:
                     node_name TEXT DEFAULT 'Pi 4 主控',
                     root_path TEXT NOT NULL,
                     sub_path TEXT DEFAULT '',
+                    quota_gb REAL DEFAULT 0.0,
                     recycle_bin INTEGER DEFAULT 1,
                     enabled INTEGER DEFAULT 1,
                     is_home_pool INTEGER DEFAULT 0,
@@ -256,6 +258,9 @@ class NasPortalService:
                 );
                 """
             )
+            cols = [r[1] for r in conn.execute("PRAGMA table_info(nas_shares)").fetchall()]
+            if "quota_gb" not in cols:
+                conn.execute("ALTER TABLE nas_shares ADD COLUMN quota_gb REAL DEFAULT 0.0")
 
     def _init_defaults(self):
         now = time.time()
@@ -1190,11 +1195,15 @@ class NasPortalService:
                 results.extend(arr)
                 nodes_summary.append({"node_id": nd["id"], "node_name": nd.get("name") or nd["id"], "node_ip": nd["ip"], "online": ok, "disk_count": len(arr)})
 
-        # 標記是否已註冊為 NAS 共享儲存卷
+        # 標記已由該磁碟建立之共享資料夾數量與已分配配額總計（允許同顆硬碟撥出多個隔離共享）
         shares = self.list_shares()
-        mounted_share_keys = {(sh["node_id"], sh["root_path"]) for sh in shares}
         for item in results:
-            item["registered_as_share"] = (item["node_id"], item.get("mountpoint") or "") in mounted_share_keys
+            mp = item.get("mountpoint") or ""
+            matched = [sh for sh in shares if sh["node_id"] == item["node_id"] and sh["root_path"] == mp] if mp else []
+            item["registered_as_share"] = len(matched) > 0
+            item["share_count"] = len(matched)
+            item["allocated_share_gb"] = round(sum(float(sh.get("quota_gb") or 0.0) for sh in matched), 1)
+            item["share_names"] = [sh["name"] for sh in matched]
 
         unmounted_usb = [d for d in results if d.get("is_usb") and not d.get("mounted") and not d.get("is_system_disk")]
         data_disks = [d for d in results if not d.get("is_system_disk")]
@@ -1341,6 +1350,7 @@ class NasPortalService:
             d["recycle_bin"] = bool(d["recycle_bin"])
             d["enabled"] = bool(d["enabled"])
             d["is_home_pool"] = bool(d["is_home_pool"])
+            d["quota_gb"] = float(d.get("quota_gb") or 0.0)
             d["acl"] = self._get_share_acl(d["id"])
             out.append(d)
         return out
@@ -1353,8 +1363,67 @@ class NasPortalService:
         d = dict(row)
         d["recycle_bin"] = bool(d["recycle_bin"])
         d["enabled"] = bool(d["enabled"])
+        d["quota_gb"] = float(d.get("quota_gb") or 0.0)
         d["acl"] = self._get_share_acl(d["id"])
         return d
+
+    async def ensure_share_dir_exists(self, sh: Dict[str, Any]):
+        """建立共享資料夾時，自動在對應節點磁碟上建立隔離子目錄 (sub_path)"""
+        sub_path = _clean_rel_path(sh.get("sub_path") or "")
+        if not sub_path:
+            return
+        if sh["node_id"] == "local_master":
+            _, target = self._local_safe_path(sh["root_path"], sub_path)
+            os.makedirs(target, exist_ok=True)
+            return
+        node = self._resolve_node_agent(sh["node_id"])
+        if not node:
+            return
+        hdrs = {"X-Rack-Agent-Token": node.get("agent_token") or ""} if node.get("agent_token") else {}
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                await client.post(
+                    f"http://{node['ip']}:{node.get('port') or 9100}/api/storage/fs/mkdir",
+                    headers=hdrs,
+                    json={"root": sh["root_path"], "path": sub_path},
+                )
+        except Exception as e:
+            logger.warning("ensure_share_dir_exists remote failed: %s", e)
+
+    async def get_share_used_bytes(self, sh: Dict[str, Any], force: bool = False) -> int:
+        sid = sh["id"]
+        now = time.time()
+        cached = self._share_usage_cache.get(sid)
+        if not force and cached and (now - cached[1]) < 15.0:
+            return cached[0]
+        sub_path = _clean_rel_path(sh.get("sub_path") or "")
+        used = 0
+        try:
+            if sh["node_id"] == "local_master":
+                _, target = self._local_safe_path(sh["root_path"], sub_path)
+                if os.path.isdir(target):
+                    for r, _, files in os.walk(target):
+                        for fn in files:
+                            try:
+                                used += os.path.getsize(os.path.join(r, fn))
+                            except Exception:
+                                pass
+            else:
+                node = self._resolve_node_agent(sh["node_id"])
+                if node:
+                    hdrs = {"X-Rack-Agent-Token": node.get("agent_token") or ""} if node.get("agent_token") else {}
+                    async with httpx.AsyncClient(timeout=10.0) as client:
+                        resp = await client.get(
+                            f"http://{node['ip']}:{node.get('port') or 9100}/api/storage/fs/usage",
+                            params={"root": sh["root_path"], "path": sub_path},
+                            headers=hdrs,
+                        )
+                        if resp.status_code == 200:
+                            used = int(resp.json().get("used_bytes") or 0)
+        except Exception:
+            pass
+        self._share_usage_cache[sid] = (used, now)
+        return used
 
     def create_share(self, payload: Dict[str, Any], actor: str = "admin", ip: str = "") -> Dict[str, Any]:
         name = str(payload.get("name") or "").strip()
@@ -1365,6 +1434,7 @@ class NasPortalService:
         node_name = str(payload.get("node_name") or (node.get("name") if node else node_id))
         root_path = str(payload.get("root_path") or self.default_local_root).strip()
         sub_path = _clean_rel_path(str(payload.get("sub_path") or ""))
+        quota_gb = max(0.0, float(payload.get("quota_gb") or 0.0))
         desc = str(payload.get("description") or "").strip()[:160]
         recycle = 1 if bool(payload.get("recycle_bin", True)) else 0
         sid = f"sh_{secrets.token_hex(6)}"
@@ -1375,10 +1445,10 @@ class NasPortalService:
                 raise ValueError("共享資料夾名稱已存在")
             conn.execute(
                 """
-                INSERT INTO nas_shares (id, name, description, node_id, node_name, root_path, sub_path, recycle_bin, enabled, is_home_pool, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)
+                INSERT INTO nas_shares (id, name, description, node_id, node_name, root_path, sub_path, quota_gb, recycle_bin, enabled, is_home_pool, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?)
                 """,
-                (sid, name, desc, node_id, node_name, root_path, sub_path, recycle, now),
+                (sid, name, desc, node_id, node_name, root_path, sub_path, quota_gb, recycle, now),
             )
             acl_items = payload.get("acl") or [
                 {"target_type": "group", "target_id": "grp_admins", "perm": "rw"},
@@ -1392,7 +1462,10 @@ class NasPortalService:
                         "INSERT OR REPLACE INTO nas_share_acl (share_id, target_type, target_id, perm) VALUES (?, ?, ?, ?)",
                         (sid, a.get("target_type", "group"), a.get("target_id", ""), p),
                     )
-        self.record_audit(actor, "nas_share_create", name, "success", f"{node_id}:{root_path}", ip=ip)
+        if node_id == "local_master" and sub_path:
+            _, target = self._local_safe_path(root_path, sub_path)
+            os.makedirs(target, exist_ok=True)
+        self.record_audit(actor, "nas_share_create", name, "success", f"{node_id}:{root_path}/{sub_path} quota={quota_gb}GB", ip=ip)
         return self.get_share(sid)
 
     def update_share(self, share_id: str, payload: Dict[str, Any], actor: str = "admin", ip: str = "") -> Dict[str, Any]:
@@ -1402,10 +1475,11 @@ class NasPortalService:
         desc = str(payload.get("description", sh["description"])).strip()[:160]
         recycle = 1 if bool(payload.get("recycle_bin", sh["recycle_bin"])) else 0
         enabled = 1 if bool(payload.get("enabled", sh["enabled"])) else 0
+        quota_gb = max(0.0, float(payload.get("quota_gb", sh.get("quota_gb") or 0.0)))
         with self.db._connect() as conn:
             conn.execute(
-                "UPDATE nas_shares SET description = ?, recycle_bin = ?, enabled = ? WHERE id = ?",
-                (desc, recycle, enabled, share_id),
+                "UPDATE nas_shares SET description = ?, quota_gb = ?, recycle_bin = ?, enabled = ? WHERE id = ?",
+                (desc, quota_gb, recycle, enabled, share_id),
             )
             if "acl" in payload and isinstance(payload["acl"], list):
                 conn.execute("DELETE FROM nas_share_acl WHERE share_id = ?", (share_id,))
@@ -1416,7 +1490,7 @@ class NasPortalService:
                             "INSERT OR REPLACE INTO nas_share_acl (share_id, target_type, target_id, perm) VALUES (?, ?, ?, ?)",
                             (share_id, a.get("target_type", "group"), a["target_id"], p),
                         )
-        self.record_audit(actor, "nas_share_update", sh["name"], "success", f"enabled={bool(enabled)}", ip=ip)
+        self.record_audit(actor, "nas_share_update", sh["name"], "success", f"enabled={bool(enabled)}, quota={quota_gb}GB", ip=ip)
         return self.get_share(share_id)
 
     def delete_share(self, share_id: str, actor: str = "admin", ip: str = "") -> Dict[str, Any]:
@@ -1478,6 +1552,7 @@ class NasPortalService:
                     "node_id": sh["node_id"],
                     "node_name": sh["node_name"],
                     "perm": perm,
+                    "quota_gb": float(sh.get("quota_gb") or 0.0),
                     "recycle_bin": sh["recycle_bin"],
                     "is_home": False,
                 })
@@ -1570,8 +1645,17 @@ class NasPortalService:
             if r.status_code != 200:
                 raise RuntimeError(f"遠端節點 {node['name']} 無法讀取：{r.text[:160]}")
             d = r.json()
-        entries = [e for e in (d.get("entries") or []) if include_trash or e["name"] != ".rack_trash"]
-        return {"ok": True, "share_id": share_id, "current_path": _clean_rel_path(rel_path), "perm": self.resolve_user_share_perm(user, share_id), "recycle_bin": recycle_bin, "entries": entries, "usage": d.get("usage")}
+        entries = []
+        for e in (d.get("entries") or []):
+            if not include_trash and e["name"] == ".rack_trash":
+                continue
+            ep = e.get("path") or ""
+            if sub_prefix and ep.startswith(sub_prefix + "/"):
+                ep = ep[len(sub_prefix) + 1:]
+            entries.append({**e, "path": ep})
+        sh_obj = self.get_share(share_id) if share_id != "__home__" else None
+        qgb = float(sh_obj.get("quota_gb") or 0.0) if sh_obj else 0.0
+        return {"ok": True, "share_id": share_id, "current_path": _clean_rel_path(rel_path), "perm": self.resolve_user_share_perm(user, share_id), "recycle_bin": recycle_bin, "quota_gb": qgb, "entries": entries, "usage": d.get("usage")}
 
     async def fs_mkdir(self, user: Dict[str, Any], share_id: str, rel_path: str, ip: str = "") -> Dict[str, Any]:
         node_id, root_path, sub_prefix, _ = self._resolve_share_target(user, share_id, need_write=True)
@@ -1600,12 +1684,20 @@ class NasPortalService:
         if offset + len(data) > max_bytes:
             raise ValueError(f"超過單檔上傳上限 ({s['max_upload_mb']} MB)")
 
-        # Home 配額嚴格檢查
+        # Home 或共享資料夾配額嚴格檢查
         if share_id == "__home__" and float(user.get("quota_gb") or 0) > 0:
             quota_bytes = int(float(user["quota_gb"]) * (1024 ** 3))
             used = self._compute_home_used_bytes(user["username"])
             if used + len(data) > quota_bytes:
                 raise ValueError(f"個人儲存空間已達配額上限 ({user['quota_gb']} GB)，請清理檔案或向管理員申請擴充")
+        elif share_id != "__home__":
+            sh = self.get_share(share_id)
+            if sh and float(sh.get("quota_gb") or 0) > 0:
+                quota_bytes = int(float(sh["quota_gb"]) * (1024 ** 3))
+                used = await self.get_share_used_bytes(sh, force=(offset == 0))
+                if used + len(data) > quota_bytes:
+                    raise ValueError(f"共享資料夾「{sh['name']}」已達配額上限 ({sh['quota_gb']} GB)，請清理檔案或請管理員調高共享配額")
+                self._share_usage_cache[share_id] = (used + len(data), time.time())
 
         eff_rel = self._combine_rel(sub_prefix, rel_path)
         if not eff_rel:
@@ -1687,6 +1779,7 @@ class NasPortalService:
                 r = await client.post(f"http://{node['ip']}:{node.get('port') or 9100}/api/storage/fs/delete", headers=hdrs, json={"root": root_path, "path": eff_rel})
                 if r.status_code != 200:
                     raise ValueError(r.text[:200])
+        self._share_usage_cache.pop(share_id, None)
         self.record_audit(user["username"], "nas_delete_permanent", f"{share_id}/{clean}", "success", "", ip=ip)
         return {"ok": True, "deleted": True}
 

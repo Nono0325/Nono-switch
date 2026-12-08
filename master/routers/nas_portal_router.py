@@ -110,6 +110,7 @@ def create_nas_admin_router(listener, extract_ip_fn: Callable[[Request], str]) -
         body = await request.json()
         try:
             sh = listener.nas_portal.create_share(body or {}, actor=_actor(request), ip=extract_ip_fn(request))
+            await listener.nas_portal.ensure_share_dir_exists(sh)
             return {"ok": True, "share": sh}
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))

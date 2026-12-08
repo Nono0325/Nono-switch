@@ -1286,5 +1286,19 @@ export default {
   '已產生邀請碼': 'Generated invite code',
   '已儲存獨立 NAS 網頁與安全設定': 'Saved standalone NAS portal & security settings',
   '已強制踢除該 NAS 連線': 'Revoked NAS session',
-  '切換使用者所屬群組': 'Change user group'
+  '切換使用者所屬群組': 'Change user group',
+  '收合撥出設定': 'Hide Allocation',
+  '＋ 再撥出空間建立共享': '+ Allocate Another Share',
+  '已建 {count} 個共享': '{count} Share(s)',
+  '設定要從此硬碟撥出多少空間作為 NAS 共享資料夾': 'Configure How Much Space to Allocate as a NAS Shared Folder',
+  '共享資料夾名稱': 'Shared Folder Name',
+  '撥出配額容量 (GB，0 = 不限制)': 'Quota Allocation (GB, 0 = Unlimited)',
+  '整顆可用空間不限': 'Full Available Disk Space',
+  '可用 {gb} GB': '{gb} GB free',
+  '建立獨立隔離子目錄 (nas_shares/名稱，不影響硬碟原有 AI 模型或檔案)': 'Create isolated subfolder (nas_shares/<name>, keeps existing AI models & files separate)',
+  '確認匯入共享': 'Confirm & Create Share',
+  '子目錄 (選填，如 nas_shares/data)': 'Subfolder (Optional, e.g. nas_shares/data)',
+  '上限 GB': 'Quota GB',
+  '儲存配額與 ACL': 'Save Quota & ACL',
+  '已更新共享資料夾權限與配額': 'Updated shared folder quota & ACL'
 }

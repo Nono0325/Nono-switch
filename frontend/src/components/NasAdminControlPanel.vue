@@ -93,19 +93,59 @@
             </div>
           </div>
 
-          <!-- 已掛載操作 -->
-          <div v-if="d.mounted" class="flex flex-wrap gap-2">
-            <button v-if="!d.registered_as_share" @click="quickRegisterShare(d)" :disabled="busy"
-              class="px-3 py-1.5 rounded-lg rm-btn-primary text-xs font-semibold">
-              {{ $t('＋ 匯入為 NAS 共享資料夾') }}
-            </button>
-            <span v-else class="px-2.5 py-1.5 rounded-lg text-xs border border-emerald-500/35 text-emerald-400 bg-emerald-500/10">
-              {{ $t('✓ 已加入 NAS 共享池') }}
-            </span>
-            <button v-if="d.can_unmount" @click="unmountDisk(d)" :disabled="busy"
-              class="px-3 py-1.5 rounded-lg text-xs border border-rose-500/40 text-rose-400 hover:bg-rose-500/10">
-              {{ $t('安全退出卸載') }}
-            </button>
+          <!-- 已掛載操作：可自訂撥出容量 (GB) 與隔離子目錄匯入為 NAS 共享 -->
+          <div v-if="d.mounted" class="space-y-2.5">
+            <div class="flex flex-wrap items-center gap-2">
+              <button @click="toggleImportBox(d)" :disabled="busy"
+                class="px-3 py-1.5 rounded-lg rm-btn-primary text-xs font-semibold">
+                {{ importOpen[diskKey(d)] ? $t('收合撥出設定') : (d.share_count > 0 ? $t('＋ 再撥出空間建立共享') : $t('＋ 匯入為 NAS 共享資料夾')) }}
+              </button>
+              <span v-if="d.share_count > 0" class="px-2.5 py-1.5 rounded-lg text-xs border border-emerald-500/35 text-emerald-400 bg-emerald-500/10 font-mono">
+                {{ $t('已建 {count} 個共享', { count: d.share_count }) }}
+                <span v-if="d.allocated_share_gb > 0"> · {{ d.allocated_share_gb }} GB</span>
+              </span>
+              <button v-if="d.can_unmount" @click="unmountDisk(d)" :disabled="busy"
+                class="px-3 py-1.5 rounded-lg text-xs border border-rose-500/40 text-rose-400 hover:bg-rose-500/10">
+                {{ $t('安全退出卸載') }}
+              </button>
+            </div>
+
+            <!-- 自訂配額 GB ＋ 安全隔離子目錄匯入面板 -->
+            <div v-if="importOpen[diskKey(d)]" class="bg-rack-panel rounded-xl p-3.5 border border-sky-500/35 space-y-3 text-xs">
+              <div class="font-semibold text-sky-400">{{ $t('設定要從此硬碟撥出多少空間作為 NAS 共享資料夾') }}</div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <label class="space-y-1">
+                  <span class="rm-text-muted">{{ $t('共享資料夾名稱') }}</span>
+                  <input v-model="importForm(d).name" class="w-full bg-rack-bg border border-rack-border rounded-lg px-2.5 py-1.5 rm-text outline-none" />
+                </label>
+                <label class="space-y-1">
+                  <span class="rm-text-muted">{{ $t('撥出配額容量 (GB，0 = 不限制)') }}</span>
+                  <input v-model.number="importForm(d).quota_gb" type="number" min="0" :max="Math.ceil(d.free_gb || d.size_gb || 1000)" step="10"
+                    class="w-full bg-rack-bg border border-rack-border rounded-lg px-2.5 py-1.5 font-mono rm-text outline-none" />
+                </label>
+              </div>
+              <div class="space-y-1">
+                <div class="flex justify-between text-[11px] font-mono rm-text-muted">
+                  <span>0 GB ({{ $t('無上限') }})</span>
+                  <span class="text-sky-400 font-semibold">
+                    {{ importForm(d).quota_gb > 0 ? importForm(d).quota_gb + ' GB' : $t('整顆可用空間不限') }}
+                  </span>
+                  <span>{{ $t('可用 {gb} GB', { gb: Math.floor(d.free_gb || d.size_gb || 0) }) }}</span>
+                </div>
+                <input type="range" min="0" :max="Math.max(50, Math.floor(d.free_gb || d.size_gb || 500))" step="10"
+                  v-model.number="importForm(d).quota_gb" class="w-full accent-sky-500" />
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <label class="inline-flex items-center gap-2 cursor-pointer rm-text-secondary">
+                  <input type="checkbox" v-model="importForm(d).isolate_subdir" />
+                  <span>{{ $t('建立獨立隔離子目錄 (nas_shares/名稱，不影響硬碟原有 AI 模型或檔案)') }}</span>
+                </label>
+                <button @click="submitImportShare(d)" :disabled="busy || !importForm(d).name.trim()"
+                  class="px-4 py-1.5 rounded-lg rm-btn-primary font-semibold">
+                  {{ $t('確認匯入共享') }}
+                </button>
+              </div>
+            </div>
           </div>
 
           <!-- 未掛載操作：一鍵掛載與選配格式化 -->
@@ -148,16 +188,18 @@
     <div v-if="activeTab === 'shares'" class="space-y-4">
       <div class="rm-inset p-4 space-y-3 text-xs">
         <div class="font-semibold rm-text">{{ $t('新增 NAS 共享資料夾') }}</div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
           <input v-model="newShare.name" :placeholder="$t('共享名稱 (如 Photos / AGX_1TB)')"
             class="bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 rm-text outline-none" />
           <select v-model="newShare.node_id" class="bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 rm-text outline-none">
             <option v-for="n in storage.nodes" :key="n.node_id" :value="n.node_id">{{ n.node_name }}</option>
           </select>
-          <input v-model="newShare.root_path" placeholder="/mnt/nas_ssd1t"
+          <input v-model="newShare.root_path" placeholder="/mnt/Xavier"
             class="bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 font-mono rm-text outline-none" />
-          <input v-model="newShare.description" :placeholder="$t('用途說明')"
-            class="bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 rm-text outline-none" />
+          <input v-model="newShare.sub_path" :placeholder="$t('子目錄 (選填，如 nas_shares/data)')"
+            class="bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 font-mono rm-text outline-none" />
+          <input v-model.number="newShare.quota_gb" type="number" min="0" :placeholder="$t('配額 GB (0=無限)')"
+            class="bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 font-mono rm-text outline-none" />
         </div>
         <div class="flex justify-end">
           <button @click="createShare" :disabled="busy || !newShare.name.trim()" class="px-4 py-1.5 rounded-lg rm-btn-primary font-semibold">
@@ -170,11 +212,18 @@
         <div v-for="sh in shares" :key="sh.id" class="rm-inset p-4 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div class="text-sm font-semibold rm-text">{{ sh.name }} <span class="text-xs font-mono rm-text-muted">({{ sh.node_name }} · {{ sh.root_path }})</span></div>
+              <div class="text-sm font-semibold rm-text">
+                {{ sh.name }}
+                <span class="text-xs font-mono rm-text-muted">({{ sh.node_name }} · {{ sh.root_path }}{{ sh.sub_path ? '/' + sh.sub_path : '' }})</span>
+              </div>
               <div class="text-xs rm-text-muted">{{ sh.description || $t('無說明') }}</div>
             </div>
-            <div class="flex items-center gap-2 text-xs">
-              <button @click="saveShareAcl(sh)" :disabled="busy" class="px-3 py-1 rounded-lg rm-btn-primary font-semibold">{{ $t('儲存權限 ACL') }}</button>
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <label class="inline-flex items-center gap-1.5 bg-rack-panel border border-rack-border rounded-lg px-2 py-1 font-mono">
+                <span class="rm-text-muted">{{ $t('上限 GB') }}</span>
+                <input v-model.number="sh.quota_gb" type="number" min="0" step="10" class="w-16 bg-transparent rm-text outline-none text-right" />
+              </label>
+              <button @click="saveShareAcl(sh)" :disabled="busy" class="px-3 py-1 rounded-lg rm-btn-primary font-semibold">{{ $t('儲存配額與 ACL') }}</button>
               <button v-if="sh.id !== 'sh_public'" @click="deleteShare(sh)" :disabled="busy" class="px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-400">{{ $t('移除共享') }}</button>
             </div>
           </div>
@@ -413,8 +462,10 @@ const sessions = ref([])
 const auditLogs = ref([])
 const pendingCount = ref(0)
 const mountForms = reactive({})
+const importOpen = reactive({})
+const importForms = reactive({})
 
-const newShare = reactive({ name: '', node_id: 'local_master', root_path: '', description: '' })
+const newShare = reactive({ name: '', node_id: 'local_master', root_path: '', sub_path: '', quota_gb: 0, description: '' })
 const newUser = reactive({ username: '', display_name: '', password: '', group_id: 'grp_users', quota_gb: 50 })
 const newInvite = reactive({ default_group: 'grp_users', default_quota_gb: 50, max_uses: 1, valid_days: 7 })
 
@@ -506,16 +557,48 @@ async function formatDisk(d) {
   finally { busy.value = false }
 }
 
-async function quickRegisterShare(d) {
-  const defName = (d.mountpoint.split('/').pop() || d.kname).replace(/[^a-zA-Z0-9_-]/g, '_')
-  const name = prompt(t('請輸入 NAS 共享資料夾名稱：'), defName)
-  if (!name || !name.trim()) return
+function diskKey(d) {
+  return `${d.node_id}:${d.device}`
+}
+
+function importForm(d) {
+  const k = diskKey(d)
+  if (!importForms[k]) {
+    const base = (d.mountpoint.split('/').pop() || d.kname).replace(/[^a-zA-Z0-9_-]/g, '_')
+    const defaultName = d.share_count > 0 ? `${base}_${d.share_count + 1}` : `${base}_NAS`
+    const freeGb = Math.floor(d.free_gb || d.size_gb || 0)
+    const suggestedGb = freeGb >= 200 ? Math.min(300, Math.floor(freeGb / 2 / 10) * 10) : 0
+    importForms[k] = { name: defaultName, quota_gb: suggestedGb, isolate_subdir: true }
+  }
+  return importForms[k]
+}
+
+function toggleImportBox(d) {
+  const k = diskKey(d)
+  importOpen[k] = !importOpen[k]
+}
+
+async function submitImportShare(d) {
+  const f = importForm(d)
+  const cleanName = f.name.trim()
+  if (!cleanName) return
+  const subPath = f.isolate_subdir ? `nas_shares/${cleanName.replace(/[^a-zA-Z0-9_-]/g, '_')}` : ''
   busy.value = true
   try {
     await apiFetch('/api/nas-admin/shares', {
       method: 'POST',
-      body: { name: name.trim(), node_id: d.node_id, node_name: d.node_name, root_path: d.mountpoint, description: `${d.model} (${d.size_gb}GB)` },
+      body: {
+        name: cleanName,
+        node_id: d.node_id,
+        node_name: d.node_name,
+        root_path: d.mountpoint,
+        sub_path: subPath,
+        quota_gb: Number(f.quota_gb || 0),
+        description: `${d.model} · ${f.quota_gb > 0 ? f.quota_gb + 'GB 配額' : '整碟共享'}`,
+      },
     })
+    importOpen[diskKey(d)] = false
+    delete importForms[diskKey(d)]
     emit('toast', t('已匯入為 NAS 共享資料夾'))
     await loadOverview()
   } catch (e) { emit('toast', e.message, 'error') }
@@ -526,7 +609,7 @@ async function createShare() {
   busy.value = true
   try {
     await apiFetch('/api/nas-admin/shares', { method: 'POST', body: { ...newShare } })
-    newShare.name = ''; newShare.root_path = ''; newShare.description = ''
+    newShare.name = ''; newShare.root_path = ''; newShare.sub_path = ''; newShare.quota_gb = 0; newShare.description = ''
     emit('toast', t('已建立 NAS 共享資料夾'))
     await loadOverview()
   } catch (e) { emit('toast', e.message, 'error') }
@@ -547,8 +630,11 @@ function setGroupPerm(sh, gid, perm) {
 async function saveShareAcl(sh) {
   busy.value = true
   try {
-    await apiFetch(`/api/nas-admin/shares/${sh.id}`, { method: 'PUT', body: { acl: sh.acl, description: sh.description, recycle_bin: sh.recycle_bin, enabled: sh.enabled } })
-    emit('toast', t('已更新共享資料夾權限 ACL'))
+    await apiFetch(`/api/nas-admin/shares/${sh.id}`, {
+      method: 'PUT',
+      body: { acl: sh.acl, quota_gb: Number(sh.quota_gb || 0), description: sh.description, recycle_bin: sh.recycle_bin, enabled: sh.enabled },
+    })
+    emit('toast', t('已更新共享資料夾權限與配額'))
   } catch (e) { emit('toast', e.message, 'error') }
   finally { busy.value = false }
 }

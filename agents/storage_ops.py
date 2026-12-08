@@ -469,3 +469,21 @@ def fs_read_range(root_path: str, rel_path: str, start: int = 0, end: Optional[i
         rf.seek(s)
         chunk = rf.read(length)
     return chunk, s, e, total
+
+
+def fs_usage(root_path: str, rel_path: str = "") -> Dict[str, Any]:
+    """計算指定掛載目錄或子資料夾實際已使用位元組數（用於共享資料夾容量配額控制）"""
+    rp, target = _safe_fs_resolve(root_path, rel_path)
+    if not os.path.exists(target):
+        return {"ok": True, "used_bytes": 0, "disk": _statvfs_gb(rp)}
+    used = 0
+    if os.path.isfile(target):
+        used = os.path.getsize(target)
+    else:
+        for r, _, files in os.walk(target):
+            for fn in files:
+                try:
+                    used += os.path.getsize(os.path.join(r, fn))
+                except Exception:
+                    pass
+    return {"ok": True, "used_bytes": used, "disk": _statvfs_gb(rp)}

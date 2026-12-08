@@ -997,6 +997,18 @@ if HAS_FASTAPI:
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    @app.get("/api/storage/fs/usage")
+    def api_storage_fs_usage(request: Request, root: str = "", path: str = ""):
+        _require_token(request)
+        if _storage_ops is None:
+            raise HTTPException(status_code=501, detail="storage_ops unavailable")
+        try:
+            return _storage_ops.fs_usage(root, path)
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     @app.get("/api/storage/fs/download")
     def api_storage_fs_download(request: Request, root: str = "", path: str = "", start: int = 0, end: int = -1):
         _require_token(request)
@@ -1156,7 +1168,7 @@ class JetsonHTTPHandler(http.server.BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             sm = qs.get("smart", ["false"])[0].lower() in ("1", "true", "yes")
             self.send_json(_storage_ops.list_block_devices(include_smart=sm) if _storage_ops else {"ok": False, "devices": []})
-        elif parsed.path in ("/api/storage/fs/list", "/api/storage/fs/stat", "/api/storage/fs/download"):
+        elif parsed.path in ("/api/storage/fs/list", "/api/storage/fs/stat", "/api/storage/fs/usage", "/api/storage/fs/download"):
             if not verify_agent_token(self.headers.get("X-Rack-Agent-Token", "")):
                 self.send_json({"detail": "Unauthorized Agent Token"}, status_code=401)
                 return
@@ -1171,6 +1183,8 @@ class JetsonHTTPHandler(http.server.BaseHTTPRequestHandler):
                     self.send_json(_storage_ops.fs_list(root, rel))
                 elif parsed.path == "/api/storage/fs/stat":
                     self.send_json(_storage_ops.fs_stat(root, rel))
+                elif parsed.path == "/api/storage/fs/usage":
+                    self.send_json(_storage_ops.fs_usage(root, rel))
                 else:
                     st_i = int(qs.get("start", ["0"])[0] or 0)
                     en_raw = int(qs.get("end", ["-1"])[0] or -1)
