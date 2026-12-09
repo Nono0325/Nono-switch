@@ -293,7 +293,7 @@ def create_nas_portal_app(listener) -> FastAPI:
             )
         if _is_https(request):
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-        if path == "/" or path.startswith("/nas-api/") or path.endswith(".html"):
+        if path == "/" or path.startswith("/nas-api/") or path.endswith((".html", ".js", ".css")):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         return response
 
