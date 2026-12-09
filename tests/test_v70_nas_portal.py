@@ -200,6 +200,47 @@ def test_v70_nas_portal_security_and_acl():
         assert ranked[0]["media_type"] == "HDD" and ranked[1]["media_type"] == "SSD"
         print("  [PASS] 個人 Home 磁碟自動選取策略 (HDD 優先 -> SSD 備援 -> 禁用 SD 卡) 驗證通過")
 
+        # 15. 資料夾外部分享（密碼保護 + 子目錄瀏覽 + 路徑穿越攔截 + 單檔下載 + 整包 ZIP 下載）
+        import io, zipfile
+        assert nas_c.post("/nas-api/fs/upload", headers=nhdr, params={"share_id": "__home__", "path": "secret_outside.txt", "offset": 0, "truncate": "true"}, content=b"TOP_SECRET").status_code == 200
+        assert nas_c.post("/nas-api/fs/upload", headers=nhdr, params={"share_id": "__home__", "path": "album/notes.txt", "offset": 0, "truncate": "true"}, content=b"Album Notes").status_code == 200
+        assert nas_c.post("/nas-api/fs/upload", headers=nhdr, params={"share_id": "__home__", "path": "album/day1/pic.txt", "offset": 0, "truncate": "true"}, content=b"Day1 Photo").status_code == 200
+
+        fl_res = nas_c.post("/nas-api/links", headers=nhdr, json={
+            "share_id": "__home__", "rel_path": "album", "is_dir": True, "password": "foldpw", "expires_days": 7, "max_downloads": 5,
+        })
+        assert fl_res.status_code == 200 and fl_res.json()["is_dir"] is True
+        ftok = fl_res.json()["token"]
+
+        fmeta = nas_c.get(f"/nas-api/public/share/{ftok}").json()
+        assert fmeta["is_dir"] is True and fmeta["has_password"] is True and fmeta["filename"] == "album"
+
+        # 錯誤密碼必須回 403
+        assert nas_c.post(f"/nas-api/public/share/{ftok}/list", json={"password": "wrong", "path": ""}).status_code == 403
+        # 正確密碼瀏覽根目錄與子目錄，且路徑穿越嘗試必須被阻擋
+        flist = nas_c.post(f"/nas-api/public/share/{ftok}/list", json={"password": "foldpw", "path": ""})
+        assert flist.status_code == 200
+        names = {e["name"] for e in flist.json()["entries"]}
+        assert names == {"day1", "notes.txt"}
+        assert nas_c.post(f"/nas-api/public/share/{ftok}/list", json={"password": "foldpw", "path": "../"}).status_code in (400, 403)
+        assert nas_c.post(f"/nas-api/public/share/{ftok}/download", json={"password": "foldpw", "path": "../secret_outside.txt"}).status_code in (400, 403, 404)
+
+        sublist = nas_c.post(f"/nas-api/public/share/{ftok}/list", json={"password": "foldpw", "path": "day1"})
+        assert sublist.status_code == 200 and sublist.json()["entries"][0]["path"] == "day1/pic.txt"
+
+        # 單檔下載與預覽
+        fdl = nas_c.post(f"/nas-api/public/share/{ftok}/download", json={"password": "foldpw", "path": "day1/pic.txt"})
+        assert fdl.status_code == 200 and fdl.content == b"Day1 Photo"
+
+        # 整包資料夾 ZIP 下載（不得包含外部機密檔）
+        fzip = nas_c.post(f"/nas-api/public/share/{ftok}/download", json={"password": "foldpw", "path": ""})
+        assert fzip.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(fzip.content), "r") as zf:
+            znames = set(zf.namelist())
+            assert znames == {"notes.txt", "day1/pic.txt"}
+            assert zf.read("day1/pic.txt") == b"Day1 Photo"
+        print("  [PASS] 公開資料夾分享（密碼保護 + 子目錄瀏覽 + 越權防護 + 單檔下載 + 整包 ZIP）全部通過")
+
     print("=== [Test v7.0] ALL NAS PORTAL SECURITY & STORAGE CHECKS PASSED! ===\n")
 
 

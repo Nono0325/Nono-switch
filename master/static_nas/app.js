@@ -31,6 +31,11 @@
     publicToken: new URLSearchParams(window.location.search).get('share') || '',
     publicMeta: null,
     publicErr: '',
+    publicPassword: '',
+    publicUnlocked: false,
+    publicSubpath: '',
+    publicEntries: [],
+    publicLoading: false,
   };
 
   document.documentElement.setAttribute('data-theme', state.theme);
@@ -368,13 +373,23 @@
       </div>`;
   }
 
+  function shareLinkBaseUrl() {
+    const pub = (state.portal.public_url || '').trim().replace(/\/+$/, '');
+    if (pub && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1' || window.location.hostname.startsWith('192.168.') || window.location.hostname.startsWith('10.'))) {
+      return pub;
+    }
+    return window.location.origin;
+  }
+
   function openShareModal(entry) {
+    const isDir = Boolean(entry.is_dir);
     document.getElementById('modal-root').innerHTML = `
       <div class="modal-backdrop" onclick="if(event.target===this)window._nasCloseModal()">
-        <div class="modal-box" style="max-width:460px">
-          <h3 style="margin:0 0 6px">🔗 建立加密分享連結</h3>
-          <div class="muted" style="margin-bottom:14px">檔案：${esc(entry.name)}</div>
-          <div class="field"><label>提取密碼（選填，留空則免密碼）</label><input id="sl-pw" class="input" type="password" placeholder="建議設定 4–16 碼分享密碼" /></div>
+        <div class="modal-box" style="max-width:480px">
+          <h3 style="margin:0 0 6px">🔗 ${isDir ? '建立加密資料夾分享連結' : '建立加密檔案分享連結'}</h3>
+          <div class="muted" style="margin-bottom:14px">${isDir ? '📁 資料夾' : '📄 檔案'}：${esc(entry.name)}</div>
+          ${isDir ? `<div class="alert alert-info" style="font-size:12px;margin-bottom:12px">接收者可瀏覽此資料夾與所有子目錄、線上預覽圖片/影片/文件、單檔下載，或一鍵打包下載整個資料夾 (.zip)。</div>` : ''}
+          <div class="field"><label>提取密碼（選填，留空則免密碼）</label><input id="sl-pw" class="input" type="password" autocomplete="new-password" placeholder="建議設定 4–16 碼分享密碼" /></div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
             <div class="field"><label>有效天數（0=永久）</label><input id="sl-days" class="input" type="number" value="${state.portal.link_default_days || 7}" min="0" max="365" /></div>
             <div class="field"><label>下載次數上限（0=不限）</label><input id="sl-max" class="input" type="number" value="0" min="0" max="999" /></div>
@@ -392,16 +407,17 @@
           method: 'POST',
           body: {
             share_id: state.shareId,
-            rel_path: entry.path,
+            rel_path: entry.path || '',
+            is_dir: isDir,
             password: document.getElementById('sl-pw').value,
             expires_days: Number(document.getElementById('sl-days').value || 0),
             max_downloads: Number(document.getElementById('sl-max').value || 0),
           },
         });
-        const fullUrl = `${window.location.origin}/?share=${encodeURIComponent(res.token)}`;
+        const fullUrl = `${shareLinkBaseUrl()}/?share=${encodeURIComponent(res.token)}`;
         document.getElementById('sl-result').innerHTML = `
           <div class="alert alert-ok" style="margin-top:10px">
-            分享連結已建立！<br/>
+            ${isDir ? '資料夾' : '檔案'}分享連結已建立！<br/>
             <input class="input mono" style="margin-top:6px;font-size:12px" value="${esc(fullUrl)}" readonly onclick="this.select()" />
           </div>`;
         try { await navigator.clipboard.writeText(fullUrl); toast('分享連結已複製到剪貼簿'); } catch {}
@@ -411,49 +427,183 @@
     };
   }
 
+  async function loadPublicFolder(subpath = '', password = null) {
+    if (password !== null) state.publicPassword = password;
+    state.publicLoading = true;
+    state.publicErr = '';
+    renderPublicShare();
+    try {
+      const res = await api(`/nas-api/public/share/${encodeURIComponent(state.publicToken)}/list`, {
+        method: 'POST',
+        body: { password: state.publicPassword, path: subpath },
+      });
+      state.publicUnlocked = true;
+      state.publicSubpath = res.current_path || '';
+      state.publicEntries = res.entries || [];
+      if (state.publicMeta) {
+        state.publicMeta.download_count = res.download_count;
+      }
+    } catch (e) {
+      state.publicErr = e.message;
+      if (!state.publicUnlocked) state.publicEntries = [];
+    } finally {
+      state.publicLoading = false;
+      renderPublicShare();
+    }
+  }
+
+  async function downloadPublicItem(subpath = '', filename = '', isPreview = false) {
+    try {
+      toast(subpath ? (isPreview ? '正在載入預覽...' : `開始下載 ${filename}...`) : '正在打包資料夾為 ZIP，請稍候...');
+      const res = await fetch(`/nas-api/public/share/${encodeURIComponent(state.publicToken)}/download`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: state.publicPassword || (document.getElementById('pub-pw')?.value || ''), path: subpath, preview: isPreview }),
+      });
+      if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.detail || '下載失敗'); }
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      if (isPreview) {
+        const ext = (filename.split('.').pop() || '').toLowerCase();
+        let bodyHtml = `<div class="muted" style="padding:20px 0">此格式暫不支援直接預覽，請改用下載按鈕。</div>`;
+        if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)) {
+          bodyHtml = `<img class="preview-media" src="${objUrl}" alt="${esc(filename)}" />`;
+        } else if (['mp4', 'webm', 'mov'].includes(ext)) {
+          bodyHtml = `<video class="preview-media" controls autoplay src="${objUrl}"></video>`;
+        } else if (['mp3', 'wav', 'ogg', 'm4a', 'flac'].includes(ext)) {
+          bodyHtml = `<audio controls style="width:100%;margin:20px 0" src="${objUrl}"></audio>`;
+        } else if (ext === 'pdf') {
+          bodyHtml = `<iframe src="${objUrl}" style="width:100%;height:65vh;border:none;border-radius:10px;background:#fff"></iframe>`;
+        } else if (['txt', 'md', 'json', 'py', 'js', 'ts', 'vue', 'html', 'css', 'yaml', 'yml', 'csv', 'log', 'svg'].includes(ext)) {
+          const txt = await blob.text();
+          bodyHtml = `<pre class="mono" style="max-height:60vh;overflow:auto;background:var(--panel-2);padding:14px;border-radius:10px;font-size:12.5px;white-space:pre-wrap">${esc(txt.slice(0, 120000))}</pre>`;
+        }
+        document.getElementById('modal-root').innerHTML = `
+          <div class="modal-backdrop" onclick="if(event.target===this)window._nasCloseModal()">
+            <div class="modal-box">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px">
+                <div style="font-weight:700;font-size:15px;overflow:hidden;text-overflow:ellipsis">📄 ${esc(filename)}</div>
+                <div style="display:flex;gap:8px">
+                  <a class="btn btn-primary btn-sm" href="${objUrl}" download="${esc(filename)}">⬇️ 下載</a>
+                  <button class="btn btn-sm" onclick="window._nasCloseModal()">關閉</button>
+                </div>
+              </div>
+              ${bodyHtml}
+            </div>
+          </div>`;
+        return;
+      }
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = filename || (state.publicMeta?.is_dir ? `${state.publicMeta.filename}.zip` : (state.publicMeta?.filename || 'download'));
+      a.click();
+      toast('下載已開始');
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+
   function renderPublicShare() {
     const m = state.publicMeta;
+    const isDir = Boolean(m && m.is_dir);
+    const crumbs = state.publicSubpath ? state.publicSubpath.split('/') : [];
+
+    let folderBodyHtml = '';
+    if (m && isDir) {
+      if (m.has_password && !state.publicUnlocked) {
+        folderBodyHtml = `
+          <div class="field"><label>此分享資料夾受密碼保護，請輸入提取密碼</label><input id="pub-pw" class="input" type="password" value="${esc(state.publicPassword)}" placeholder="輸入分享密碼" /></div>
+          <button id="pub-unlock-btn" class="btn btn-primary btn-block">🔓 解鎖並瀏覽分享資料夾</button>`;
+      } else {
+        const crumbsHtml = `<button class="crumb-btn" data-pub-crumb="">📁 ${esc(m.filename)}</button>` +
+          crumbs.map((c, i) => ` / <button class="crumb-btn" data-pub-crumb="${esc(crumbs.slice(0, i + 1).join('/'))}">${esc(c)}</button>`).join('');
+        const rowsHtml = state.publicLoading
+          ? `<div class="muted" style="text-align:center;padding:36px 12px">正在載入資料夾內容...</div>`
+          : (state.publicEntries.length === 0
+            ? `<div class="muted" style="text-align:center;padding:36px 12px">此資料夾目前沒有檔案</div>`
+            : `<table class="file-table">
+                <thead><tr><th>名稱</th><th>大小</th><th>修改時間</th><th style="text-align:right">操作</th></tr></thead>
+                <tbody>${state.publicEntries.map(e => `
+                  <tr>
+                    <td><button class="file-name-btn" data-pub-act="open" data-path="${esc(e.path)}" data-name="${esc(e.name)}" data-isdir="${e.is_dir ? '1' : '0'}">${fileIcon(e)} ${esc(e.name)}</button></td>
+                    <td class="mono muted">${e.is_dir ? '—' : fmtBytes(e.size_bytes)}</td>
+                    <td class="mono muted">${fmtTime(e.mtime)}</td>
+                    <td><div class="actions-cell">
+                      ${e.is_dir
+                        ? `<button class="btn btn-sm" data-pub-act="open" data-path="${esc(e.path)}" data-name="${esc(e.name)}" data-isdir="1">開啟</button>`
+                        : `<button class="btn btn-sm" data-pub-act="preview" data-path="${esc(e.path)}" data-name="${esc(e.name)}">預覽</button>
+                           <button class="btn btn-sm btn-primary" data-pub-act="download" data-path="${esc(e.path)}" data-name="${esc(e.name)}">下載</button>`}
+                    </div></td>
+                  </tr>`).join('')}</tbody></table>`);
+        folderBodyHtml = `
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+            <div class="crumbs">${crumbsHtml}</div>
+            <button id="pub-zip-btn" class="btn btn-primary btn-sm">📦 打包下載整個資料夾 (.zip)</button>
+          </div>
+          <div id="pub-folder-box" style="border:1px solid var(--border);border-radius:12px;overflow:auto;max-height:58vh">${rowsHtml}</div>`;
+      }
+    }
+
     document.getElementById('app').innerHTML = `
       <div class="auth-wrap">
-        <div class="auth-card">
+        <div class="auth-card" style="${isDir && state.publicUnlocked ? 'max-width:820px;width:100%' : ''}">
           <div class="brand-row">
             <div class="brand-logo">☁</div>
-            <div><h1 class="brand-title">${esc(state.portal.site_name)}</h1><p class="brand-sub">外部分享檔案提取</p></div>
+            <div><h1 class="brand-title">${esc(state.portal.site_name)}</h1><p class="brand-sub">${isDir ? '外部分享資料夾瀏覽與下載' : '外部分享檔案提取'}</p></div>
           </div>
           ${state.publicErr ? `<div class="alert alert-err">${esc(state.publicErr)}</div>` : ''}
           ${m ? `
             <div class="card" style="background:var(--panel-2);margin-bottom:16px">
-              <div style="font-size:15px;font-weight:700">📄 ${esc(m.filename)}</div>
+              <div style="font-size:15px;font-weight:700">${isDir ? '📁' : '📄'} ${esc(m.filename)}</div>
               <div class="muted" style="margin-top:6px">
                 下載次數：${m.download_count}${m.max_downloads ? ' / ' + m.max_downloads : '（不限）'} ·
                 到期：${m.expires_at ? fmtTime(m.expires_at) : '永久有效'}
               </div>
             </div>
-            ${m.has_password ? `<div class="field"><label>此分享受密碼保護，請輸入提取密碼</label><input id="pub-pw" class="input" type="password" placeholder="輸入分享密碼" /></div>` : ''}
-            <button id="pub-dl-btn" class="btn btn-primary btn-block">⬇️ 立即安全下載檔案</button>
+            ${isDir ? folderBodyHtml : `
+              ${m.has_password ? `<div class="field"><label>此分享受密碼保護，請輸入提取密碼</label><input id="pub-pw" class="input" type="password" placeholder="輸入分享密碼" /></div>` : ''}
+              <button id="pub-dl-btn" class="btn btn-primary btn-block">⬇️ 立即安全下載檔案</button>
+            `}
           ` : ''}
           <div style="text-align:center;margin-top:16px"><a href="/">← 返回 NAS 登入頁</a></div>
         </div>
       </div>`;
-    const btn = document.getElementById('pub-dl-btn');
-    if (btn) {
-      btn.onclick = async () => {
-        try {
-          const pw = document.getElementById('pub-pw')?.value || '';
-          const res = await fetch(`/nas-api/public/share/${encodeURIComponent(state.publicToken)}/download`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }),
-          });
-          if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.detail || '下載失敗'); }
-          const blob = await res.blob();
-          const a = document.createElement('a');
-          a.href = URL.createObjectURL(blob);
-          a.download = m.filename;
-          a.click();
-          toast('開始下載檔案');
-        } catch (e) {
-          toast(e.message, true);
+
+    const unlockBtn = document.getElementById('pub-unlock-btn');
+    if (unlockBtn) {
+      const doUnlock = () => loadPublicFolder('', document.getElementById('pub-pw')?.value || '');
+      unlockBtn.onclick = doUnlock;
+      const pwInp = document.getElementById('pub-pw');
+      if (pwInp) pwInp.onkeydown = (ev) => { if (ev.key === 'Enter') doUnlock(); };
+    }
+    const zipBtn = document.getElementById('pub-zip-btn');
+    if (zipBtn) zipBtn.onclick = () => downloadPublicItem('', `${m.filename}.zip`, false);
+
+    document.querySelectorAll('[data-pub-crumb]').forEach(el => {
+      el.onclick = () => loadPublicFolder(el.dataset.pubCrumb || '');
+    });
+    const fbox = document.getElementById('pub-folder-box');
+    if (fbox) {
+      fbox.onclick = (ev) => {
+        const el = ev.target.closest('[data-pub-act]');
+        if (!el) return;
+        const act = el.dataset.pubAct;
+        const p = el.dataset.path || '';
+        const nm = el.dataset.name || '';
+        if (act === 'open') {
+          if (el.dataset.isdir === '1') loadPublicFolder(p);
+          else downloadPublicItem(p, nm, true);
+        } else if (act === 'preview') {
+          downloadPublicItem(p, nm, true);
+        } else if (act === 'download') {
+          downloadPublicItem(p, nm, false);
         }
       };
+    }
+
+    const btn = document.getElementById('pub-dl-btn');
+    if (btn) {
+      btn.onclick = () => downloadPublicItem('', m.filename, false);
     }
   }
 
@@ -678,7 +828,7 @@
                 <div class="muted" style="font-size:11px">${e.is_dir ? '資料夾' : fmtBytes(e.size_bytes)}</div>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:auto">
                   ${!e.is_dir ? `<a class="btn btn-sm" href="${fileUrl(state.shareId, e.path)}" download>⬇</a>` : ''}
-                  ${!e.is_dir ? `<button class="btn btn-sm" data-act="share" data-path="${esc(e.path)}">🔗</button>` : ''}
+                  <button class="btn btn-sm" data-act="share" data-path="${esc(e.path)}" title="${e.is_dir ? '分享資料夾' : '分享檔案'}">🔗</button>
                   ${state.perm === 'rw' ? `<button class="btn btn-sm btn-danger" data-act="delete" data-path="${esc(e.path)}" data-perm="0">🗑</button>` : ''}
                 </div>
               </div>`).join('')}</div>`
@@ -698,7 +848,7 @@
                       <button class="btn btn-sm" title="收藏" data-act="fav" data-path="${esc(e.path)}">${isFav ? '⭐' : '☆'}</button>
                       ${!e.is_dir ? `<button class="btn btn-sm" data-act="open" data-path="${esc(e.path)}" data-isdir="0">預覽</button>` : ''}
                       ${!e.is_dir ? `<a class="btn btn-sm" href="${fileUrl(state.shareId, e.path)}" download>下載</a>` : ''}
-                      ${!e.is_dir ? `<button class="btn btn-sm" data-act="share" data-path="${esc(e.path)}">分享</button>` : ''}
+                      <button class="btn btn-sm" data-act="share" data-path="${esc(e.path)}">${e.is_dir ? '🔗 分享資料夾' : '分享'}</button>
                       ${state.perm === 'rw' ? `<button class="btn btn-sm" data-act="rename" data-path="${esc(e.path)}" data-name="${esc(e.name)}">改名</button>` : ''}
                       ${state.perm === 'rw' ? `<button class="btn btn-sm btn-danger" data-act="delete" data-path="${esc(e.path)}" data-perm="0">刪除</button>` : ''}
                     `}
@@ -715,6 +865,7 @@
               <label class="btn btn-primary btn-sm" style="cursor:pointer">⬆️ 上傳檔案<input id="file-upload-inp" type="file" multiple class="hidden" /></label>
               <label class="btn btn-sm" style="cursor:pointer">📁 上傳資料夾<input id="folder-upload-inp" type="file" webkitdirectory directory multiple class="hidden" /></label>
             ` : ''}
+            ${!isTrash ? `<button class="btn btn-sm" onclick="window._nasShareCurrentFolder()">🔗 分享此資料夾</button>` : ''}
             ${!isTrash ? `<button class="btn btn-sm" onclick="window._nasToggleLayout()">${state.layout === 'grid' ? '☰ 清單' : '⊞ 網格'}</button>` : ''}
             <button class="btn btn-sm" onclick="window._nasRefresh()">↻ 重新整理</button>
           </div>
@@ -741,11 +892,11 @@
           <h3>🔗 我建立的分享連結</h3>
           <div class="muted" style="margin-bottom:14px">可隨時撤銷公開分享連結或檢視下載次數</div>
           ${state.links.length === 0 ? '<div class="muted">尚未建立任何分享連結</div>' : `
-            <table class="file-table"><thead><tr><th>檔案路徑</th><th>保護</th><th>下載次數</th><th>到期日</th><th style="text-align:right">操作</th></tr></thead><tbody>
+            <table class="file-table"><thead><tr><th>分享項目</th><th>保護</th><th>下載次數</th><th>到期日</th><th style="text-align:right">操作</th></tr></thead><tbody>
               ${state.links.map(l => {
-                const u = `${window.location.origin}/?share=${encodeURIComponent(l.token)}`;
+                const u = `${shareLinkBaseUrl()}/?share=${encodeURIComponent(l.token)}`;
                 return `<tr>
-                  <td class="mono">${esc(l.rel_path)}</td>
+                  <td class="mono">${l.is_dir ? '📁' : '📄'} ${esc(l.rel_path || l.name || '/')}</td>
                   <td>${l.has_password ? '🔒 密碼保護' : '🌐 公開'}</td>
                   <td class="mono">${l.download_count}${l.max_downloads ? ' / ' + l.max_downloads : ''}</td>
                   <td class="mono muted">${l.expires_at ? fmtTime(l.expires_at) : '永久'}</td>
@@ -973,6 +1124,11 @@
     const e = state.entries.find(x => x.path === relPath);
     if (e) openShareModal(e);
   };
+  window._nasShareCurrentFolder = () => {
+    const curShare = state.shares.find(s => s.id === state.shareId) || state.shares[0];
+    const name = state.path ? state.path.split('/').pop() : (curShare?.name || '目前資料夾');
+    openShareModal({ path: state.path || '', name, is_dir: true });
+  };
   window._nasMkdir = async () => {
     const name = prompt('請輸入新資料夾名稱：');
     if (!name || !name.trim()) return;
@@ -1021,8 +1177,13 @@
   async function boot() {
     try { state.portal = await api('/nas-api/portal/info'); document.title = `${state.portal.site_name} · 私有雲端儲存中心`; } catch {}
     if (state.publicToken) {
-      try { state.publicMeta = await api(`/nas-api/public/share/${encodeURIComponent(state.publicToken)}`); }
-      catch (e) { state.publicErr = e.message; }
+      try {
+        state.publicMeta = await api(`/nas-api/public/share/${encodeURIComponent(state.publicToken)}`);
+        if (state.publicMeta.is_dir && !state.publicMeta.has_password) {
+          await loadPublicFolder('', '');
+          return;
+        }
+      } catch (e) { state.publicErr = e.message; }
       render(); return;
     }
     try { await loadMeAndFiles(); }

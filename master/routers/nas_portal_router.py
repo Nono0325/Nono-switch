@@ -262,7 +262,7 @@ def create_nas_portal_app(listener) -> FastAPI:
         ("/nas-api/auth/verify", 10, 60),
         ("/nas-api/auth/resend-otp", 6, 60),
         ("/nas-api/auth/login", 20, 60),
-        ("/nas-api/public/share/", 25, 60),
+        ("/nas-api/public/share/", 60, 60),
     )
 
     @nas_app.middleware("http")
@@ -638,6 +638,27 @@ def create_nas_portal_app(listener) -> FastAPI:
         except ValueError as e:
             raise HTTPException(status_code=410, detail=str(e))
 
+    @nas_app.post("/nas-api/public/share/{token}/list")
+    async def list_public_link_folder(token: str, request: Request):
+        body = {}
+        try:
+            body = await request.json()
+        except Exception:
+            pass
+        try:
+            return await listener.nas_portal.list_public_share_folder(
+                token,
+                subpath=(body or {}).get("path", ""),
+                password=(body or {}).get("password", ""),
+                ip=_extract_ip(request),
+            )
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=410 if ("過期" in str(e) or "上限" in str(e)) else 400, detail=str(e))
+
     @nas_app.post("/nas-api/public/share/{token}/download")
     async def download_public_link(token: str, request: Request):
         body = {}
@@ -645,20 +666,31 @@ def create_nas_portal_app(listener) -> FastAPI:
             body = await request.json()
         except Exception:
             pass
+        preview = bool((body or {}).get("preview", False))
         try:
-            chunk, fn = await listener.nas_portal.download_public_share_link(token, password=(body or {}).get("password", ""), ip=_extract_ip(request))
+            chunk, fn = await listener.nas_portal.download_public_share_link(
+                token,
+                password=(body or {}).get("password", ""),
+                subpath=(body or {}).get("path", ""),
+                ip=_extract_ip(request),
+                preview=preview,
+            )
             mt, _ = mimetypes.guess_type(fn)
+            media_t = mt or "application/octet-stream"
+            disp = "inline" if preview else "attachment"
+            if preview and media_t in UNSAFE_INLINE_MIMES:
+                media_t = "text/plain; charset=utf-8"
             return Response(
                 content=chunk,
-                media_type=mt or "application/octet-stream",
-                headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(fn)}"},
+                media_type=media_t,
+                headers={"Content-Disposition": f"{disp}; filename*=UTF-8''{quote(fn)}"},
             )
         except FileNotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e))
         except PermissionError as e:
             raise HTTPException(status_code=403, detail=str(e))
         except ValueError as e:
-            raise HTTPException(status_code=410, detail=str(e))
+            raise HTTPException(status_code=410 if ("過期" in str(e) or "上限" in str(e)) else 400, detail=str(e))
 
     # --- 獨立 NAS 前端靜態檔託管 ---
     static_nas_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static_nas")

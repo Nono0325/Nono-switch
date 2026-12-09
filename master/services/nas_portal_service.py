@@ -9,6 +9,7 @@
 # ==============================================================================
 
 import os
+import io
 import re
 import sys
 import hmac
@@ -21,6 +22,7 @@ import random
 import hashlib
 import secrets
 import smtplib
+import zipfile
 import logging
 import asyncio
 from email.mime.text import MIMEText
@@ -436,6 +438,7 @@ class NasPortalService:
             "enabled": s["enabled"],
             "site_name": s["site_name"],
             "subtitle": s["subtitle"],
+            "public_url": s["public_url"],
             "registration_mode": s["registration_mode"],
             "require_email_verify": s["require_email_verify"],
             "require_2fa": s["require_2fa"],
@@ -1797,10 +1800,18 @@ class NasPortalService:
             return f"{sub_prefix}/{c}" if c else sub_prefix
         return c
 
-    async def fs_list(self, user: Dict[str, Any], share_id: str, rel_path: str = "", include_trash: bool = False) -> Dict[str, Any]:
+    async def fs_list(self, user: Optional[Dict[str, Any]], share_id: str, rel_path: str = "", include_trash: bool = False, bypass_user_check: bool = False) -> Dict[str, Any]:
         if share_id == "__home__":
             await self.ensure_disk_cache_warm()
-        node_id, root_path, sub_prefix, recycle_bin = self._resolve_share_target(user, share_id, need_write=False)
+        if bypass_user_check and share_id != "__home__":
+            sh = self.get_share(share_id)
+            if not sh:
+                raise FileNotFoundError("找不到共享資料夾")
+            node_id, root_path, sub_prefix, recycle_bin = sh["node_id"], sh["root_path"], sh.get("sub_path") or "", bool(sh["recycle_bin"])
+            eff_perm = "ro"
+        else:
+            node_id, root_path, sub_prefix, recycle_bin = self._resolve_share_target(user, share_id, need_write=False)
+            eff_perm = self.resolve_user_share_perm(user, share_id)
         eff_rel = self._combine_rel(sub_prefix, rel_path)
 
         if node_id == "local_master":
@@ -1826,7 +1837,7 @@ class NasPortalService:
                     entries.append({"name": name, "path": p_rel, "is_dir": is_dir, "size_bytes": 0 if is_dir else st.st_size, "mtime": st.st_mtime})
                 except Exception:
                     continue
-            return {"ok": True, "share_id": share_id, "current_path": _clean_rel_path(rel_path), "perm": self.resolve_user_share_perm(user, share_id), "recycle_bin": recycle_bin, "entries": entries}
+            return {"ok": True, "share_id": share_id, "current_path": _clean_rel_path(rel_path), "perm": eff_perm, "recycle_bin": recycle_bin, "entries": entries}
 
         node = self._resolve_node_agent(node_id)
         if not node:
@@ -2033,16 +2044,27 @@ class NasPortalService:
             return r.content, start, e_out, total, filename
 
     # ------------------------------------------------------------------
-    # 10. 分享連結中心（密碼保護 + 到期日 + 下載上限）與星號收藏
+    # 10. 分享連結中心（支援檔案與資料夾分享：密碼保護 + 到期日 + 下載上限 + ZIP 打包）與星號收藏
     # ------------------------------------------------------------------
+    def _share_link_display_name(self, share_id: str, rel_path: str) -> str:
+        clean = _clean_rel_path(rel_path)
+        if clean:
+            return os.path.basename(clean)
+        if share_id == "__home__":
+            return "個人雲端空間"
+        sh = self.get_share(share_id)
+        return (sh.get("name") if sh else None) or share_id or "共享資料夾"
+
     def create_share_link(self, user: Dict[str, Any], payload: Dict[str, Any], ip: str = "") -> Dict[str, Any]:
         share_id = str(payload.get("share_id") or "")
         rel_path = _clean_rel_path(str(payload.get("rel_path") or ""))
+        is_dir = bool(payload.get("is_dir", False))
+        if not rel_path and not is_dir:
+            raise ValueError("請指定要分享的檔案或資料夾")
         if share_id == "__home__":
-            # Home 分享直接以使用者隔離根目錄綁定
             pass
         elif self.resolve_user_share_perm(user, share_id) == "none":
-            raise PermissionError("無權限分享此檔案")
+            raise PermissionError("無權限分享此檔案或資料夾")
         token = secrets.token_urlsafe(12)
         pw = str(payload.get("password") or "").strip()
         pw_hash = _hash_nas_password(pw) if pw else ""
@@ -2054,67 +2076,194 @@ class NasPortalService:
             conn.execute(
                 """
                 INSERT INTO nas_share_links (token, share_id, rel_path, is_dir, created_by_user_id, password_hash, allow_download, max_downloads, download_count, expires_at, created_at)
-                VALUES (?, ?, ?, 0, ?, ?, 1, ?, 0, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, ?, ?)
                 """,
-                (token, share_id, rel_path, user["id"], pw_hash, max_dl, exp, now),
+                (token, share_id, rel_path, 1 if is_dir else 0, user["id"], pw_hash, max_dl, exp, now),
             )
-        self.record_audit(user["username"], "nas_share_link_create", f"{share_id}/{rel_path}", "success", f"has_pw={bool(pw)}, days={days}", ip=ip)
-        return {"ok": True, "token": token, "has_password": bool(pw), "expires_at": exp, "max_downloads": max_dl, "share_id": share_id, "rel_path": rel_path}
+        disp_name = self._share_link_display_name(share_id, rel_path)
+        self.record_audit(user["username"], "nas_share_link_create", f"{share_id}/{rel_path or '.'}", "success", f"is_dir={is_dir}, has_pw={bool(pw)}, days={days}", ip=ip)
+        return {
+            "ok": True,
+            "token": token,
+            "is_dir": is_dir,
+            "name": disp_name,
+            "has_password": bool(pw),
+            "expires_at": exp,
+            "max_downloads": max_dl,
+            "share_id": share_id,
+            "rel_path": rel_path,
+        }
 
     def list_share_links(self, user: Dict[str, Any]) -> List[Dict[str, Any]]:
         with self.db._connect() as conn:
             rows = conn.execute(
-                "SELECT token, share_id, rel_path, password_hash, max_downloads, download_count, expires_at, created_at FROM nas_share_links WHERE created_by_user_id = ? ORDER BY created_at DESC",
+                "SELECT token, share_id, rel_path, is_dir, password_hash, max_downloads, download_count, expires_at, created_at FROM nas_share_links WHERE created_by_user_id = ? ORDER BY created_at DESC",
                 (user["id"],),
             ).fetchall()
-        return [{**dict(r), "has_password": bool(r["password_hash"]), "password_hash": ""} for r in rows]
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["is_dir"] = bool(d.get("is_dir"))
+            d["name"] = self._share_link_display_name(d["share_id"], d["rel_path"])
+            d["has_password"] = bool(d["password_hash"])
+            d["password_hash"] = ""
+            out.append(d)
+        return out
 
     def delete_share_link(self, user: Dict[str, Any], token: str) -> Dict[str, Any]:
         with self.db._connect() as conn:
             conn.execute("DELETE FROM nas_share_links WHERE token = ? AND created_by_user_id = ?", (token, user["id"]))
         return {"ok": True}
 
-    def get_public_share_link_meta(self, token: str) -> Dict[str, Any]:
+    def _get_validated_share_row(self, token: str, password: Optional[str] = None, check_password: bool = True) -> Dict[str, Any]:
         with self.db._connect() as conn:
             row = conn.execute("SELECT * FROM nas_share_links WHERE token = ?", (token,)).fetchone()
         if not row:
             raise FileNotFoundError("分享連結不存在或已撤銷")
-        if row["expires_at"] > 0 and row["expires_at"] < time.time():
+        d = dict(row)
+        if d["expires_at"] > 0 and d["expires_at"] < time.time():
             raise ValueError("此分享連結已過期")
-        if row["max_downloads"] > 0 and row["download_count"] >= row["max_downloads"]:
+        if d["max_downloads"] > 0 and d["download_count"] >= d["max_downloads"]:
             raise ValueError("此分享連結已達下載次數上限")
+        if check_password and d["password_hash"] and not _verify_nas_password(password or "", d["password_hash"]):
+            raise PermissionError("分享提取密碼不正確")
+        return d
+
+    def get_public_share_link_meta(self, token: str) -> Dict[str, Any]:
+        row = self._get_validated_share_row(token, check_password=False)
         return {
             "token": row["token"],
-            "filename": os.path.basename(row["rel_path"]),
+            "filename": self._share_link_display_name(row["share_id"], row["rel_path"]),
+            "is_dir": bool(row.get("is_dir")),
             "has_password": bool(row["password_hash"]),
             "expires_at": row["expires_at"],
             "max_downloads": row["max_downloads"],
             "download_count": row["download_count"],
         }
 
-    async def download_public_share_link(self, token: str, password: str = "", ip: str = "") -> Tuple[bytes, str]:
-        with self.db._connect() as conn:
-            row = conn.execute("SELECT * FROM nas_share_links WHERE token = ?", (token,)).fetchone()
-            if not row:
-                raise FileNotFoundError("分享連結不存在")
-            if row["expires_at"] > 0 and row["expires_at"] < time.time():
-                raise ValueError("分享連結已過期")
-            if row["max_downloads"] > 0 and row["download_count"] >= row["max_downloads"]:
-                raise ValueError("分享連結已達下載上限")
-            if row["password_hash"] and not _verify_nas_password(password, row["password_hash"]):
-                raise PermissionError("分享提取密碼不正確")
+    def _join_public_subpath(self, base_rel: str, subpath: str) -> Tuple[str, str]:
+        base_clean = _clean_rel_path(base_rel)
+        sub_clean = _clean_rel_path(subpath)
+        if sub_clean == ".rack_trash" or sub_clean.startswith(".rack_trash/") or "/.rack_trash" in f"/{sub_clean}":
+            raise PermissionError("禁止存取資源回收桶目錄")
+        if base_clean and sub_clean:
+            full_rel = f"{base_clean}/{sub_clean}"
+        else:
+            full_rel = base_clean or sub_clean
+        return base_clean, full_rel
 
+    async def list_public_share_folder(self, token: str, subpath: str = "", password: str = "", ip: str = "") -> Dict[str, Any]:
+        row = self._get_validated_share_row(token, password=password, check_password=True)
+        if not row.get("is_dir"):
+            raise ValueError("此分享連結為單一檔案，不支援目錄瀏覽")
+        base_clean, full_rel = self._join_public_subpath(row["rel_path"], subpath)
         if row["share_id"] == "__home__":
             owner = self.get_user_by_id(row["created_by_user_id"])
             if not owner:
-                raise FileNotFoundError("檔案擁有者不存在")
-            chunk, _, _, _, fn = await self.fs_read_bytes("__home__", row["rel_path"], user=owner)
+                raise FileNotFoundError("資料夾擁有者不存在")
+            listing = await self.fs_list(owner, "__home__", full_rel, include_trash=False)
         else:
-            chunk, _, _, _, fn = await self.fs_read_bytes(row["share_id"], row["rel_path"], bypass_user_check=True)
+            listing = await self.fs_list(None, row["share_id"], full_rel, include_trash=False, bypass_user_check=True)
 
-        with self.db._connect() as conn:
-            conn.execute("UPDATE nas_share_links SET download_count = download_count + 1 WHERE token = ?", (token,))
-        self.record_audit("public_link", "nas_public_download", f"{token}:{fn}", "success", "", ip=ip)
+        prefix = f"{base_clean}/" if base_clean else ""
+        safe_entries = []
+        for e in listing.get("entries") or []:
+            ep = _clean_rel_path(e.get("path") or "")
+            if prefix:
+                if not ep.startswith(prefix):
+                    continue
+                rel_in_share = ep[len(prefix):]
+            else:
+                rel_in_share = ep
+            if not rel_in_share or rel_in_share.startswith(".rack_trash"):
+                continue
+            safe_entries.append({
+                "name": e["name"],
+                "path": rel_in_share,
+                "is_dir": bool(e.get("is_dir")),
+                "size_bytes": int(e.get("size_bytes") or 0),
+                "mtime": e.get("mtime"),
+            })
+        return {
+            "ok": True,
+            "token": row["token"],
+            "folder_name": self._share_link_display_name(row["share_id"], row["rel_path"]),
+            "current_path": _clean_rel_path(subpath),
+            "entries": safe_entries,
+            "has_password": bool(row["password_hash"]),
+            "expires_at": row["expires_at"],
+            "max_downloads": row["max_downloads"],
+            "download_count": row["download_count"],
+        }
+
+    async def _collect_public_folder_files(self, row: Dict[str, Any], owner: Optional[Dict[str, Any]], base_clean: str, cur_sub: str, acc: List[Tuple[str, str, int]], max_files: int = 300, max_bytes: int = 256 * 1024 * 1024):
+        _, full_rel = self._join_public_subpath(base_clean, cur_sub)
+        if row["share_id"] == "__home__":
+            listing = await self.fs_list(owner, "__home__", full_rel, include_trash=False)
+        else:
+            listing = await self.fs_list(None, row["share_id"], full_rel, include_trash=False, bypass_user_check=True)
+        prefix = f"{base_clean}/" if base_clean else ""
+        for e in listing.get("entries") or []:
+            ep = _clean_rel_path(e.get("path") or "")
+            rel_in_share = ep[len(prefix):] if (prefix and ep.startswith(prefix)) else ep
+            if not rel_in_share or rel_in_share.startswith(".rack_trash"):
+                continue
+            if e.get("is_dir"):
+                await self._collect_public_folder_files(row, owner, base_clean, rel_in_share, acc, max_files=max_files, max_bytes=max_bytes)
+            else:
+                sz = int(e.get("size_bytes") or 0)
+                if len(acc) >= max_files:
+                    raise ValueError(f"此資料夾超過單次 ZIP 打包檔案數上限（{max_files} 檔），請進入子資料夾或個別下載檔案")
+                if sum(x[2] for x in acc) + sz > max_bytes:
+                    raise ValueError(f"此資料夾總容量超過單次 ZIP 打包上限（{max_bytes // (1024 * 1024)} MB），請改為逐檔下載")
+                acc.append((ep, rel_in_share, sz))
+
+    async def download_public_share_link(self, token: str, password: str = "", subpath: str = "", ip: str = "", preview: bool = False) -> Tuple[bytes, str]:
+        row = self._get_validated_share_row(token, password=password, check_password=True)
+        owner = None
+        if row["share_id"] == "__home__":
+            await self.ensure_disk_cache_warm()
+            owner = self.get_user_by_id(row["created_by_user_id"])
+            if not owner:
+                raise FileNotFoundError("檔案擁有者不存在")
+
+        is_dir = bool(row.get("is_dir"))
+        sub_clean = _clean_rel_path(subpath)
+
+        if not is_dir:
+            if row["share_id"] == "__home__":
+                chunk, _, _, _, fn = await self.fs_read_bytes("__home__", row["rel_path"], user=owner)
+            else:
+                chunk, _, _, _, fn = await self.fs_read_bytes(row["share_id"], row["rel_path"], bypass_user_check=True)
+        elif sub_clean:
+            _, full_rel = self._join_public_subpath(row["rel_path"], sub_clean)
+            if row["share_id"] == "__home__":
+                chunk, _, _, _, fn = await self.fs_read_bytes("__home__", full_rel, user=owner)
+            else:
+                chunk, _, _, _, fn = await self.fs_read_bytes(row["share_id"], full_rel, bypass_user_check=True)
+        else:
+            base_clean = _clean_rel_path(row["rel_path"])
+            files_to_zip: List[Tuple[str, str, int]] = []
+            await self._collect_public_folder_files(row, owner, base_clean, "", files_to_zip)
+            buf = io.BytesIO()
+            already_compressed = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".mp4", ".mov", ".mkv", ".zip", ".7z", ".rar", ".gz", ".mp3", ".m4a", ".pdf"}
+            with zipfile.ZipFile(buf, "w") as zf:
+                for full_file_rel, arcname, _ in files_to_zip:
+                    if row["share_id"] == "__home__":
+                        data, _, _, _, _ = await self.fs_read_bytes("__home__", full_file_rel, user=owner)
+                    else:
+                        data, _, _, _, _ = await self.fs_read_bytes(row["share_id"], full_file_rel, bypass_user_check=True)
+                    ext = os.path.splitext(arcname)[1].lower()
+                    comp = zipfile.ZIP_STORED if ext in already_compressed else zipfile.ZIP_DEFLATED
+                    zf.writestr(arcname, data, compress_type=comp)
+            folder_name = self._share_link_display_name(row["share_id"], row["rel_path"])
+            chunk = buf.getvalue()
+            fn = f"{folder_name}.zip"
+
+        if not preview:
+            with self.db._connect() as conn:
+                conn.execute("UPDATE nas_share_links SET download_count = download_count + 1 WHERE token = ?", (token,))
+            self.record_audit("public_link", "nas_public_download", f"{token}:{fn}", "success", f"is_dir={is_dir}, sub={sub_clean}", ip=ip)
         return chunk, fn
 
     def toggle_favorite(self, user_id: str, share_id: str, rel_path: str) -> Dict[str, Any]:
