@@ -358,7 +358,8 @@ if HAS_FASTAPI:
         return {"status": "paired", "id": DEFAULT_ID, "agent_version": AGENT_VERSION}
 
     @app.get("/api/storage/block-devices")
-    def api_storage_block_devices(smart: bool = False):
+    def api_storage_block_devices(request: Request, smart: bool = False):
+        _require_token(request)
         if _storage_ops is None:
             return {"ok": False, "error": "storage_ops unavailable", "devices": []}
         return _storage_ops.list_block_devices(include_smart=smart)
