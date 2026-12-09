@@ -2055,7 +2055,47 @@ class NasPortalService:
         sh = self.get_share(share_id)
         return (sh.get("name") if sh else None) or share_id or "共享資料夾"
 
-    def create_share_link(self, user: Dict[str, Any], payload: Dict[str, Any], ip: str = "") -> Dict[str, Any]:
+    def _make_qr_svg_data_uri(self, text: str) -> str:
+        """100% 離線產生高解析度向量 SVG QR Code（零外連 API、不外洩私密分享 Token）"""
+        if not text:
+            return ""
+        try:
+            import qrcode
+            qr = qrcode.QRCode(
+                version=None,
+                error_correction=qrcode.constants.ERROR_CORRECT_M,
+                box_size=1,
+                border=2,
+            )
+            qr.add_data(text)
+            qr.make(fit=True)
+            mat = qr.get_matrix()
+            n = len(mat)
+            rects = []
+            for r, row in enumerate(mat):
+                for c, val in enumerate(row):
+                    if val:
+                        rects.append(f'<rect x="{c}" y="{r}" width="1" height="1"/>')
+            svg = (
+                f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" '
+                f'shape-rendering="crispEdges">'
+                f'<rect width="100%" height="100%" fill="#ffffff"/>'
+                f'<g fill="#0f172a">{"".join(rects)}</g></svg>'
+            )
+            b64 = base64.b64encode(svg.encode("utf-8")).decode("ascii")
+            return f"data:image/svg+xml;base64,{b64}"
+        except Exception as e:
+            logger.warning(f"產生離線 QR Code 失敗: {e}")
+            return ""
+
+    def _build_public_share_url(self, token: str, fallback_base: str = "") -> str:
+        pub = (self.get_settings(include_secrets=False).get("public_url") or "").strip().rstrip("/")
+        base = pub or (fallback_base or "").strip().rstrip("/")
+        if base:
+            return f"{base}/?share={token}"
+        return f"/?share={token}"
+
+    def create_share_link(self, user: Dict[str, Any], payload: Dict[str, Any], ip: str = "", base_url: str = "") -> Dict[str, Any]:
         share_id = str(payload.get("share_id") or "")
         rel_path = _clean_rel_path(str(payload.get("rel_path") or ""))
         is_dir = bool(payload.get("is_dir", False))
@@ -2081,12 +2121,16 @@ class NasPortalService:
                 (token, share_id, rel_path, 1 if is_dir else 0, user["id"], pw_hash, max_dl, exp, now),
             )
         disp_name = self._share_link_display_name(share_id, rel_path)
+        share_url = self._build_public_share_url(token, fallback_base=base_url)
+        qr_data_uri = self._make_qr_svg_data_uri(share_url)
         self.record_audit(user["username"], "nas_share_link_create", f"{share_id}/{rel_path or '.'}", "success", f"is_dir={is_dir}, has_pw={bool(pw)}, days={days}", ip=ip)
         return {
             "ok": True,
             "token": token,
             "is_dir": is_dir,
             "name": disp_name,
+            "share_url": share_url,
+            "qr_data_uri": qr_data_uri,
             "has_password": bool(pw),
             "expires_at": exp,
             "max_downloads": max_dl,
@@ -2094,7 +2138,7 @@ class NasPortalService:
             "rel_path": rel_path,
         }
 
-    def list_share_links(self, user: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def list_share_links(self, user: Dict[str, Any], base_url: str = "") -> List[Dict[str, Any]]:
         with self.db._connect() as conn:
             rows = conn.execute(
                 "SELECT token, share_id, rel_path, is_dir, password_hash, max_downloads, download_count, expires_at, created_at FROM nas_share_links WHERE created_by_user_id = ? ORDER BY created_at DESC",
@@ -2105,6 +2149,8 @@ class NasPortalService:
             d = dict(r)
             d["is_dir"] = bool(d.get("is_dir"))
             d["name"] = self._share_link_display_name(d["share_id"], d["rel_path"])
+            d["share_url"] = self._build_public_share_url(d["token"], fallback_base=base_url)
+            d["qr_data_uri"] = self._make_qr_svg_data_uri(d["share_url"])
             d["has_password"] = bool(d["password_hash"])
             d["password_hash"] = ""
             out.append(d)

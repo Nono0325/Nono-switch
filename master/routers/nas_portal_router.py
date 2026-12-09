@@ -608,17 +608,22 @@ def create_nas_portal_app(listener) -> FastAPI:
         body = await request.json()
         return listener.nas_portal.toggle_favorite(u["id"], (body or {}).get("share_id", "__home__"), (body or {}).get("path", ""))
 
+    def _req_origin(request: Request) -> str:
+        proto = "https" if _is_https(request) else (request.url.scheme or "http")
+        host = request.headers.get("Host") or request.url.netloc
+        return f"{proto}://{host}" if host else ""
+
     @nas_app.get("/nas-api/links")
     def list_my_links(request: Request):
         u = _require_nas_user(request)
-        return {"links": listener.nas_portal.list_share_links(u)}
+        return {"links": listener.nas_portal.list_share_links(u, base_url=_req_origin(request))}
 
     @nas_app.post("/nas-api/links")
     async def create_link(request: Request):
         u = _require_nas_user(request)
         body = await request.json()
         try:
-            return listener.nas_portal.create_share_link(u, body or {}, ip=_extract_ip(request))
+            return listener.nas_portal.create_share_link(u, body or {}, ip=_extract_ip(request), base_url=_req_origin(request))
         except PermissionError as e:
             raise HTTPException(status_code=403, detail=str(e))
         except ValueError as e:

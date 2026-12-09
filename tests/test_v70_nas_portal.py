@@ -210,6 +210,10 @@ def test_v70_nas_portal_security_and_acl():
             "share_id": "__home__", "rel_path": "album", "is_dir": True, "password": "foldpw", "expires_days": 7, "max_downloads": 5,
         })
         assert fl_res.status_code == 200 and fl_res.json()["is_dir"] is True
+        assert fl_res.json().get("qr_data_uri", "").startswith("data:image/svg+xml;base64,")
+        assert fl_res.json().get("share_url", "").endswith(f"/?share={fl_res.json()['token']}")
+        links_list = nas_c.get("/nas-api/links", headers=nhdr).json()["links"]
+        assert any(x["token"] == fl_res.json()["token"] and x.get("qr_data_uri", "").startswith("data:image/svg+xml;base64,") for x in links_list)
         ftok = fl_res.json()["token"]
 
         fmeta = nas_c.get(f"/nas-api/public/share/{ftok}").json()

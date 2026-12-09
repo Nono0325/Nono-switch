@@ -414,13 +414,26 @@
             max_downloads: Number(document.getElementById('sl-max').value || 0),
           },
         });
-        const fullUrl = `${shareLinkBaseUrl()}/?share=${encodeURIComponent(res.token)}`;
+        const fullUrl = res.share_url || `${shareLinkBaseUrl()}/?share=${encodeURIComponent(res.token)}`;
+        const qrHtml = res.qr_data_uri ? `
+          <div style="display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:12px">
+            <div style="background:#fff;padding:10px;border-radius:12px;display:inline-flex;box-shadow:0 4px 16px rgba(0,0,0,.25)">
+              <img src="${res.qr_data_uri}" alt="Share QR Code" style="width:176px;height:176px;display:block" />
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">
+              <button type="button" class="btn btn-sm" id="sl-copy-btn">📋 複製連結</button>
+              <a class="btn btn-sm btn-primary" href="${res.qr_data_uri}" download="share-qr-${esc(res.token)}.svg">⬇️ 下載 QR Code</a>
+            </div>
+          </div>` : '';
         document.getElementById('sl-result').innerHTML = `
           <div class="alert alert-ok" style="margin-top:10px">
-            ${isDir ? '資料夾' : '檔案'}分享連結已建立！<br/>
+            ${isDir ? '資料夾' : '檔案'}分享連結與 QR Code 已自動產生！<br/>
             <input class="input mono" style="margin-top:6px;font-size:12px" value="${esc(fullUrl)}" readonly onclick="this.select()" />
+            ${qrHtml}
           </div>`;
-        try { await navigator.clipboard.writeText(fullUrl); toast('分享連結已複製到剪貼簿'); } catch {}
+        const cpBtn = document.getElementById('sl-copy-btn');
+        if (cpBtn) cpBtn.onclick = async () => { try { await navigator.clipboard.writeText(fullUrl); toast('分享連結已複製到剪貼簿'); } catch {} };
+        try { await navigator.clipboard.writeText(fullUrl); toast('分享連結與 QR Code 已產生（連結已自動複製）'); } catch {}
       } catch (e) {
         toast(e.message, true);
       }
@@ -894,13 +907,14 @@
           ${state.links.length === 0 ? '<div class="muted">尚未建立任何分享連結</div>' : `
             <table class="file-table"><thead><tr><th>分享項目</th><th>保護</th><th>下載次數</th><th>到期日</th><th style="text-align:right">操作</th></tr></thead><tbody>
               ${state.links.map(l => {
-                const u = `${shareLinkBaseUrl()}/?share=${encodeURIComponent(l.token)}`;
+                const u = l.share_url || `${shareLinkBaseUrl()}/?share=${encodeURIComponent(l.token)}`;
                 return `<tr>
                   <td class="mono">${l.is_dir ? '📁' : '📄'} ${esc(l.rel_path || l.name || '/')}</td>
                   <td>${l.has_password ? '🔒 密碼保護' : '🌐 公開'}</td>
                   <td class="mono">${l.download_count}${l.max_downloads ? ' / ' + l.max_downloads : ''}</td>
                   <td class="mono muted">${l.expires_at ? fmtTime(l.expires_at) : '永久'}</td>
                   <td style="text-align:right;display:flex;gap:6px;justify-content:flex-end">
+                    <button class="btn btn-sm" onclick="window._nasShowLinkQr('${esc(l.token)}')">📱 QR Code</button>
                     <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(u)}');window._nasToast('已複製連結')">複製連結</button>
                     <button class="btn btn-sm btn-danger" onclick="window._nasDelLink('${esc(l.token)}')">撤銷</button>
                   </td>
@@ -1160,6 +1174,30 @@
   window._nasDelLink = async (tok) => {
     try { await api(`/nas-api/links/${encodeURIComponent(tok)}`, { method: 'DELETE' }); toast('已撤銷分享連結'); loadCurrentView(); }
     catch (e) { toast(e.message, true); }
+  };
+  window._nasShowLinkQr = (tok) => {
+    const l = state.links.find(x => x.token === tok);
+    if (!l) return;
+    const fullUrl = l.share_url || `${shareLinkBaseUrl()}/?share=${encodeURIComponent(l.token)}`;
+    document.getElementById('modal-root').innerHTML = `
+      <div class="modal-backdrop" onclick="if(event.target===this)window._nasCloseModal()">
+        <div class="modal-box" style="max-width:400px;text-align:center">
+          <h3 style="margin:0 0 6px">📱 掃描 QR Code 存取分享</h3>
+          <div class="muted" style="margin-bottom:14px">${l.is_dir ? '📁' : '📄'} ${esc(l.rel_path || l.name || '/')}</div>
+          ${l.qr_data_uri ? `
+            <div style="background:#fff;padding:12px;border-radius:14px;display:inline-flex;margin-bottom:12px;box-shadow:0 4px 16px rgba(0,0,0,.25)">
+              <img src="${l.qr_data_uri}" alt="QR Code" style="width:200px;height:200px;display:block" />
+            </div>` : '<div class="alert alert-err">無法產生 QR Code</div>'}
+          <input class="input mono" style="font-size:12px;margin-bottom:12px" value="${esc(fullUrl)}" readonly onclick="this.select()" />
+          <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+            <button class="btn btn-sm" id="qr-copy-btn">📋 複製連結</button>
+            ${l.qr_data_uri ? `<a class="btn btn-sm btn-primary" href="${l.qr_data_uri}" download="share-qr-${esc(l.token)}.svg">⬇️ 下載 QR Code</a>` : ''}
+            <button class="btn btn-sm" onclick="window._nasCloseModal()">關閉</button>
+          </div>
+        </div>
+      </div>`;
+    const cp = document.getElementById('qr-copy-btn');
+    if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(fullUrl); toast('分享連結已複製到剪貼簿'); } catch {} };
   };
   window._nasSetup2FA = async () => {
     try { state.totpSetup = await api('/nas-api/me/2fa/setup', { method: 'POST' }); render(); }
