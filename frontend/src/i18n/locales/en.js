@@ -1314,5 +1314,8 @@ export default {
   '指定此使用者的個人 Home 磁碟（僅限 HDD / SSD，禁用 SD 卡）': 'Assign personal Home disk for this user (HDD / SSD only, SD card disabled)',
   '自動（HDD 優先 → SSD）': 'Auto (HDD First → SSD)',
   '已將預設個人 Home 磁碟設為': 'Set default Home disk to',
-  '已切回自動策略（HDD 優先 → SSD → 禁用 SD 卡）': 'Switched back to Auto policy (HDD → SSD, no SD card)'
+  '已切回自動策略（HDD 優先 → SSD → 禁用 SD 卡）': 'Switched back to Auto policy (HDD → SSD, no SD card)',
+  '立即刷新': 'Refresh Now',
+  '自動刷新頻率': 'Auto-Refresh Interval',
+  '已同步': 'Synced'
 }

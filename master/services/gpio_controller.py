@@ -28,8 +28,9 @@ class GPIOController:
                 logger.info(f"GPIO 初始化配置: 設備 {dev} -> BCM Pin {pin}")
                 if HAS_PINCTRL:
                     try:
+                        pin_i = int(pin)
                         # 初始設置為輸入高阻態 (或 op dh)，確保繼電器釋放
-                        subprocess.run(f"pinctrl set {pin} ip pn", shell=True, check=False)
+                        subprocess.run(["pinctrl", "set", str(pin_i), "ip", "pn"], check=False)
                     except Exception as e:
                         logger.warning(f"pinctrl 初始化 Pin {pin} 失敗: {e}")
                 elif IS_RPI_GPIO:
@@ -56,10 +57,12 @@ class GPIOController:
 
         if HAS_PINCTRL:
             try:
+                pin_i = int(pin)
                 # 繼電器通常低電平吸合 (op dl)，脈衝結束後恢復輸入高阻 (ip pn) 避免持續通電
-                cmd = f"pinctrl set {pin} op dl && sleep {duration} && pinctrl set {pin} ip pn"
-                res = subprocess.run(cmd, shell=True, timeout=duration + 3)
-                return res.returncode == 0
+                r1 = subprocess.run(["pinctrl", "set", str(pin_i), "op", "dl"], timeout=3)
+                time.sleep(max(0.05, float(duration)))
+                r2 = subprocess.run(["pinctrl", "set", str(pin_i), "ip", "pn"], timeout=3)
+                return r1.returncode == 0 and r2.returncode == 0
             except Exception as e:
                 logger.error(f"pinctrl 觸發 Pin {pin} 失敗: {e}")
                 return False

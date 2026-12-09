@@ -163,7 +163,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
@@ -288,5 +288,16 @@ async function ackAll() {
   loadAll()
 }
 
-onMounted(loadAll)
+function onAutoRefresh() {
+  loadAll()
+}
+
+onMounted(() => {
+  loadAll()
+  window.addEventListener('rm:auto-refresh', onAutoRefresh)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('rm:auto-refresh', onAutoRefresh)
+})
 </script>

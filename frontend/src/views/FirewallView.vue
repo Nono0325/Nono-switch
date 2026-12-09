@@ -362,8 +362,13 @@ async function togglePihole() {
   emit('refresh')
 }
 
+function onAutoRefresh() {
+  fetchOverview()
+}
+
 onMounted(() => {
   fetchOverview()
+  window.addEventListener('rm:auto-refresh', onAutoRefresh)
   tickTimer = setInterval(() => {
     const pc = overview.value.pending_confirm
     if (pc && pc.expires_at) {
@@ -375,5 +380,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearInterval(tickTimer)
+  window.removeEventListener('rm:auto-refresh', onAutoRefresh)
 })
 </script>

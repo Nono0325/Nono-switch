@@ -21,7 +21,10 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <button @click="loadOverview" :disabled="loading" class="px-3 py-1.5 rounded-lg rm-btn-ghost border border-rack-border text-xs">
+        <span v-if="lastSyncedAt" class="text-[11px] font-mono rm-text-muted">
+          {{ $t('已同步') }} {{ lastSyncedAt }}
+        </span>
+        <button @click="loadOverview(false)" :disabled="loading" class="px-3 py-1.5 rounded-lg rm-btn-ghost border border-rack-border text-xs">
           {{ loading ? $t('掃描中...') : $t('重新掃描全機櫃磁碟') }}
         </button>
         <a :href="portalHref" target="_blank" class="px-4 py-1.5 rounded-lg rm-btn-primary text-xs font-semibold">
@@ -478,7 +481,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 
@@ -487,6 +490,7 @@ const emit = defineEmits(['toast'])
 
 const loading = ref(false)
 const busy = ref(false)
+const lastSyncedAt = ref('')
 const activeTab = ref('disks')
 const settings = ref({ enabled: true, site_name: 'Nono Cloud NAS', port: 8090, public_url: '' })
 const settingsForm = reactive({
@@ -582,12 +586,15 @@ async function changeUserHomeDisk(u, compositeKey) {
   await updateNasUser(u, { home_node_id: nodeId, home_root_path: rootPath, home_disk_label: found ? found.label : `${nodeId} · ${rootPath}` })
 }
 
-async function loadOverview() {
-  loading.value = true
+async function loadOverview(silent = false) {
+  if (silent && (busy.value || loading.value)) return
+  if (!silent) loading.value = true
   try {
     const d = await apiFetch('/api/nas-admin/overview')
     settings.value = d.settings || settings.value
-    Object.assign(settingsForm, d.settings || {}, { smtp_password: '' })
+    if (!silent || activeTab.value !== 'settings') {
+      Object.assign(settingsForm, d.settings || {}, { smtp_password: '' })
+    }
     storage.value = d.storage || { nodes: [], disks: [], unmounted_usb_count: 0 }
     shares.value = d.shares || []
     users.value = d.users || []
@@ -596,11 +603,17 @@ async function loadOverview() {
     sessions.value = d.sessions || []
     auditLogs.value = d.audit_logs || []
     pendingCount.value = d.pending_count || 0
+    lastSyncedAt.value = new Date().toLocaleTimeString('zh-TW', { hour12: false })
   } catch (e) {
-    emit('toast', e.message, 'error')
+    if (!silent) emit('toast', e.message, 'error')
   } finally {
-    loading.value = false
+    if (!silent) loading.value = false
   }
+}
+
+function handleAutoRefresh(ev) {
+  const manual = Boolean(ev?.detail?.manual)
+  loadOverview(!manual)
 }
 
 async function mountDisk(d) {
@@ -819,5 +832,12 @@ async function revokeSession(sid) {
   } catch (e) { emit('toast', e.message, 'error') }
 }
 
-onMounted(loadOverview)
+onMounted(() => {
+  loadOverview(false)
+  window.addEventListener('rm:auto-refresh', handleAutoRefresh)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('rm:auto-refresh', handleAutoRefresh)
+})
 </script>

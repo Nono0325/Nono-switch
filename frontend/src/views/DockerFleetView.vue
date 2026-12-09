@@ -103,7 +103,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 
@@ -166,5 +166,16 @@ async function openLogs(c) {
   }
 }
 
-onMounted(() => loadFleet(false))
+function onAutoRefresh() {
+  loadFleet(false)
+}
+
+onMounted(() => {
+  loadFleet(false)
+  window.addEventListener('rm:auto-refresh', onAutoRefresh)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('rm:auto-refresh', onAutoRefresh)
+})
 </script>

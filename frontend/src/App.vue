@@ -77,6 +77,24 @@
               <span>{{ wsConnected ? $t('即時') : $t('輪詢') }}</span>
             </span>
 
+            <!-- 全域自動刷新控制列（預設每 15 秒智慧刷新，切換分頁或輸入表單時自動暫停） -->
+            <div class="hidden md:inline-flex items-center rounded-lg border border-rack-border bg-rack-panel/70 text-[11px] font-mono overflow-hidden">
+              <button @click="triggerAutoRefresh(true)"
+                class="px-2 py-1.5 rm-btn-ghost transition flex items-center gap-1"
+                :title="$t('立即刷新') + (lastRefreshLabel ? ' · ' + lastRefreshLabel : '')">
+                <span class="inline-block" :class="refreshSpinning ? 'animate-spin' : ''">↻</span>
+              </button>
+              <select v-model.number="autoRefreshSec"
+                :title="$t('自動刷新頻率')"
+                class="bg-transparent border-l border-rack-border pl-1.5 pr-1 py-1.5 text-[11px] rm-text-secondary outline-none cursor-pointer">
+                <option :value="10">10s</option>
+                <option :value="15">15s</option>
+                <option :value="30">30s</option>
+                <option :value="60">60s</option>
+                <option :value="0">{{ $t('關閉') }}</option>
+              </select>
+            </div>
+
             <button @click="logout"
               class="px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] rm-btn-ghost transition whitespace-nowrap">
               {{ $t('登出') }}
@@ -385,7 +403,58 @@ const snapshot = ref({
 let ws = null
 let reconnectTimer = null
 let toastTimer = null
+let autoRefreshTimer = null
 let lastAlertCount = -1
+
+const savedRefresh = Number(localStorage.getItem('rm_auto_refresh_sec'))
+const autoRefreshSec = ref([0, 10, 15, 30, 60].includes(savedRefresh) && localStorage.getItem('rm_auto_refresh_sec') !== null ? savedRefresh : 15)
+const refreshSpinning = ref(false)
+const lastRefreshLabel = ref('')
+
+function _isUserTyping() {
+  const el = document.activeElement
+  if (!el) return false
+  const tag = (el.tagName || '').toUpperCase()
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable
+}
+
+function triggerAutoRefresh(manual = false) {
+  if (bootState.value !== 'ready') return
+  if (!manual && (document.visibilityState !== 'visible' || _isUserTyping())) return
+  refreshSpinning.value = true
+  lastRefreshLabel.value = new Date().toLocaleTimeString('zh-TW', { hour12: false })
+  fetchSnapshot()
+  window.dispatchEvent(new CustomEvent('rm:auto-refresh', { detail: { manual, ts: Date.now() } }))
+  setTimeout(() => { refreshSpinning.value = false }, 450)
+}
+
+function restartAutoRefreshTimer() {
+  clearInterval(autoRefreshTimer)
+  autoRefreshTimer = null
+  const sec = Number(autoRefreshSec.value || 0)
+  if (sec > 0 && bootState.value === 'ready') {
+    autoRefreshTimer = setInterval(() => triggerAutoRefresh(false), sec * 1000)
+  }
+}
+
+watch(autoRefreshSec, (val) => {
+  localStorage.setItem('rm_auto_refresh_sec', String(val))
+  restartAutoRefreshTimer()
+})
+
+watch(bootState, (st) => {
+  if (st === 'ready') restartAutoRefreshTimer()
+  else {
+    clearInterval(autoRefreshTimer)
+    autoRefreshTimer = null
+  }
+})
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'visible' && bootState.value === 'ready' && Number(autoRefreshSec.value || 0) > 0) {
+    triggerAutoRefresh(false)
+  }
+}
 
 // 5 大精簡領域對映表
 const DOMAIN_SUBTABS = {
@@ -709,6 +778,7 @@ function onGlobalKeydown(ev) {
 
 onMounted(() => {
   window.addEventListener('keydown', onGlobalKeydown)
+  document.addEventListener('visibilitychange', onVisibilityChange)
   onUnauthorized(() => {
     if (bootState.value === 'ready') bootState.value = 'login'
   })
@@ -717,7 +787,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   clearTimeout(reconnectTimer)
+  clearInterval(autoRefreshTimer)
   if (ws) {
     try { ws.close() } catch {}
   }

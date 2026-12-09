@@ -1193,7 +1193,14 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         update_script = os.path.join(repo_root, "update.sh")
         if os.path.exists(update_script) and platform.system().lower() != "windows":
-            subprocess.Popen(f"nohup bash '{update_script}' > /tmp/rack_master_update.log 2>&1 &", shell=True, cwd=repo_root)
+            log_fp = open("/tmp/rack_master_update.log", "ab")
+            subprocess.Popen(
+                ["nohup", "bash", update_script],
+                stdout=log_fp,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                cwd=repo_root,
+            )
             return {"status": "success", "message": "已觸發主控端平滑更新！您的加密資料庫 master/data/rackmaster.db 將完整保留。"}
         return {"status": "success", "message": f"目前版本 v{listener.ota.get_local_version()} 已處於最新開發狀態"}
 
