@@ -276,9 +276,9 @@
       <div class="rm-inset p-4 space-y-3 text-xs">
         <div class="font-semibold rm-text">{{ $t('由機櫃後台直接建立 NAS 帳號（立即啟用）') }}</div>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          <input v-model="newUser.username" :placeholder="$t('帳號 (3-32 英數)')" class="bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 font-mono rm-text outline-none" />
-          <input v-model="newUser.display_name" :placeholder="$t('顯示名稱')" class="bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 rm-text outline-none" />
-          <input v-model="newUser.password" type="password" :placeholder="$t('密碼 (≥8 碼含英數)')" class="bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 rm-text outline-none" />
+          <input v-model="newUser.username" autocomplete="off" :placeholder="$t('帳號 (3-32 英數)')" class="bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 font-mono rm-text outline-none" />
+          <input v-model="newUser.display_name" autocomplete="off" :placeholder="$t('顯示名稱')" class="bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 rm-text outline-none" />
+          <input v-model="newUser.password" type="password" autocomplete="new-password" :placeholder="$t('密碼 (≥8 碼含英數)')" class="bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 rm-text outline-none" />
           <select v-model="newUser.group_id" class="bg-rack-panel border border-rack-border rounded-lg px-2.5 py-1.5 rm-text outline-none">
             <option v-for="g in groups" :key="g.id" :value="g.id">{{ g.name }}</option>
           </select>
@@ -418,15 +418,15 @@
         </label>
         <label class="space-y-1">
           <span class="rm-text-muted">{{ $t('SMTP 驗證信主機（選填）') }}</span>
-          <input v-model="settingsForm.smtp_host" placeholder="smtp.gmail.com" class="w-full bg-rack-panel border border-rack-border rounded-lg px-3 py-2 font-mono rm-text outline-none" />
+          <input v-model="settingsForm.smtp_host" name="nas_smtp_host" autocomplete="off" placeholder="smtp.gmail.com" class="w-full bg-rack-panel border border-rack-border rounded-lg px-3 py-2 font-mono rm-text outline-none" />
         </label>
         <label class="space-y-1">
           <span class="rm-text-muted">{{ $t('SMTP 帳號') }}</span>
-          <input v-model="settingsForm.smtp_user" class="w-full bg-rack-panel border border-rack-border rounded-lg px-3 py-2 font-mono rm-text outline-none" />
+          <input v-model="settingsForm.smtp_user" name="nas_smtp_user" autocomplete="off" placeholder="yourname@gmail.com" class="w-full bg-rack-panel border border-rack-border rounded-lg px-3 py-2 font-mono rm-text outline-none" />
         </label>
         <label class="space-y-1">
           <span class="rm-text-muted">{{ $t('SMTP 應用程式密碼') }}</span>
-          <input v-model="settingsForm.smtp_password" type="password" placeholder="********" class="w-full bg-rack-panel border border-rack-border rounded-lg px-3 py-2 font-mono rm-text outline-none" />
+          <input v-model="settingsForm.smtp_password" name="nas_smtp_app_pwd" type="password" autocomplete="new-password" placeholder="********" class="w-full bg-rack-panel border border-rack-border rounded-lg px-3 py-2 font-mono rm-text outline-none" />
         </label>
       </div>
 
