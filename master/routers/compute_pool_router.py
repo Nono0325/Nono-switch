@@ -16,6 +16,10 @@ from fastapi.responses import JSONResponse, StreamingResponse, Response
 
 
 def _is_lan_client(request: Request) -> bool:
+    # 嚴格防範 Cloudflare Tunnel / 反向代理流量（TCP 來源為 192.168.50.12 等私有 IP）繞過 JWT
+    for hdr in ("CF-Connecting-IP", "CF-Ray", "X-Forwarded-For", "X-Real-IP"):
+        if (request.headers.get(hdr) or "").strip():
+            return False
     host = (request.client.host if request.client else "") or ""
     if host in ("127.0.0.1", "::1", "testclient", "localhost"):
         return True

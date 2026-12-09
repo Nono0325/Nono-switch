@@ -441,9 +441,14 @@ def create_embed_proxy_router(listener) -> APIRouter:
         return await _proxy_http(app_id, subpath, request)
 
     async def _proxy_ws(app_id: str, subpath: str, websocket: WebSocket):
-        # WebSocket 階段驗證 JWT（支援 rm_session Cookie 或 ?token=）
-        tok = websocket.cookies.get("rm_session") or websocket.query_params.get("token") or ""
-        if not listener.db.security.verify_jwt(tok):
+        # WebSocket 階段驗證 JWT（僅接受 HttpOnly rm_session Cookie，並校驗 token_version）
+        tok = websocket.cookies.get("rm_session") or ""
+        claims = listener.db.security.verify_jwt(tok)
+        if claims and "tv" in claims:
+            cur_tv = listener.db.get_user_token_version(claims.get("sub", ""))
+            if cur_tv is not None and int(claims["tv"]) != int(cur_tv):
+                claims = None
+        if not claims:
             await websocket.close(code=4401)
             return
 

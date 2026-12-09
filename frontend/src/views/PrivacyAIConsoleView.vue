@@ -308,7 +308,7 @@ const abSummary = ref({ total_samples: 0 })
 const rlsCalibratedPairs = ref(0)
 const glossary = ref([])
 const newGlossaryTerm = ref('')
-const csvExportUrl = computed(() => `/api/compute-pool/telemetry/export.csv?token=${encodeURIComponent(getAuthToken() || '')}`)
+const csvExportUrl = computed(() => `/api/compute-pool/telemetry/export.csv`)
 const policy = ref({
   allow_cloud_hybrid_sketch: false,
   allow_training_telemetry: false,

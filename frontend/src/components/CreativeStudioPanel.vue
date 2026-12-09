@@ -374,8 +374,7 @@ function applySample() {
 }
 
 function fileUrl(jobId, filename) {
-  const tok = encodeURIComponent(getAuthToken() || '')
-  return `/api/creative/files/${encodeURIComponent(jobId)}/${encodeURIComponent(filename)}?token=${tok}`
+  return `/api/creative/files/${encodeURIComponent(jobId)}/${encodeURIComponent(filename)}`
 }
 
 async function loadOverview() {

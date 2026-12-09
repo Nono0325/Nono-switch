@@ -84,8 +84,7 @@ function formatTime(ts) {
 }
 
 function downloadUrl(fn) {
-  const tok = encodeURIComponent(getAuthToken() || '')
-  return `/api/backups/download/${encodeURIComponent(fn)}?token=${tok}`
+  return `/api/backups/download/${encodeURIComponent(fn)}`
 }
 
 async function load() {

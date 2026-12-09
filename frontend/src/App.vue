@@ -571,8 +571,7 @@ function connectWebSocket() {
     try { ws.close() } catch {}
   }
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-  const tok = encodeURIComponent(getAuthToken() || '')
-  ws = new WebSocket(`${proto}://${location.host}/ws/rack?token=${tok}`)
+  ws = new WebSocket(`${proto}://${location.host}/ws/rack`)
   ws.onopen = () => { wsConnected.value = true }
   ws.onmessage = (ev) => {
     try {

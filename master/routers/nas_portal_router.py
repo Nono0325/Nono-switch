@@ -28,19 +28,36 @@ UNSAFE_INLINE_MIMES = {
 }
 
 
+TRUSTED_PROXY_IPS = {
+    ip.strip()
+    for ip in (
+        os.environ.get("RACKMASTER_TRUSTED_PROXIES", "127.0.0.1,::1,localhost,testclient,192.168.50.12")
+    ).split(",")
+    if ip.strip()
+}
+
+
+def _is_trusted_proxy(host: str) -> bool:
+    return (host or "").strip() in TRUSTED_PROXY_IPS
+
+
 def _extract_ip(request: Request) -> str:
-    for h in ("CF-Connecting-IP", "X-Real-IP", "X-Forwarded-For"):
-        val = (request.headers.get(h) or "").split(",")[0].strip()
-        if val:
-            return val
-    return request.client.host if request.client else ""
+    direct_host = (request.client.host if request.client else "") or ""
+    if _is_trusted_proxy(direct_host):
+        for h in ("CF-Connecting-IP", "X-Real-IP", "X-Forwarded-For"):
+            val = (request.headers.get(h) or "").split(",")[0].strip()
+            if val:
+                return val
+    return direct_host
 
 
 def _is_https(request: Request) -> bool:
-    if (request.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower() == "https":
-        return True
-    if '"https"' in (request.headers.get("CF-Visitor") or "").lower():
-        return True
+    direct_host = (request.client.host if request.client else "") or ""
+    if _is_trusted_proxy(direct_host):
+        if (request.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower() == "https":
+            return True
+        if '"https"' in (request.headers.get("CF-Visitor") or "").lower():
+            return True
     return request.url.scheme == "https"
 
 

@@ -617,7 +617,7 @@ const activeDigest = computed(() => {
 
 const pf = computed(() => overview.value.portfolio || {})
 const instMetrics = computed(() => overview.value.institutional_metrics || {})
-const exportCsvUrl = computed(() => `/api/quant/export.csv?token=${encodeURIComponent(getAuthToken() || '')}`)
+const exportCsvUrl = computed(() => `/api/quant/export.csv`)
 const riskCfg = computed(() => overview.value.risk?.config || {})
 const arena = computed(() => overview.value.arena || {})
 const training = computed(() => overview.value.training || { status: 'idle' })

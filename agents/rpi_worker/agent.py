@@ -588,6 +588,9 @@ class RpiHTTPHandler(http.server.BaseHTTPRequestHandler):
         elif parsed.path == "/api/version":
             self.send_json({"agent_version": AGENT_VERSION, "id": DEFAULT_ID, "paired": bool(_PAIRED_AGENT_TOKEN)})
         elif parsed.path == "/api/storage/block-devices":
+            if not verify_agent_token(self.headers.get("X-Rack-Agent-Token", "")):
+                self.send_json({"detail": "Unauthorized Agent Token"}, status_code=401)
+                return
             qs = urllib.parse.parse_qs(parsed.query)
             sm = qs.get("smart", ["false"])[0].lower() in ("1", "true", "yes")
             self.send_json(_storage_ops.list_block_devices(include_smart=sm) if _storage_ops else {"ok": False, "devices": []})

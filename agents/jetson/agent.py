@@ -916,7 +916,8 @@ if HAS_FASTAPI:
         return scan_storage_devices()
 
     @app.get("/api/storage/block-devices")
-    def api_storage_block_devices(smart: bool = False):
+    def api_storage_block_devices(request: Request, smart: bool = False):
+        _require_token(request)
         if _storage_ops is None:
             return {"ok": False, "error": "storage_ops unavailable", "devices": []}
         return _storage_ops.list_block_devices(include_smart=smart)
@@ -1165,6 +1166,9 @@ class JetsonHTTPHandler(http.server.BaseHTTPRequestHandler):
         elif parsed.path == "/api/nas/storage":
             self.send_json(scan_storage_devices())
         elif parsed.path == "/api/storage/block-devices":
+            if not verify_agent_token(self.headers.get("X-Rack-Agent-Token", "")):
+                self.send_json({"detail": "Unauthorized Agent Token"}, status_code=401)
+                return
             qs = urllib.parse.parse_qs(parsed.query)
             sm = qs.get("smart", ["false"])[0].lower() in ("1", "true", "yes")
             self.send_json(_storage_ops.list_block_devices(include_smart=sm) if _storage_ops else {"ok": False, "devices": []})

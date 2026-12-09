@@ -49,32 +49,49 @@ PUBLIC_API_PATHS = {
 }
 
 
+TRUSTED_PROXY_IPS = {
+    ip.strip()
+    for ip in (
+        os.environ.get("RACKMASTER_TRUSTED_PROXIES", "127.0.0.1,::1,localhost,testclient,192.168.50.12")
+    ).split(",")
+    if ip.strip()
+}
+
+
+def _is_trusted_proxy(host: str) -> bool:
+    return (host or "").strip() in TRUSTED_PROXY_IPS
+
+
 def _extract_client_ip(request: Request) -> str:
-    # Cloudflare Tunnel 真實來源 IP 優先，避免防火牆誤封本機 cloudflared 節點
-    cf_ip = (request.headers.get("CF-Connecting-IP") or "").strip()
-    if cf_ip:
-        return cf_ip
-    real_ip = (request.headers.get("X-Real-IP") or "").strip()
-    if real_ip:
-        return real_ip
-    xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
-    if xff:
-        return xff
-    return request.client.host if request.client else ""
+    # 僅當直連來源屬於受信任 Cloudflare Tunnel / 本機反向代理節點時，才採信轉發標頭，防止偽造 IP 繞過限流與封鎖
+    direct_host = (request.client.host if request.client else "") or ""
+    if _is_trusted_proxy(direct_host):
+        cf_ip = (request.headers.get("CF-Connecting-IP") or "").strip()
+        if cf_ip:
+            return cf_ip
+        real_ip = (request.headers.get("X-Real-IP") or "").strip()
+        if real_ip:
+            return real_ip
+        xff = (request.headers.get("X-Forwarded-For") or "").split(",")[0].strip()
+        if xff:
+            return xff
+    return direct_host
 
 
 def _is_https_request(request: Request) -> bool:
-    xfp = (request.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
-    if xfp == "https":
-        return True
-    cf_vis = (request.headers.get("CF-Visitor") or "").lower()
-    if '"https"' in cf_vis:
-        return True
+    direct_host = (request.client.host if request.client else "") or ""
+    if _is_trusted_proxy(direct_host):
+        xfp = (request.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower()
+        if xfp == "https":
+            return True
+        cf_vis = (request.headers.get("CF-Visitor") or "").lower()
+        if '"https"' in cf_vis:
+            return True
     return request.url.scheme == "https"
 
 
 def _verify_request_jwt(request: Request, db) -> Optional[dict]:
-    """驗證請求 JWT（含 token_version 即時撤銷檢核，並支援 /embed/openwebui 內部 Bearer 回退 Cookie）"""
+    """驗證請求 JWT（含 token_version 即時撤銷檢核；僅接受 Authorization Header 或 HttpOnly Cookie，禁用 URL ?token= 防止日誌洩漏）"""
     security = db.security
 
     def _check_tv(claims: Optional[dict]) -> Optional[dict]:
@@ -98,9 +115,6 @@ def _verify_request_jwt(request: Request, db) -> Optional[dict]:
         claims = _check_tv(security.verify_jwt(cookie_tok))
         if claims:
             return claims
-    q_tok = request.query_params.get("token")
-    if q_tok:
-        return _check_tv(security.verify_jwt(q_tok))
     return None
 
 
@@ -108,7 +122,24 @@ def _extract_jwt_from_ws(websocket: WebSocket) -> Optional[str]:
     cookie_tok = websocket.cookies.get(SESSION_COOKIE)
     if cookie_tok:
         return cookie_tok
-    return websocket.query_params.get("token")
+    auth_hdr = websocket.headers.get("Authorization", "")
+    if auth_hdr.lower().startswith("bearer "):
+        tok = auth_hdr[7:].strip()
+        if tok:
+            return tok
+    return None
+
+
+def _verify_ws_jwt(websocket: WebSocket, db) -> Optional[dict]:
+    tok = _extract_jwt_from_ws(websocket)
+    claims = db.security.verify_jwt(tok)
+    if not claims:
+        return None
+    if "tv" in claims:
+        cur_tv = db.get_user_token_version(claims.get("sub", ""))
+        if cur_tv is not None and int(claims["tv"]) != int(cur_tv):
+            return None
+    return claims
 
 
 def _check_rbac_permission(role: str, method: str, path: str) -> Optional[str]:
@@ -176,19 +207,27 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         finally:
             await listener.stop()
 
+    _enable_docs = os.environ.get("RACKMASTER_ENABLE_DOCS", "").strip().lower() in ("1", "true", "yes")
     app = FastAPI(
         title="Rack Master v6.0 | Decentralized Privacy-Aware DRL Edge AI Platform",
         description="去中心化兩平面隱私授權、mDNS 能力註冊表、SLA 動作遮罩 Dueling DDQN 調度與雙層 LDP 語義草圖協同平台",
         version="6.1.0",
         lifespan=lifespan,
+        docs_url="/docs" if _enable_docs else None,
+        redoc_url="/redoc" if _enable_docs else None,
+        openapi_url="/openapi.json" if _enable_docs else None,
     )
 
+    _extra_origins = [
+        o.strip() for o in os.environ.get("RACKMASTER_CORS_ORIGINS", "").split(",") if o.strip()
+    ]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=["https://rack.nono.me.uk", "https://nas.nono.me.uk"] + _extra_origins,
+        allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})(:\d+)?$",
         allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Requested-With", "X-Rack-Agent-Token"],
     )
 
     # 智慧型 GZip 壓縮：將 API JSON / JS / CSS 壓縮至 1/6~1/8 大小，並自動繞過 /embed/* 以維持 SSE 即時串流
@@ -269,6 +308,13 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        if not path.startswith("/embed/") and "Content-Security-Policy" not in response.headers:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob:; "
+                "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+                "connect-src 'self' ws: wss:; frame-src 'self'; object-src 'none'; frame-ancestors 'self'; base-uri 'self'"
+            )
         if _is_https_request(request):
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
         if path == "/" or path.endswith(".html"):
@@ -356,7 +402,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         return {"status": "completed", "subnet": subnet, "discovered": found, "pending": pending}
 
     @app.post("/api/setup/complete")
-    async def complete_onboarding(payload: dict, response: Response):
+    async def complete_onboarding(payload: dict, request: Request, response: Response):
         if listener.db.is_setup_completed():
             raise HTTPException(status_code=403, detail="系統已完成初始化設定，禁止重複執行開機精靈")
 
@@ -409,7 +455,14 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         listener.reload_config()
 
         token = listener.db.security.issue_jwt(username, role="admin")
-        response.set_cookie(key=SESSION_COOKIE, value=token, httponly=True, samesite="lax", max_age=86400 * 7)
+        response.set_cookie(
+            key=SESSION_COOKIE,
+            value=token,
+            httponly=True,
+            secure=_is_https_request(request),
+            samesite="lax",
+            max_age=86400 * 7,
+        )
         return {
             "status": "completed",
             "access_token": token,
@@ -893,7 +946,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     # ==========================================================================
     @app.websocket("/ws/rack")
     async def websocket_rack_stream(websocket: WebSocket):
-        claims = listener.db.security.verify_jwt(_extract_jwt_from_ws(websocket))
+        claims = _verify_ws_jwt(websocket, listener.db)
         if not claims or claims.get("role", "admin") == "viewer":
             await websocket.close(code=1008)
             return
@@ -917,7 +970,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         cols: int = Query(100),
         rows: int = Query(30),
     ):
-        claims = listener.db.security.verify_jwt(_extract_jwt_from_ws(websocket))
+        claims = _verify_ws_jwt(websocket, listener.db)
         if not claims or claims.get("role", "admin") == "viewer":
             await websocket.close(code=1008)
             return

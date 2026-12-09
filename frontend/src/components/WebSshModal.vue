@@ -75,8 +75,7 @@ watch(() => props.device, async (dev) => {
   window.addEventListener('resize', handleResize)
 
   const proto = location.protocol === 'https:' ? 'wss' : 'ws'
-  const tok = encodeURIComponent(getAuthToken() || '')
-  const url = `${proto}://${location.host}/ws/ssh/${encodeURIComponent(dev.id)}?cols=${term.cols}&rows=${term.rows}&token=${tok}`
+  const url = `${proto}://${location.host}/ws/ssh/${encodeURIComponent(dev.id)}?cols=${term.cols}&rows=${term.rows}`
   ws = new WebSocket(url)
   ws.onmessage = (ev) => term && term.write(ev.data)
   ws.onclose = () => term && term.writeln(`\r\n\x1b[33m${t('[連線已結束]')}\x1b[0m`)
