@@ -273,6 +273,8 @@ class NasPortalService:
                 conn.execute("ALTER TABLE nas_users ADD COLUMN home_root_path TEXT DEFAULT ''")
             if "home_disk_label" not in ucols:
                 conn.execute("ALTER TABLE nas_users ADD COLUMN home_disk_label TEXT DEFAULT ''")
+            if "auto_approve" not in ucols:
+                conn.execute("ALTER TABLE nas_users ADD COLUMN auto_approve INTEGER DEFAULT 0")
 
     def _init_defaults(self):
         now = time.time()
@@ -680,9 +682,6 @@ class NasPortalService:
         self._validate_password_strength(username, password)
 
         inv_row = None
-        if s["registration_mode"] == "invite_only" and not invite_code:
-            raise ValueError("目前僅開放邀請碼註冊，請輸入管理員提供的邀請碼")
-
         now = time.time()
         with self.db._connect() as conn:
             if invite_code:
@@ -715,8 +714,8 @@ class NasPortalService:
             conn.execute(
                 """
                 INSERT INTO nas_users
-                (id, username, display_name, email, password_hash, status, email_verified, otp_hash, otp_plain_enc, otp_expires_at, otp_attempts, quota_gb, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                (id, username, display_name, email, password_hash, status, email_verified, otp_hash, otp_plain_enc, otp_expires_at, otp_attempts, quota_gb, auto_approve, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
                 """,
                 (
                     uid, username, display_name, email, _hash_nas_password(password),
@@ -724,7 +723,7 @@ class NasPortalService:
                     otp_hash if need_verify else "",
                     otp_enc if need_verify else "",
                     (now + 600) if need_verify else 0,
-                    quota_gb, now, now,
+                    quota_gb, 1 if auto_approve else 0, now, now,
                 ),
             )
             # 確認群組存在
@@ -774,7 +773,7 @@ class NasPortalService:
                 conn.commit()
                 raise ValueError("驗證碼不正確，請重新確認")
 
-            next_status = "active" if s["registration_mode"] == "invite_only" else "pending_approval"
+            next_status = "active" if bool(row["auto_approve"]) else "pending_approval"
             conn.execute(
                 """
                 UPDATE nas_users SET email_verified = 1, status = ?, otp_hash = '', otp_plain_enc = '', otp_expires_at = 0, updated_at = ?

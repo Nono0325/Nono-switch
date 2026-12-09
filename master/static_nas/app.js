@@ -665,8 +665,8 @@
             </div>
             <div class="field"><label>確認密碼</label><input id="r-pw2" class="input" type="password" required /></div>
             <div class="field">
-              <label>邀請碼（${p.registration_mode === 'invite_only' ? '必填' : '選填，持邀請碼可自動開通'}）</label>
-              <input id="r-inv" class="input mono" placeholder="NAS-XXXXXXXX" ${p.registration_mode === 'invite_only' ? 'required' : ''} />
+              <label>邀請碼（選填，持邀請碼驗證後自動開通；未填則須管理員核准）</label>
+              <input id="r-inv" class="input mono" placeholder="選填，例如：NAS-XXXXXXXX" />
             </div>
             <div class="field">
               <label>防機器人驗證（點擊圖片可換題）</label>
