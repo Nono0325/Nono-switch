@@ -12,6 +12,8 @@
 
     <ElasticComputePoolCard @toast="(m, t) => $emit('toast', m, t)" />
 
+    <ModelHubPanel @toast="(m, t) => $emit('toast', m, t)" @pulled="loadMarketplace" />
+
     <PrivacySchedulerCard @toast="(m, t) => $emit('toast', m, t)" />
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -78,12 +80,15 @@
       </div>
 
       <div class="flex flex-wrap gap-2">
-        <span v-for="m in (aiData.ollama?.models || [])" :key="m.name"
-          @click="chatModel = m.name"
-          class="cursor-pointer px-3 py-1.5 rounded-xl border text-xs font-mono transition"
+        <div v-for="m in (aiData.ollama?.models || [])" :key="m.name"
+          class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-mono transition"
           :class="chatModel === m.name ? 'bg-emerald-600/25 border-emerald-400 text-emerald-200' : 'bg-slate-900 border-slate-800 text-slate-300'">
-          {{ m.name }} ({{ ((m.size || 0) / 1e9).toFixed(1) }} GB)
-        </span>
+          <button @click="chatModel = m.name" class="text-left">
+            {{ m.name }} ({{ ((m.size || 0) / 1e9).toFixed(1) }} GB)
+          </button>
+          <button @click="deleteXavierModel(m.name)" :title="$t('移除模型')"
+            class="text-rose-400 hover:text-rose-300 pl-1 border-l border-slate-700/80">✕</button>
+        </div>
       </div>
 
       <div class="flex gap-2">
@@ -98,10 +103,11 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import ElasticComputePoolCard from '../components/ElasticComputePoolCard.vue'
+import ModelHubPanel from '../components/ModelHubPanel.vue'
 import PrivacySchedulerCard from '../components/PrivacySchedulerCard.vue'
 
 const { t } = useI18n()
@@ -159,9 +165,20 @@ async function deployApp(app) {
 async function pullModel() {
   if (!pullModelName.value.trim()) return
   try {
-    const res = await apiFetch('/api/ai/pull', { method: 'POST', body: { name: pullModelName.value.trim() } })
+    const res = await apiFetch('/api/ai/hub/pull', { method: 'POST', body: { model: pullModelName.value.trim(), target: 'jetson_agx' } })
     emit('toast', res.message)
     pullModelName.value = ''
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
+async function deleteXavierModel(name) {
+  if (!confirm(`${t('確定移除模型')} ${name}？`)) return
+  try {
+    const res = await apiFetch('/api/ai/hub/delete', { method: 'POST', body: { model: name, target: 'jetson_agx' } })
+    emit('toast', res.message)
+    await loadMarketplace()
   } catch (e) {
     emit('toast', e.message, 'error')
   }
@@ -184,5 +201,16 @@ async function runQuickChat() {
   }
 }
 
-onMounted(loadMarketplace)
+function onAutoRefresh() {
+  loadMarketplace()
+}
+
+onMounted(() => {
+  loadMarketplace()
+  window.addEventListener('rm:auto-refresh', onAutoRefresh)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('rm:auto-refresh', onAutoRefresh)
+})
 </script>

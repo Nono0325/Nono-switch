@@ -40,6 +40,7 @@ from services.ups_service import UpsService
 from services.nas_file_service import NasFileService
 from services.nas_portal_service import NasPortalService
 from services.compute_pool_service import ElasticComputePoolService
+from services.model_hub_service import ModelHubService
 from services.consent_ledger import ConsentLedger
 from services.mdns_registry import CapabilityRegistry
 from services.two_layer_ldp import TwoLayerLDPEngine
@@ -124,6 +125,7 @@ class RackListener:
         self.sketch_pipeline = SemanticSketchPipeline(self.consent, self.ldp, self.soft_gate, self.drl_scheduler)
         self.creative_studio = CreativeStudioService(self.db, listener=self)
         self.nas_portal = NasPortalService(self.db, listener=self)
+        self.model_hub = ModelHubService(self.db, self)
 
         self._running = False
         self._tasks = []
@@ -213,6 +215,7 @@ class RackListener:
         self._tasks.append(poll_task)
 
         await self.quant.start()
+        self.model_hub.start_daily_scanner()
 
         # 背景預熱慢速快取 (Docker Fleet / AI 市集 / GitHub OTA)，確保首次切換頁籤即秒開
         warmup_task = asyncio.create_task(self._warmup_caches())
@@ -383,6 +386,7 @@ class RackListener:
 
     async def stop(self):
         self._running = False
+        self.model_hub.stop_daily_scanner()
         await self.quant.stop()
         for t in self._tasks:
             t.cancel()

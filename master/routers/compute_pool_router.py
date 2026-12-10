@@ -337,4 +337,90 @@ def create_compute_pool_router(listener) -> APIRouter:
 
         raise HTTPException(status_code=502, detail=f"算力池轉發失敗: {last_err}")
 
+    # ------------------------------------------------------------------
+    # 3. v7.9 即時 AI 模型雷達與跨節點一鍵拉取中心 (/api/ai/hub/*)
+    # ------------------------------------------------------------------
+    @router.get("/api/ai/hub/discover")
+    async def ai_hub_discover(
+        sort: str = "newest",
+        q: str = "",
+        capability: str = "",
+        refresh: bool = False,
+    ):
+        snap = await listener.get_latest_snapshot()
+        return await listener.model_hub.discover_ollama_models(
+            sort=sort, query=q, capability=capability, force_refresh=refresh, snapshot=snap
+        )
+
+    @router.get("/api/ai/hub/tags/{model_name}")
+    async def ai_hub_tags(model_name: str, refresh: bool = False):
+        try:
+            return await listener.model_hub.get_ollama_model_tags(model_name, force_refresh=refresh)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.get("/api/ai/hub/hf-image-trending")
+    async def ai_hub_hf_image(q: str = "", refresh: bool = False):
+        return await listener.model_hub.discover_hf_image_models(query=q, force_refresh=refresh)
+
+    @router.get("/api/ai/hub/pull-status")
+    async def ai_hub_pull_status():
+        snap = await listener.get_latest_snapshot()
+        return listener.model_hub.get_pull_status(snapshot=snap)
+
+    @router.post("/api/ai/hub/pull")
+    async def ai_hub_pull(request: Request):
+        require_role(request, "operator")
+        body = await request.json()
+        snap = await listener.get_latest_snapshot()
+        actor = (getattr(request.state, "user", None) or {}).get("sub", "admin")
+        ip = request.client.host if request.client else ""
+        try:
+            return await listener.model_hub.start_pull(
+                model_name=(body or {}).get("model", ""),
+                target=(body or {}).get("target", "jetson_agx"),
+                actor=actor,
+                ip=ip,
+                snapshot=snap,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=str(e))
+
+    @router.post("/api/ai/hub/pull-cancel")
+    async def ai_hub_pull_cancel(request: Request):
+        require_role(request, "operator")
+        body = await request.json()
+        return listener.model_hub.cancel_pull((body or {}).get("node_id", "jetson_agx"))
+
+    @router.post("/api/ai/hub/delete")
+    async def ai_hub_delete(request: Request):
+        require_role(request, "operator")
+        body = await request.json()
+        actor = (getattr(request.state, "user", None) or {}).get("sub", "admin")
+        ip = request.client.host if request.client else ""
+        try:
+            return await listener.model_hub.delete_model(
+                model_name=(body or {}).get("model", ""),
+                target=(body or {}).get("target", "jetson_agx"),
+                actor=actor,
+                ip=ip,
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=str(e))
+
+    @router.post("/api/ai/hub/scan-now")
+    async def ai_hub_scan_now(request: Request):
+        require_role(request, "operator")
+        scan = await listener.model_hub.run_daily_scan_once()
+        return {"ok": True, "daily_scan": scan}
+
+    @router.post("/api/ai/hub/ack-new")
+    async def ai_hub_ack_new(request: Request):
+        require_role(request, "operator")
+        return listener.model_hub.acknowledge_new_releases()
+
     return router
