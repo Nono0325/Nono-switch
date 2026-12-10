@@ -12,125 +12,182 @@
     <!-- 管理員安全登入頁 -->
     <LoginView v-else-if="bootState === 'login'" :setup-info="setupInfo" @logged-in="handleAuthReady" @open-legal="legalModalOpen = true" />
 
-    <!-- 極簡主義主控介面 (5 大清晰領域 + 髮絲次導航 + 黑白主題切換) -->
+    <!-- v8.5 現代可摺疊左側邊欄工作站 (方案 A+B：零雜訊頂欄 + 分群直達側欄 + 手機抽屜) -->
     <template v-else>
-      <header class="sticky top-0 z-40 bg-rack-dark/90 backdrop-blur-md border-b border-rack-border">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
-          <!-- 左側：極簡品牌識別 -->
-          <div class="flex items-center gap-2 min-w-0 overflow-hidden shrink">
-            <button @click="selectDomain('overview')" class="flex items-center gap-2 text-left group shrink-0">
-              <span class="w-2.5 h-2.5 rounded-sm bg-current opacity-90 transition group-hover:scale-110"></span>
-              <span class="text-sm font-semibold tracking-tight rm-text whitespace-nowrap">RACK MASTER</span>
+      <div class="min-h-screen flex bg-rack-dark rm-text">
+        <!-- 手機端側欄遮罩 -->
+        <div v-if="mobileNavOpen" @click="mobileNavOpen = false"
+          class="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden"></div>
+
+        <!-- 左側導航邊欄 -->
+        <aside
+          class="fixed lg:sticky top-0 left-0 z-50 h-screen flex flex-col bg-rack-panel/95 backdrop-blur-md border-r border-rack-border transition-all duration-200 shrink-0"
+          :class="[
+            sidebarCollapsed ? 'lg:w-[70px]' : 'lg:w-[238px]',
+            mobileNavOpen ? 'translate-x-0 w-[256px]' : '-translate-x-full lg:translate-x-0'
+          ]">
+          <!-- 品牌標頭 -->
+          <div class="h-14 px-3.5 flex items-center justify-between border-b border-rack-border shrink-0">
+            <button @click="selectNav('rack')" class="flex items-center gap-2.5 min-w-0 text-left group">
+              <span class="w-7 h-7 rounded-lg bg-sky-500/15 border border-sky-500/35 text-sky-400 flex items-center justify-center text-xs font-bold shrink-0">R</span>
+              <div v-show="!sidebarCollapsed || mobileNavOpen" class="min-w-0">
+                <div class="text-xs font-bold tracking-tight rm-text truncate">RACK MASTER</div>
+                <div class="text-[10px] font-mono rm-text-muted truncate">{{ rackName }} · v{{ appVersion }}</div>
+              </div>
             </button>
-            <span class="hidden 2xl:inline-block text-xs rm-text-muted shrink-0">/</span>
-            <span class="hidden 2xl:inline-block text-xs rm-text-secondary truncate max-w-[130px]">{{ rackName }}</span>
-            <span class="hidden xl:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-rack-border rm-text-muted shrink-0">
-              v{{ appVersion }}
-            </span>
-            <span v-if="currentUser?.role && currentUser.role !== 'admin'"
-              class="hidden xl:inline-block text-[10px] font-mono px-1.5 py-0.5 rounded border border-amber-500/40 text-amber-400 shrink-0 uppercase">
-              {{ currentUser.role }}
-            </span>
+            <button @click="toggleSidebar" class="hidden lg:inline-flex items-center justify-center w-7 h-7 rounded-lg rm-btn-ghost text-xs"
+              :title="sidebarCollapsed ? $t('展開側邊欄') : $t('收合側邊欄')">
+              {{ sidebarCollapsed ? '»' : '«' }}
+            </button>
+            <button @click="mobileNavOpen = false" class="lg:hidden inline-flex items-center justify-center w-7 h-7 rounded-lg rm-btn-ghost text-xs">
+              ✕
+            </button>
           </div>
 
-          <!-- 中央：精簡 5 大領域導航 (零溢出、零雜訊、懸停即預載入按需區塊) -->
-          <nav class="hidden lg:flex items-center gap-0.5 shrink-0">
-            <button v-for="d in domains" :key="d.id" @click="selectDomain(d.id)" @mouseenter="prefetchDomain(d.id)"
-              class="relative px-2.5 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1.5 whitespace-nowrap"
-              :class="activeDomain === d.id
-                ? 'bg-rack-elevated rm-text'
-                : 'rm-text-secondary hover:rm-text'">
-              <span>{{ d.label }}</span>
-              <span v-if="d.dot" class="w-1.5 h-1.5 rounded-full" :class="d.dot"></span>
-              <span v-if="d.badge" class="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded border border-rack-border rm-text-secondary">
-                {{ d.badge }}
-              </span>
-            </button>
+          <!-- 分群直達選單（1 次點擊直達全機櫃功能） -->
+          <nav class="flex-1 overflow-y-auto px-2.5 py-3 space-y-4 no-scrollbar">
+            <div v-for="grp in navGroups" :key="grp.id" class="space-y-1">
+              <div v-show="!sidebarCollapsed || mobileNavOpen"
+                class="px-2.5 text-[10px] font-semibold uppercase tracking-wider rm-text-muted">
+                {{ grp.label }}
+              </div>
+              <button v-for="item in grp.items" :key="item.id"
+                @click="selectNav(item.id)" @mouseenter="prefetchTab(item.id)"
+                :title="sidebarCollapsed ? item.label : ''"
+                class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium transition group"
+                :class="currentTab === item.id
+                  ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30 shadow-sm'
+                  : 'rm-text-secondary hover:rm-text hover:bg-rack-elevated/70 border border-transparent'">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="text-sm shrink-0 w-5 text-center">{{ item.icon }}</span>
+                  <span v-show="!sidebarCollapsed || mobileNavOpen" class="truncate">{{ item.label }}</span>
+                </div>
+                <div v-show="!sidebarCollapsed || mobileNavOpen" class="flex items-center gap-1 shrink-0">
+                  <span v-if="item.dot" class="w-1.5 h-1.5 rounded-full" :class="item.dot"></span>
+                  <span v-if="item.badge" class="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-md border border-rack-border rm-text-secondary">
+                    {{ item.badge }}
+                  </span>
+                </div>
+              </button>
+            </div>
           </nav>
 
-          <!-- 右側：精煉系統工具列 (⌘K 快捷指令 / 夜間狀態 / 語言 / 主題 / 即時連線 / 登出) -->
-          <div class="flex items-center gap-1.5 shrink-0">
-            <button @click="cmdPaletteOpen = true"
-              class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] font-mono rm-btn-ghost transition whitespace-nowrap"
-              :title="$t('開啟全域快捷指令列 (Ctrl+K)')">
-              <span>{{ $t('搜尋') }}</span>
-              <span class="text-[10px] opacity-70">⌘K</span>
-            </button>
+          <!-- 邊欄底部：即時連線狀態 -->
+          <div class="p-2.5 border-t border-rack-border shrink-0">
+            <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl rm-inset text-[11px] rm-text-secondary">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="w-2 h-2 rounded-full shrink-0" :class="wsConnected ? 'bg-emerald-500 led-pulse' : 'bg-amber-500'"></span>
+                <span v-show="!sidebarCollapsed || mobileNavOpen" class="truncate">
+                  {{ wsConnected ? $t('即時連線中') : $t('輪詢同步中') }}
+                </span>
+              </div>
+              <span v-show="!sidebarCollapsed || mobileNavOpen" class="font-mono text-[10px] rm-text-muted">
+                {{ autoRefreshSec > 0 ? `${autoRefreshSec}s` : $t('手動') }}
+              </span>
+            </div>
+          </div>
+        </aside>
 
-            <button @click="snapshot.night_mode?.active ? handleNightWake() : handleNightSleep()"
-              :disabled="nightLoading"
-              class="px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] font-medium transition whitespace-nowrap flex items-center gap-1.5 rm-btn-ghost">
-              <span class="w-1.5 h-1.5 rounded-full" :class="snapshot.night_mode?.active ? 'bg-indigo-400' : 'bg-emerald-500'"></span>
-              <span>{{ snapshot.night_mode?.active ? $t('喚醒機櫃') : $t('夜間模式') }}</span>
-            </button>
+        <!-- 右側主容器 -->
+        <div class="flex-1 flex flex-col min-w-0">
+          <!-- 極簡頂部工具列（從 12 個雜亂元素瘦身為 4 大焦點） -->
+          <header class="sticky top-0 z-30 h-14 bg-rack-dark/90 backdrop-blur-md border-b border-rack-border px-4 sm:px-6 flex items-center justify-between gap-3">
+            <!-- 左側：手機漢堡鍵 + 當前頁麵包屑 -->
+            <div class="flex items-center gap-2.5 min-w-0">
+              <button @click="mobileNavOpen = true" class="lg:hidden px-2 py-1.5 rounded-lg border border-rack-border rm-btn-ghost text-sm">
+                ☰
+              </button>
+              <div class="flex items-center gap-1.5 text-xs min-w-0">
+                <span class="hidden sm:inline rm-text-muted truncate">{{ activeNavMeta.group }}</span>
+                <span class="hidden sm:inline rm-text-muted">/</span>
+                <span class="font-semibold rm-text truncate flex items-center gap-1.5">
+                  <span>{{ activeNavMeta.icon }}</span>
+                  <span>{{ activeNavMeta.label }}</span>
+                </span>
+              </div>
+            </div>
 
-            <LanguageSwitcher />
+            <!-- 右側：全域搜尋 + 夜間模式 + 刷新 + 偏好與帳號選單 -->
+            <div class="flex items-center gap-2 shrink-0">
+              <button @click="cmdPaletteOpen = true"
+                class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-rack-border bg-rack-panel/80 hover:border-sky-500/40 text-xs rm-text-secondary transition"
+                :title="$t('開啟全域快捷指令列 (Ctrl+K)')">
+                <span>🔍</span>
+                <span class="hidden md:inline">{{ $t('快速搜尋頁面、課程或節點...') }}</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.2 rounded border border-rack-border rm-text-muted">⌘K</span>
+              </button>
 
-            <button @click="toggleTheme"
-              class="px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] font-medium transition rm-btn-ghost whitespace-nowrap"
-              :title="theme === 'dark' ? $t('切換至瑞士極簡白') : $t('切換至極簡曜石黑')">
-              {{ theme === 'dark' ? $t('亮色') : $t('暗色') }}
-            </button>
+              <button @click="snapshot.night_mode?.active ? handleNightWake() : handleNightSleep()"
+                :disabled="nightLoading"
+                class="px-2.5 py-1.5 rounded-xl border border-rack-border text-xs font-medium transition whitespace-nowrap flex items-center gap-1.5 rm-btn-ghost">
+                <span class="w-1.5 h-1.5 rounded-full" :class="snapshot.night_mode?.active ? 'bg-indigo-400' : 'bg-emerald-500'"></span>
+                <span class="hidden sm:inline">{{ snapshot.night_mode?.active ? $t('喚醒機櫃') : $t('夜間模式') }}</span>
+              </button>
 
-            <span class="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] rm-text-secondary tabular-nums">
-              <span class="w-1.5 h-1.5 rounded-full" :class="wsConnected ? 'bg-emerald-500 led-pulse' : 'bg-amber-500'"></span>
-              <span>{{ wsConnected ? $t('即時') : $t('輪詢') }}</span>
-            </span>
-
-            <!-- 全域自動刷新控制列（預設每 15 秒智慧刷新，切換分頁或輸入表單時自動暫停） -->
-            <div class="hidden md:inline-flex items-center rounded-lg border border-rack-border bg-rack-panel/70 text-[11px] font-mono overflow-hidden">
               <button @click="triggerAutoRefresh(true)"
-                class="px-2 py-1.5 rm-btn-ghost transition flex items-center gap-1"
+                class="w-8 h-8 rounded-xl border border-rack-border rm-btn-ghost inline-flex items-center justify-center text-xs transition"
                 :title="$t('立即刷新') + (lastRefreshLabel ? ' · ' + lastRefreshLabel : '')">
                 <span class="inline-block" :class="refreshSpinning ? 'animate-spin' : ''">↻</span>
               </button>
-              <select v-model.number="autoRefreshSec"
-                :title="$t('自動刷新頻率')"
-                class="bg-transparent border-l border-rack-border pl-1.5 pr-1 py-1.5 text-[11px] rm-text-secondary outline-none cursor-pointer">
-                <option :value="10">10s</option>
-                <option :value="15">15s</option>
-                <option :value="30">30s</option>
-                <option :value="60">60s</option>
-                <option :value="0">{{ $t('關閉') }}</option>
-              </select>
+
+              <!-- 個人與介面偏好下拉選單（整合語言 / 主題 / 自動刷新 / 帳號 / 登出） -->
+              <div class="relative">
+                <button @click="prefsOpen = !prefsOpen"
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-rack-border rm-btn-ghost text-xs font-medium transition">
+                  <span>👤</span>
+                  <span class="hidden sm:inline max-w-[80px] truncate">{{ currentUser?.username || 'Admin' }}</span>
+                  <span class="text-[10px] opacity-60">▾</span>
+                </button>
+
+                <div v-if="prefsOpen" @click.stop
+                  class="absolute right-0 mt-2 w-64 rm-card shadow-2xl p-3 space-y-3 z-50 border border-rack-border">
+                  <div class="flex items-center justify-between border-b border-rack-border pb-2">
+                    <div class="min-w-0">
+                      <div class="text-xs font-semibold rm-text truncate">{{ currentUser?.username || 'Admin' }}</div>
+                      <div class="text-[10px] font-mono rm-text-muted uppercase">{{ currentUser?.role || 'admin' }} · v{{ appVersion }}</div>
+                    </div>
+                    <button @click="prefsOpen = false" class="text-xs rm-text-muted hover:rm-text">✕</button>
+                  </div>
+
+                  <div class="flex items-center justify-between gap-2 text-xs">
+                    <span class="rm-text-secondary">{{ $t('介面主題') }}</span>
+                    <button @click="toggleTheme" class="px-2.5 py-1 rounded-lg border border-rack-border rm-btn-ghost text-[11px]">
+                      {{ theme === 'dark' ? $t('☀️ 切換亮色') : $t('🌙 切換暗色') }}
+                    </button>
+                  </div>
+
+                  <div class="flex items-center justify-between gap-2 text-xs">
+                    <span class="rm-text-secondary">{{ $t('自動刷新頻率') }}</span>
+                    <select v-model.number="autoRefreshSec"
+                      class="rm-inset px-2 py-1 rounded-lg text-[11px] font-mono rm-text outline-none cursor-pointer">
+                      <option :value="10">10s</option>
+                      <option :value="15">15s</option>
+                      <option :value="30">30s</option>
+                      <option :value="60">60s</option>
+                      <option :value="0">{{ $t('關閉') }}</option>
+                    </select>
+                  </div>
+
+                  <div class="flex items-center justify-between gap-2 text-xs">
+                    <span class="rm-text-secondary">{{ $t('顯示語言') }}</span>
+                    <LanguageSwitcher />
+                  </div>
+
+                  <div class="pt-2 border-t border-rack-border">
+                    <button @click="prefsOpen = false; logout()"
+                      class="w-full py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 text-xs font-semibold transition">
+                      {{ $t('登出帳號') }}
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
+          </header>
 
-            <button @click="logout"
-              class="px-2.5 py-1.5 rounded-lg border border-rack-border text-[11px] rm-btn-ghost transition whitespace-nowrap">
-              {{ $t('登出') }}
-            </button>
-          </div>
-        </div>
-
-        <!-- 行動與平板端：精簡 5 大領域橫向列 -->
-        <div class="lg:hidden border-t border-rack-border px-4 py-2 flex items-center gap-1 overflow-x-auto no-scrollbar">
-          <button v-for="d in domains" :key="d.id" @click="selectDomain(d.id)"
-            class="px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition flex items-center gap-1.5"
-            :class="activeDomain === d.id ? 'bg-rack-elevated rm-text' : 'rm-text-secondary'">
-            <span>{{ d.label }}</span>
-            <span v-if="d.dot" class="w-1.5 h-1.5 rounded-full" :class="d.dot"></span>
-          </button>
-        </div>
-
-        <!-- 次級髮絲導航 (僅在擁有多個子視圖的領域顯示：工作台 / 安全與設施) -->
-        <div v-if="currentSubTabs.length > 1" class="border-t border-rack-border bg-rack-panel/60">
-          <div class="max-w-7xl mx-auto px-4 sm:px-8 flex items-center gap-6 overflow-x-auto no-scrollbar">
-            <button v-for="sub in currentSubTabs" :key="sub.id" @click="currentTab = sub.id" @mouseenter="prefetchTab(sub.id)"
-              class="py-2.5 text-xs font-medium whitespace-nowrap border-b-2 transition -mb-px flex items-center gap-1.5"
-              :class="currentTab === sub.id
-                ? 'border-current rm-text'
-                : 'border-transparent rm-text-muted hover:rm-text'">
-              <span>{{ sub.label }}</span>
-              <span v-if="sub.badge" class="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded bg-rose-500/15 text-rose-500">
-                {{ sub.badge }}
-              </span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      <!-- 主內容容器：加大留白與呼吸感 -->
-      <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-8">
+          <!-- 主內容容器：工作台自動放寬至 1440px -->
+          <main class="flex-1 w-full mx-auto px-4 sm:px-6 lg:px-8 py-6"
+            :class="['openwebui', 'openclaw', 'courses', 'quant', 'devstudio'].includes(currentTab) ? 'max-w-[1440px]' : 'max-w-7xl'"
+            @click="prefsOpen = false">
         <!-- 首次法律與免責聲明確認橫幅（已同意後自動隱藏） -->
         <div v-if="legalStatus && legalStatus.accepted === false"
           class="mb-6 rm-card px-5 py-3.5 border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -245,18 +302,20 @@
         />
       </main>
 
-      <!-- 極簡法律與免責頁尾 -->
-      <footer class="border-t border-rack-border bg-rack-dark/80 mt-6">
-        <div class="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] rm-text-muted">
-          <span>{{ $t('Rack Master v6.1 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
-          <div class="flex items-center gap-3">
-            <span v-if="legalStatus?.accepted" class="font-mono">{{ $t('已同意條款 v{version}', { version: legalStatus.version }) }}</span>
-            <button @click="legalModalOpen = true" class="underline underline-offset-4 hover:rm-text transition">
-              {{ $t('免責聲明與使用者同意書') }}
-            </button>
-          </div>
+          <!-- 極簡法律與免責頁尾 -->
+          <footer class="border-t border-rack-border bg-rack-dark/80 mt-6">
+            <div class="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] rm-text-muted">
+              <span>{{ $t('Rack Master v8.5 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
+              <div class="flex items-center gap-3">
+                <span v-if="legalStatus?.accepted" class="font-mono">{{ $t('已同意條款 v{version}', { version: legalStatus.version }) }}</span>
+                <button @click="legalModalOpen = true" class="underline underline-offset-4 hover:rm-text transition">
+                  {{ $t('免責聲明與使用者同意書') }}
+                </button>
+              </div>
+            </div>
+          </footer>
         </div>
-      </footer>
+      </div>
 
       <WebSshModal v-if="sshTarget" :device="sshTarget" @close="sshTarget = null" />
       <CommandPalette
@@ -329,10 +388,6 @@ function prefetchTab(tabId) {
   _prefetched.add(tabId)
   TAB_LOADERS[tabId]().catch(() => {})
 }
-function prefetchDomain(domainId) {
-  const subs = DOMAIN_SUBTABS[domainId] || []
-  if (subs[0]) prefetchTab(subs[0].id)
-}
 
 const OnboardingWizard = defineAsyncComponent(() => import('./components/OnboardingWizard.vue'))
 const WebSshModal = defineAsyncComponent(() => import('./components/WebSshModal.vue'))
@@ -355,9 +410,23 @@ const setupInfo = ref({})
 const currentUser = ref(null)
 const license = ref({})
 const rackName = ref('Rack Master 智慧機櫃')
-const appVersion = ref('6.1')
+const appVersion = ref('8.5')
 const currentTab = ref('rack')
+const sidebarCollapsed = ref(localStorage.getItem('rm_sidebar_collapsed') === '1')
+const mobileNavOpen = ref(false)
+const prefsOpen = ref(false)
 const wsConnected = ref(false)
+
+function toggleSidebar() {
+  sidebarCollapsed.value = !sidebarCollapsed.value
+  localStorage.setItem('rm_sidebar_collapsed', sidebarCollapsed.value ? '1' : '0')
+}
+
+function selectNav(tabId) {
+  currentTab.value = tabId
+  mobileNavOpen.value = false
+  prefsOpen.value = false
+}
 const nightLoading = ref(false)
 const sshTarget = ref(null)
 const cmdPaletteOpen = ref(false)
@@ -462,52 +531,8 @@ function onVisibilityChange() {
   }
 }
 
-// 5 大精簡領域對映表
-const DOMAIN_SUBTABS = {
-  overview: [{ id: 'rack', label: '機架與專案總覽' }],
-  workspace: [
-    { id: 'privacy_ai', label: '隱私 AI 實戰' },
-    { id: 'openwebui', label: 'Open WebUI 對話' },
-    { id: 'openclaw', label: 'OpenClaw 代理' },
-    { id: 'devstudio', label: 'AI 開發工廠' },
-    { id: 'ai', label: '邊緣 AI 市集' },
-    { id: 'courses', label: '🎓 課程講義秒查' },
-    { id: 'news', label: '每日國際新聞' }
-  ],
-  finance: [{ id: 'quant', label: 'OKX 量化模擬' }],
-  infrastructure: [
-    { id: 'netsec', label: '防火牆與網安' },
-    { id: 'docker', label: 'Docker 容器' },
-    { id: 'energy', label: '省電與告警' },
-    { id: 'nas', label: 'PCIe NAS' },
-    { id: 'ha', label: '智慧家庭 HA' }
-  ],
-  system: [{ id: 'settings', label: '系統設定與 OTA' }]
-}
-
-const TAB_TO_DOMAIN = {
-  rack: 'overview',
-  overview: 'overview',
-  privacy_ai: 'workspace',
-  openwebui: 'workspace',
-  openclaw: 'workspace',
-  devstudio: 'workspace',
-  ai: 'workspace',
-  courses: 'workspace',
-  news: 'workspace',
-  quant: 'finance',
-  netsec: 'infrastructure',
-  firewall: 'infrastructure',
-  docker: 'infrastructure',
-  energy: 'infrastructure',
-  nas: 'infrastructure',
-  ha: 'infrastructure',
-  settings: 'system'
-}
-
-const activeDomain = computed(() => TAB_TO_DOMAIN[currentTab.value] || 'overview')
-
-const domains = computed(() => {
+// v8.5 現代左側邊欄：依日常心智模型分為 6 大直覺群組（1 次點擊直達）
+const navGroups = computed(() => {
   const nodesArr = Object.values(snapshot.value.nodes || {})
   const permNodes = nodesArr.filter(n => !n.ephemeral && !n.ephemeral_hint)
   const permOnline = permNodes.filter(n => n.online).length
@@ -519,66 +544,88 @@ const domains = computed(() => {
 
   const nodeBadge = pendingCnt > 0
     ? `+${pendingCnt}`
-    : (permNodes.length ? `${permOnline}/${permNodes.length}${ephOnline ? ' ⚡PC' : ''}` : '')
+    : (permNodes.length ? `${permOnline}/${permNodes.length}${ephOnline ? '⚡' : ''}` : '')
 
   return [
     {
-      id: 'overview',
+      id: 'home',
       label: t('總覽'),
-      badge: nodeBadge,
-      dot: pendingCnt > 0 ? 'bg-emerald-500 led-pulse' : ''
+      items: [
+        { id: 'rack', icon: '🏠', label: t('總覽與快捷啟動'), badge: nodeBadge, dot: pendingCnt > 0 ? 'bg-emerald-500 led-pulse' : '' }
+      ]
     },
     {
-      id: 'workspace',
-      label: t('工作台'),
-      dot: cqBusy ? 'bg-blue-500 led-pulse' : ''
+      id: 'ai_study',
+      label: t('AI 與學習'),
+      items: [
+        { id: 'courses', icon: '🎓', label: t('課程講義秒查') },
+        { id: 'openwebui', icon: '💬', label: t('Open WebUI 對話') },
+        { id: 'openclaw', icon: '🤖', label: t('OpenClaw 代理') },
+        { id: 'ai', icon: '🔥', label: t('模型雷達與算力池'), dot: cqBusy ? 'bg-blue-500 led-pulse' : '' },
+        { id: 'devstudio', icon: '🛠️', label: t('AI 開發工廠') }
+      ]
     },
     {
-      id: 'finance',
-      label: t('量化金融'),
-      dot: ksActive ? 'bg-rose-500 led-pulse' : 'bg-emerald-500'
+      id: 'storage_cloud',
+      label: t('儲存與雲端'),
+      items: [
+        { id: 'nas', icon: '💾', label: t('NAS 與時光機') },
+        { id: 'docker', icon: '🐳', label: t('容器與私有雲應用') }
+      ]
     },
     {
-      id: 'infrastructure',
-      label: t('安全與設施'),
-      badge: alertCnt > 0 ? String(alertCnt) : '',
-      dot: alertCnt > 0 ? 'bg-amber-500' : ''
+      id: 'net_energy',
+      label: t('網路與能源'),
+      items: [
+        { id: 'netsec', icon: '🛡️', label: t('網安、AdGuard 與蜜罐') },
+        { id: 'energy', icon: '⚡', label: t('電費月報與溫控'), badge: alertCnt > 0 ? String(alertCnt) : '', dot: alertCnt > 0 ? 'bg-amber-500' : '' },
+        { id: 'ha', icon: '🏡', label: t('智慧家庭 HA') }
+      ]
     },
     {
-      id: 'system',
-      label: t('系統')
+      id: 'finance_info',
+      label: t('金融與資訊'),
+      items: [
+        { id: 'quant', icon: '📈', label: t('OKX 量化模擬'), dot: ksActive ? 'bg-rose-500 led-pulse' : 'bg-emerald-500' },
+        { id: 'news', icon: '📰', label: t('每日國際新聞') }
+      ]
+    },
+    {
+      id: 'sys_lab',
+      label: t('系統與研究'),
+      items: [
+        { id: 'privacy_ai', icon: '🧪', label: t('隱私 AI 實驗室') },
+        { id: 'settings', icon: '⚙️', label: t('系統設定與 OTA') }
+      ]
     }
   ]
 })
 
-const currentSubTabs = computed(() => {
-  const list = DOMAIN_SUBTABS[activeDomain.value] || []
-  const alertCnt = snapshot.value.active_alerts_count || 0
-  return list.map(item => ({
-    ...item,
-    label: t(item.label),
-    badge: item.id === 'energy' && alertCnt > 0 ? String(alertCnt) : ''
-  }))
-})
-
-function selectDomain(domainId) {
-  const subs = DOMAIN_SUBTABS[domainId] || []
-  if (subs.length && !subs.some(s => s.id === currentTab.value)) {
-    currentTab.value = subs[0].id
+const activeNavMeta = computed(() => {
+  for (const grp of navGroups.value) {
+    for (const item of grp.items) {
+      if (item.id === currentTab.value) {
+        return { group: grp.label, icon: item.icon, label: item.label }
+      }
+    }
   }
-}
+  return { group: t('總覽'), icon: '🏠', label: t('總覽與快捷啟動') }
+})
 
 function navigateToTab(target) {
   const mapAlias = {
     overview: 'rack',
+    rack: 'rack',
     privacy_ai: 'privacy_ai',
     openwebui: 'openwebui',
     open_webui: 'openwebui',
     openclaw: 'openclaw',
     firewall: 'netsec',
+    netsec: 'netsec',
     quant: 'quant',
     devstudio: 'devstudio',
     ai: 'ai',
+    courses: 'courses',
     news: 'news',
     docker: 'docker',
     energy: 'energy',
@@ -586,7 +633,7 @@ function navigateToTab(target) {
     ha: 'ha',
     settings: 'settings'
   }
-  currentTab.value = mapAlias[target] || 'rack'
+  selectNav(mapAlias[target] || 'rack')
 }
 
 function showToast(msg, type = 'info') {

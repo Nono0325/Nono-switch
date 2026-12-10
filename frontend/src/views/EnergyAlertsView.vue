@@ -29,6 +29,16 @@
       </div>
     </div>
 
+    <!-- v8.5 省電與溫控 3 大頁內分頁 -->
+    <div class="flex flex-wrap items-center gap-2">
+      <button v-for="tb in energyTabs" :key="tb.id" @click="energyTab = tb.id"
+        class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition"
+        :class="energyTab === tb.id ? 'rm-btn-primary border-transparent' : 'rm-inset border-rack-border rm-text-secondary hover:border-sky-400/50'">
+        {{ tb.label }}
+      </button>
+    </div>
+
+    <div v-if="energyTab === 'billing'" class="space-y-5">
     <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-3">
       <div class="flex items-center justify-between">
         <div>
@@ -105,9 +115,10 @@
         </table>
       </div>
     </div>
+    </div>
 
     <!-- #9 主動溫控曲線與 AGX 過熱自動降頻保護 -->
-    <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-4">
+    <div v-else-if="energyTab === 'thermal'" class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 class="text-base font-bold text-white">{{ $t('🌡️ 主動溫控風扇曲線與 AGX 過熱自動降頻自保') }}</h3>
@@ -170,6 +181,7 @@
       </div>
     </div>
 
+    <div v-else class="space-y-5">
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
       <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -276,11 +288,12 @@
     </div>
     <!-- v6.1-A 物歸原位：UPS 不斷電監控與停電安全關機併入省電與告警 -->
     <V5OperationsSuiteCard section="ups" @toast="(m, tp) => $emit('toast', m, tp)" />
+    </div>
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
@@ -288,6 +301,12 @@ import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
 const { t, locale } = useI18n()
 const emit = defineEmits(['toast'])
 const energy = ref({ series: [], per_node: [] })
+const energyTab = ref('billing')
+const energyTabs = computed(() => [
+  { id: 'billing', label: t('💡 電費月報與功耗') },
+  { id: 'thermal', label: t('🌡️ AGX 溫控曲線') },
+  { id: 'alerts', label: t('🔔 告警規則與 UPS') },
+])
 const thermal = ref({ config: {}, agx_nvp: {}, nvp_modes: [], node_temps: [], events: [] })
 const thermalBusy = ref(false)
 const thermalForm = reactive({

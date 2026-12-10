@@ -10,12 +10,25 @@
       </button>
     </div>
 
-    <ElasticComputePoolCard @toast="(m, t) => $emit('toast', m, t)" />
+    <!-- v8.5 邊緣 AI 市集 3 大分頁（常用模型雷達優先呈現） -->
+    <div class="flex flex-wrap items-center gap-2">
+      <button v-for="tb in aiTabs" :key="tb.id" @click="aiTab = tb.id"
+        class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition"
+        :class="aiTab === tb.id ? 'rm-btn-primary border-transparent' : 'rm-inset border-rack-border rm-text-secondary hover:border-sky-400/50'">
+        {{ tb.label }}
+      </button>
+    </div>
 
-    <ModelHubPanel @toast="(m, t) => $emit('toast', m, t)" @pulled="loadMarketplace" />
+    <div v-if="aiTab === 'models'" class="space-y-5">
+      <ElasticComputePoolCard @toast="(m, t) => $emit('toast', m, t)" />
+      <ModelHubPanel @toast="(m, t) => $emit('toast', m, t)" @pulled="loadMarketplace" />
+    </div>
 
-    <PrivacySchedulerCard @toast="(m, t) => $emit('toast', m, t)" />
+    <div v-else-if="aiTab === 'lab'" class="space-y-5">
+      <PrivacySchedulerCard @toast="(m, t) => $emit('toast', m, t)" />
+    </div>
 
+    <div v-else class="space-y-5">
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div v-for="app in aiData.catalog || []" :key="app.app_id"
         class="bg-rack-panel border border-rack-border rounded-2xl p-5 flex flex-col justify-between space-y-4">
@@ -99,6 +112,7 @@
       </div>
       <div v-if="chatReply" class="p-3.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 whitespace-pre-wrap leading-relaxed">{{ chatReply }}</div>
     </div>
+    </div>
   </div>
 </template>
 
@@ -118,6 +132,12 @@ const props = defineProps({
 const emit = defineEmits(['toast', 'navigate'])
 
 const aiData = ref({ ollama: { models: [] }, catalog: [] })
+const aiTab = ref('models')
+const aiTabs = computed(() => [
+  { id: 'models', label: t('🔥 模型雷達與算力池') },
+  { id: 'apps', label: t('🚀 應用部署與模型測試') },
+  { id: 'lab', label: t('🧪 智慧調度實驗室') },
+])
 const selectedTarget = reactive({
   ollama: 'jetson_agx',
   open_webui: 'jetson_nano',

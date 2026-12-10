@@ -15,11 +15,37 @@
       </button>
     </div>
 
-    <UptimeWallCard @toast="$emit('toast', $event)" />
-    <V80NetDefenseCard @toast="(m, tp) => $emit('toast', m, tp)" />
-    <V80OpsWidgetsCard mode="netsec" @toast="(m, tp) => $emit('toast', m, tp)" />
+    <!-- v8.5 網安中心 3 大清晰分頁（告別超長捲動） -->
+    <div class="flex flex-wrap items-center gap-2">
+      <button v-for="tb in netTabs" :key="tb.id" @click="netTab = tb.id"
+        class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition"
+        :class="netTab === tb.id ? 'rm-btn-primary border-transparent' : 'rm-inset border-rack-border rm-text-secondary hover:border-sky-400/50'">
+        {{ tb.label }}
+      </button>
+    </div>
 
-    <div class="bg-gradient-to-r from-emerald-950/50 via-rack-panel to-sky-950/50 border border-emerald-500/35 rounded-2xl p-4 sm:p-5 shadow-lg">
+    <!-- 分頁 1：AdGuard 全屋去廣告、雙機 HA Tunnel、24h SLA 與 Tailscale -->
+    <div v-if="netTab === 'adguard'" class="space-y-4">
+      <V80NetDefenseCard @toast="(m, tp) => $emit('toast', m, tp)" />
+      <UptimeWallCard @toast="$emit('toast', $event)" />
+      <div class="rm-card p-4 sm:p-5 space-y-2.5">
+        <h3 class="text-sm font-bold text-sky-400">{{ $t('🌐 Tailscale 異地安全穿透內網') }}</h3>
+        <div class="text-xs rm-text-secondary space-y-1 font-mono rm-inset p-3 rounded-xl">
+          <div>{{ $t('狀態: {state} · 虛擬 IP: {ip}', { state: tailscale?.online ? $t('已連線') : $t('待機'), ip: tailscale?.ipv4 || '--' }) }}</div>
+          <div>{{ $t('宣告子網: {routes}', { routes: (tailscale?.advertised_routes || []).join(', ') || '192.168.50.0/24' }) }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 分頁 2：ISP 寬頻定時測速、Canary 內網蜜罐與陌生裝置偵測 -->
+    <div v-else-if="netTab === 'monitor'" class="space-y-4">
+      <V80OpsWidgetsCard mode="netsec" @toast="(m, tp) => $emit('toast', m, tp)" />
+      <V5OperationsSuiteCard section="lan" @toast="(m, tp) => $emit('toast', m, tp)" />
+    </div>
+
+    <!-- 分頁 3：雙層智慧防火牆（WAF + UFW 規則 + 黑名單 + 監聽審計） -->
+    <div v-else class="space-y-4">
+      <div class="bg-gradient-to-r from-emerald-950/50 via-rack-panel to-sky-950/50 border border-emerald-500/35 rounded-2xl p-4 sm:p-5 shadow-lg">
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div class="space-y-1.5">
           <div class="flex items-center gap-2 flex-wrap">
@@ -190,41 +216,12 @@
         </div>
       </div>
     </div>
-
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-2.5">
-        <h3 class="text-sm font-bold text-sky-300">{{ $t('🌐 Tailscale 異地安全穿透內網') }}</h3>
-        <div class="text-xs text-slate-300 space-y-1 font-mono bg-slate-900 p-3 rounded-xl border border-slate-800">
-          <div>{{ $t('狀態: {state} · 虛擬 IP: {ip}', { state: tailscale?.online ? $t('已連線') : $t('待機'), ip: tailscale?.ipv4 || '--' }) }}</div>
-          <div>{{ $t('宣告子網: {routes}', { routes: (tailscale?.advertised_routes || []).join(', ') || '192.168.50.0/24' }) }}</div>
-        </div>
-      </div>
-      <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-2.5">
-        <div class="flex items-center justify-between">
-          <h3 class="text-sm font-bold text-emerald-300">{{ $t('🛡️ Pi-hole 全網 DNS 廣告與惡意域名攔截') }}</h3>
-          <button @click="togglePihole" class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200">
-            {{ pihole?.status === 'enabled' ? $t('暫停 5 分鐘') : $t('立即啟用') }}
-          </button>
-        </div>
-        <div class="grid grid-cols-2 gap-2.5 text-center font-mono text-xs">
-          <div class="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
-            <div class="text-[11px] text-slate-400">{{ $t('攔截規則數') }}</div>
-            <div class="text-base font-bold text-emerald-400">{{ pihole?.domains_being_blocked ?? 0 }}</div>
-          </div>
-          <div class="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
-            <div class="text-[11px] text-slate-400">{{ $t('今日攔截率') }}</div>
-            <div class="text-base font-bold text-sky-300">{{ pihole?.ads_percentage_today ?? 0 }}%</div>
-          </div>
-        </div>
-      </div>
     </div>
-    <!-- v6.1-A 物歸原位：區網陌生裝置入侵偵測併入防火牆與網安 -->
-    <V5OperationsSuiteCard section="lan" @toast="(m, tp) => $emit('toast', m, tp)" />
   </div>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onBeforeUnmount } from 'vue'
+import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import UptimeWallCard from '../components/UptimeWallCard.vue'
@@ -241,6 +238,12 @@ const props = defineProps({
 const emit = defineEmits(['refresh', 'toast'])
 
 const overview = ref({})
+const netTab = ref('adguard')
+const netTabs = computed(() => [
+  { id: 'adguard', label: t('🌐 AdGuard 與外網 HA') },
+  { id: 'monitor', label: t('📶 測速與蜜罐偵測') },
+  { id: 'firewall', label: t('🧱 防火牆規則與封鎖') },
+])
 const busy = ref(false)
 const remainingSecs = ref(0)
 let tickTimer = null

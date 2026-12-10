@@ -97,8 +97,8 @@
       </div>
     </div>
 
-    <!-- #13 / #23 / #26 / #29 Kali Pi 4 私有雲應用套件中樞 -->
-    <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3.5">
+    <!-- #13 / #23 / #26 / #29 Kali Pi 4 私有雲應用套件中樞（僅於容器與私有雲頁顯示，避免與網安頁重複） -->
+    <div v-if="mode === 'apps'" class="rm-card p-4 sm:p-5 space-y-3.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 class="text-sm font-bold text-white">{{ $t('🧩 Kali Pi 4 (8GB) 私有雲端服務與監控入口（Cloudflare Access 保護）') }}</h3>

@@ -50,9 +50,9 @@
         <span>⚡</span>
         <span>{{ pcPoolNode?.online ? (pcPoolNode?.compute_pool?.compute_pool_active ? $t('RTX 4070 已併入（點此釋放）') : $t('併入 RTX 4070 算力')) : $t('喚醒 RTX 4070 (WoL)') }}</span>
       </button>
-      <button @click="$emit('navigate', 'privacy_ai')"
+      <button @click="$emit('navigate', 'courses')"
         class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-primary transition">
-        {{ $t('隱私 AI 實戰台 →') }}
+        {{ $t('🎓 課程講義秒查 →') }}
       </button>
       <button @click="sendQuickBriefing" :disabled="quickBusy"
         class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost border border-rack-border transition">
@@ -123,6 +123,9 @@
         </div>
       </div>
     </section>
+
+    <!-- v8.5 方案 B：DSM 風格全機櫃服務一鍵啟動器 -->
+    <QuickAppLauncher @navigate="$emit('navigate', $event)" @toast="(m, tp) => $emit('toast', m, tp)" />
 
     <div v-if="pendingDevices?.length" class="rm-card p-5 border-emerald-500/40 space-y-3">
       <div class="flex items-center gap-2 text-xs font-medium text-emerald-500">
@@ -585,6 +588,7 @@
 import { ref, computed, reactive } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
+import QuickAppLauncher from '../components/QuickAppLauncher.vue'
 
 const { t } = useI18n()
 

@@ -1,11 +1,11 @@
 <template>
   <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
     <!-- #4 AdGuard Home 全屋去廣告 DNS -->
-    <div class="lg:col-span-7 bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3.5">
+    <div class="lg:col-span-7 rm-card p-4 sm:p-5 space-y-3.5">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="space-y-0.5">
           <div class="flex items-center gap-2 flex-wrap">
-            <h3 class="text-sm font-bold text-white">{{ $t('🛡️ AdGuard Home 全屋去廣告與防釣魚 DNS') }}</h3>
+            <h3 class="text-sm font-bold rm-text">{{ $t('🛡️ AdGuard Home 全屋去廣告與防釣魚 DNS') }}</h3>
             <span class="text-[10px] font-mono px-2 py-0.5 rounded-full border"
               :class="ag.online ? (ag.protection_enabled ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/40' : 'bg-amber-500/15 text-amber-300 border-amber-400/40') : 'bg-rose-500/15 text-rose-300 border-rose-400/40'">
               {{ ag.online ? (ag.protection_enabled ? $t('過濾保護中') : $t('已暫停過濾')) : $t('離線') }}
@@ -65,10 +65,10 @@
     </div>
 
     <!-- #4 雙機 HA Cloudflare Tunnel 備援狀態 -->
-    <div class="lg:col-span-5 bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3.5">
+    <div class="lg:col-span-5 rm-card p-4 sm:p-5 space-y-3.5">
       <div class="flex items-center justify-between gap-2">
         <div>
-          <h3 class="text-sm font-bold text-white">{{ $t('☁️ Cloudflare Tunnel 雙機高可用 (HA)') }}</h3>
+          <h3 class="text-sm font-bold rm-text">{{ $t('☁️ Cloudflare Tunnel 雙機高可用 (HA)') }}</h3>
           <p class="text-[11px] text-slate-400 font-mono">Tunnel: {{ tunnel.tunnel_name || 'homeassistant' }}</p>
         </div>
         <span class="text-[10px] font-mono px-2.5 py-0.5 rounded-full border font-bold"
