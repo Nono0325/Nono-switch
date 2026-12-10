@@ -160,7 +160,7 @@ class V80InfraService:
                     "name": d.get("name"),
                     "ip": d.get("ip") or fallback_ip,
                     "user": d.get("ssh_user") or fallback_user,
-                    "password": d.get("ssh_password") or "",
+                    "password": d.get("ssh_pass") or d.get("ssh_password") or "",
                     "port": int(d.get("ssh_port") or 22),
                 }
         return {"id": keyword, "name": keyword, "ip": fallback_ip, "user": fallback_user, "password": "", "port": 22}
