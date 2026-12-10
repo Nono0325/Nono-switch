@@ -236,10 +236,23 @@ class ElasticComputePoolService:
         else:
             selected, shadow = static_choice, ddqn_choice
 
+        # 若指定模型，只將實際擁有該模型的節點列為候選（避免 A 節點 500 卻誤切到沒裝該模型的 B 節點回傳 404 model not found）
+        eligible = backends
+        if requested_model:
+            req_m = requested_model.strip()
+            has_model = [
+                b for b in backends
+                if req_m in (b.get("models") or []) or f"{req_m}:latest" in (b.get("models") or [])
+            ]
+            if has_model:
+                eligible = has_model
+                if selected and not any(b["ollama_url"] == selected["ollama_url"] for b in eligible):
+                    selected = eligible[0]
+
         ordered = []
         if selected:
             ordered.append(selected)
-        for b in backends:
+        for b in eligible:
             if not any(c["ollama_url"] == b["ollama_url"] for c in ordered):
                 ordered.append(b)
 
