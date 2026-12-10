@@ -192,9 +192,12 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
         file: UploadFile = File(...),
         course_name: str = Form("未分類課程"),
         rel_subpath: str = Form(""),
+        conflict_action: str = Form("overwrite"),
+        auto_classify: str = Form("false"),
     ):
         raw = await file.read()
         loop = asyncio.get_running_loop()
+        do_auto = str(auto_classify).strip().lower() in ("1", "true", "yes", "on")
         try:
             res = await loop.run_in_executor(
                 None,
@@ -203,13 +206,87 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
                 file.filename or "lecture.pdf",
                 raw,
                 rel_subpath,
+                conflict_action,
+                do_auto,
             )
-            _audit("courses_upload", res["rel_path"], f"pages={res['page_count']}", request)
+            _audit("courses_upload", res.get("rel_path", res.get("filename", "")), f"status={res.get('status')}", request)
             return res
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"上傳課程檔案失敗: {e}")
+
+    @router.post("/api/v80/courses/check-duplicates")
+    def check_course_duplicates(payload: dict):
+        items = (payload or {}).get("items") or []
+        return listener.courses.check_duplicates(items)
+
+    @router.get("/api/v80/courses/duplicates")
+    def list_course_duplicates():
+        return listener.courses.find_library_duplicates()
+
+    @router.post("/api/v80/courses/auto-organize")
+    async def auto_organize_courses(payload: dict = None, request: Request = None):
+        body = payload or {}
+        only_uncat = bool(body.get("only_uncategorized", False))
+        use_ai = bool(body.get("use_ai", True))
+        loop = asyncio.get_running_loop()
+        try:
+            res = await loop.run_in_executor(
+                None, listener.courses.auto_organize_library, only_uncat, use_ai, True
+            )
+            _audit("courses_auto_organize", "courses", f"organized={res.get('organized_count', 0)}", request)
+            return res
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"自動分類整理失敗: {e}")
+
+    @router.post("/api/v80/courses/docs/{doc_id}/move")
+    async def move_course_doc(doc_id: str, payload: dict, request: Request):
+        new_course = str((payload or {}).get("course_name") or "").strip()
+        if not new_course:
+            raise HTTPException(status_code=400, detail="請指定目標科目")
+        loop = asyncio.get_running_loop()
+        try:
+            res = await loop.run_in_executor(
+                None, listener.courses.move_doc_to_course, doc_id, new_course, payload.get("tags"), True
+            )
+            _audit("courses_move", doc_id, f"course={new_course}", request)
+            return res
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @router.get("/api/v80/courses/docs/{doc_id}/preview")
+    async def preview_course_doc(doc_id: str):
+        """線上 inline 快速預覽串流（PDF 直接內嵌翻頁、文字／Markdown 直接檢視）"""
+        loop = asyncio.get_running_loop()
+        try:
+            filename, raw = await loop.run_in_executor(None, listener.courses.read_doc_file, doc_id)
+            ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+            mime_map = {
+                "pdf": "application/pdf",
+                "md": "text/plain; charset=utf-8",
+                "txt": "text/plain; charset=utf-8",
+                "py": "text/plain; charset=utf-8",
+                "csv": "text/plain; charset=utf-8",
+                "ipynb": "application/json; charset=utf-8",
+            }
+            media_type = mime_map.get(ext, "application/octet-stream")
+            quoted = urllib.parse.quote(filename)
+            return Response(
+                content=raw,
+                media_type=media_type,
+                headers={
+                    "Content-Disposition": f"inline; filename*=UTF-8''{quoted}",
+                    "X-Frame-Options": "SAMEORIGIN",
+                    "Cache-Control": "private, max-age=300",
+                },
+            )
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
 
     @router.get("/api/v80/courses/search")
     def search_courses(

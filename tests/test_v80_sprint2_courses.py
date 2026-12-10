@@ -106,6 +106,37 @@ class TestV80Sprint2Courses(unittest.TestCase):
         self.assertEqual(rag["citations"][0]["filename"], "Ch3_TCP.md")
         self.assertEqual(rag["citations"][0]["page_num"], 1)
 
+    def test_04_auto_classify_organize_and_duplicate_detection(self):
+        # 1. Index an uncategorized Operating Systems lecture
+        raw1 = "# Week03 CPU Scheduling and Deadlock\nMutex, Semaphore, Paging, Virtual Memory, Operating System Midterm.".encode("utf-8")
+        doc1 = self.hub.index_document_bytes("未分類課程/Week03_OS.md", "未分類課程", "Week03_OS.md", raw1)
+
+        # Rule-based auto-organize without remote SFTP move
+        org = self.hub.auto_organize_library(only_uncategorized=True, use_ai=False, move_remote=False)
+        self.assertEqual(org["organized_count"], 1)
+        self.assertEqual(org["changes"][0]["to"], "作業系統")
+        self.assertIn("Week03", org["changes"][0]["tags"])
+
+        # 2. Pre-upload duplicate check: exact SHA-256 content match + same filename different content
+        import hashlib
+        sha1 = hashlib.sha256(raw1).hexdigest()[:16]
+        chk = self.hub.check_duplicates([
+            {"client_id": "0", "course_name": "其他資料夾", "filename": "renamed_copy.md", "size_bytes": len(raw1), "sha256": sha1},
+            {"client_id": "1", "course_name": "作業系統", "filename": "Week03_OS.md", "size_bytes": 999, "sha256": "deadbeef12345678"},
+            {"client_id": "2", "course_name": "線性代數", "filename": "BrandNew.md", "size_bytes": 120, "sha256": "1111222233334444"},
+        ])
+        self.assertEqual(chk["conflict_count"], 2)
+        by_cid = {c["client_id"]: c for c in chk["conflicts"]}
+        self.assertEqual(by_cid["0"]["match_type"], "exact_content")
+        self.assertEqual(by_cid["1"]["match_type"], "same_path")
+
+        # 3. Library duplicate scan catches identical copies in different folders
+        self.hub.index_document_bytes("備份資料夾/Week03_OS_copy.md", "備份資料夾", "Week03_OS_copy.md", raw1)
+        dups = self.hub.find_library_duplicates()
+        self.assertEqual(dups["group_count"], 1)
+        self.assertEqual(dups["groups"][0]["kind"], "exact_content")
+        self.assertEqual(dups["groups"][0]["count"], 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

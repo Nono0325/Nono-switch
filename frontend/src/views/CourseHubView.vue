@@ -28,12 +28,20 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
+          <button @click="runAutoOrganize" :disabled="organizing || syncing"
+            class="px-3 py-2 rounded-xl bg-emerald-600/25 hover:bg-emerald-600/40 border border-emerald-500/40 text-emerald-200 text-xs font-bold transition">
+            {{ organizing ? $t('自動分類整理中...') : $t('✨ AI 自動分類整理') }}
+          </button>
+          <button @click="openLibDuplicates" :disabled="dupLoading"
+            class="px-3 py-2 rounded-xl bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/40 text-amber-200 text-xs font-semibold transition">
+            {{ dupLoading ? $t('掃描重複中...') : $t('🧹 檢查重複檔') }}
+          </button>
           <button @click="syncCourses" :disabled="syncing"
-            class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition">
+            class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition">
             {{ syncing ? $t('掃描解析中...') : $t('🔄 掃描 AGX 課程資料夾') }}
           </button>
           <button @click="folderInput?.click()" :disabled="uploading"
-            class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow transition">
+            class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow transition">
             {{ $t('📂 選擇整個資料夾上傳') }}
           </button>
         </div>
@@ -69,8 +77,12 @@
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-2 shrink-0">
-            <input v-model="uploadCourse" list="course-name-list" :placeholder="$t('指定科目名稱（留空自動用資料夾名）')"
-              class="w-52 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+            <label class="flex items-center gap-1.5 text-[11px] text-emerald-300 cursor-pointer px-2 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30">
+              <input type="checkbox" v-model="autoClassifyOnUpload" class="accent-emerald-500 w-3.5 h-3.5" />
+              <span>{{ $t('✨ 自動分類科目') }}</span>
+            </label>
+            <input v-model="uploadCourse" list="course-name-list" :placeholder="$t('指定科目名稱（留空自動分類）')"
+              class="w-48 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
             <datalist id="course-name-list">
               <option v-for="c in (overview.courses || [])" :key="c.name" :value="c.name" />
             </datalist>
@@ -153,6 +165,10 @@
                 <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono font-bold">{{ $t('第 {p} 頁', { p: h.page_num }) }}</span>
               </div>
               <div class="flex items-center gap-1.5 text-[11px]">
+                <button @click="openQuickPreview(h.doc_id, h.page_num)"
+                  class="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">
+                  {{ $t('👁️ 快速瀏覽') }}
+                </button>
                 <button @click="openDoc(h.doc_id, h.page_num)"
                   class="px-2.5 py-1 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 text-sky-300 border border-sky-500/30">
                   {{ $t('📖 查看該頁') }}
@@ -212,9 +228,15 @@
                   {{ d.course_name }} · {{ d.ext.toUpperCase().replace('.', '') }} · {{ $t('{n} 頁', { n: d.page_count }) }} · {{ fmtSize(d.size_bytes) }}
                 </div>
               </div>
-              <span v-if="d.has_ai_summary" class="shrink-0 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                ✨ AI
-              </span>
+              <div class="flex items-center gap-1 shrink-0">
+                <button @click.stop="openQuickPreview(d.id, 1)" :title="$t('👁️ 快速瀏覽')"
+                  class="text-[10px] px-2 py-0.5 rounded bg-indigo-600/30 hover:bg-indigo-600 text-indigo-200 border border-indigo-500/40 font-semibold">
+                  {{ $t('👁️ 預覽') }}
+                </button>
+                <span v-if="d.has_ai_summary" class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                  ✨ AI
+                </span>
+              </div>
             </div>
             <div v-if="(d.tags || []).length" class="flex flex-wrap gap-1">
               <span v-for="tg in d.tags" :key="tg" class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-sky-300">#{{ tg }}</span>
@@ -238,6 +260,10 @@
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
+              <button @click="openQuickPreview(activeDoc.id, focusPage)"
+                class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold">
+                {{ $t('👁️ 快速瀏覽') }}
+              </button>
               <button @click="generateAiNotes" :disabled="aiBusy"
                 class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold">
                 {{ aiBusy ? $t('AI 整理中...') : $t('✨ 一鍵生成 AI 重點與考題') }}
@@ -250,6 +276,17 @@
                 {{ $t('移除索引') }}
               </button>
             </div>
+          </div>
+
+          <!-- 快速改科目分類並實體搬移資料夾 -->
+          <div class="flex flex-wrap items-center gap-2 text-xs bg-slate-900/70 border border-slate-800 rounded-xl px-3 py-2">
+            <span class="text-slate-400">{{ $t('📂 所屬科目：') }}</span>
+            <input v-model="moveCourseInput" list="course-name-list"
+              class="w-40 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white" />
+            <button @click="moveActiveDocCourse" :disabled="!moveCourseInput.trim() || moveCourseInput.trim() === activeDoc.course_name"
+              class="px-2.5 py-1 rounded-lg bg-emerald-600/30 hover:bg-emerald-600/50 disabled:opacity-40 text-emerald-200 border border-emerald-500/40 font-semibold">
+              {{ $t('套用並搬移檔案') }}
+            </button>
           </div>
 
           <!-- 切換：AI 考前筆記 vs 逐頁原文 -->
@@ -335,6 +372,118 @@
         </div>
       </div>
     </div>
+    <!-- ⚠️ 上傳重複檔案互動決策視窗 -->
+    <div v-if="conflictModalOpen" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="w-full max-w-3xl bg-rack-panel border border-amber-500/50 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh]">
+        <div class="px-5 py-4 border-b border-rack-border flex items-center justify-between gap-2 bg-amber-950/30">
+          <div>
+            <h3 class="text-sm font-bold text-amber-300">{{ $t('⚠️ 發現 {n} 個重複講義，請選擇處理方式', { n: conflictItems.length }) }}</h3>
+            <p class="text-[11px] text-slate-400 mt-0.5">{{ $t('可針對單一檔案選擇取代、保留兩者改名、略過或改存其他科目，或點擊下方一鍵全部套用。') }}</p>
+          </div>
+          <button @click="cancelConflictModal" class="text-slate-400 hover:text-white text-sm">✕</button>
+        </div>
+
+        <div class="px-5 py-2.5 border-b border-rack-border flex flex-wrap items-center gap-2 text-xs bg-slate-950/60">
+          <span class="text-slate-400">{{ $t('全部套用：') }}</span>
+          <button @click="applyAllConflicts('overwrite')" class="px-2.5 py-1 rounded-lg bg-amber-600/25 hover:bg-amber-600/45 text-amber-200 border border-amber-500/40 font-semibold">
+            {{ $t('🔄 全部取代舊檔') }}
+          </button>
+          <button @click="applyAllConflicts('keep_both')" class="px-2.5 py-1 rounded-lg bg-sky-600/25 hover:bg-sky-600/45 text-sky-200 border border-sky-500/40 font-semibold">
+            {{ $t('📑 全部保留並改名') }}
+          </button>
+          <button @click="applyAllConflicts('skip')" class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-semibold">
+            {{ $t('⏭️ 全部略過') }}
+          </button>
+        </div>
+
+        <div class="flex-1 overflow-y-auto p-4 space-y-2.5 text-xs">
+          <div v-for="cf in conflictItems" :key="cf.client_id"
+            class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-800 space-y-2">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0"
+                  :class="cf.match_type === 'exact_content' ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40' : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'">
+                  {{ cf.match_type === 'exact_content' ? $t('內容完全相同 (SHA-256)') : $t('檔名重複 (可能為新版)') }}
+                </span>
+                <span class="font-bold text-white truncate">{{ cf.incoming.filename }}</span>
+              </div>
+              <span class="font-mono text-[11px] text-slate-400">
+                {{ $t('新檔 {sz1} · 舊檔 {sz2}', { sz1: fmtSize(cf.incoming.size_bytes), sz2: fmtSize(cf.existing.size_bytes) }) }}
+              </span>
+            </div>
+            <div class="text-[11px] text-slate-400 font-mono">
+              {{ $t('庫內既有：') }} {{ cf.existing.course_name }} / {{ cf.existing.filename }} ({{ $t('{n} 頁', { n: cf.existing.page_count }) }})
+            </div>
+            <div class="flex flex-wrap items-center gap-2 pt-1">
+              <select v-model="cf.decision" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                <option value="overwrite">{{ $t('🔄 取代舊檔') }}</option>
+                <option value="keep_both">{{ $t('📑 保留兩者（自動改名）') }}</option>
+                <option value="skip">{{ $t('⏭️ 略過不上傳') }}</option>
+                <option value="change_course">{{ $t('📂 改存到其他科目') }}</option>
+              </select>
+              <input v-if="cf.decision === 'change_course'" v-model="cf.altCourse" list="course-name-list"
+                :placeholder="$t('輸入新的科目名稱...')"
+                class="w-48 bg-slate-950 border border-indigo-500/50 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+            </div>
+          </div>
+        </div>
+
+        <div class="px-5 py-3 border-t border-rack-border flex items-center justify-end gap-2 bg-rack-dark/60">
+          <button @click="cancelConflictModal" class="px-3.5 py-1.5 rounded-lg rm-btn-ghost border border-rack-border text-xs">
+            {{ $t('取消整批上傳') }}
+          </button>
+          <button @click="confirmConflictUpload" class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
+            {{ $t('✅ 確認並開始上傳') }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 🧹 庫內重複檔案清理視窗 -->
+    <div v-if="libDupModalOpen" @click.self="libDupModalOpen = false"
+      class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+      <div class="w-full max-w-3xl bg-rack-panel border border-rack-border rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[82vh]">
+        <div class="px-5 py-4 border-b border-rack-border flex items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm font-bold rm-text">{{ $t('🧹 課程庫重複檔案檢查 ({n} 組重複)', { n: libDupGroups.length }) }}</h3>
+            <p class="text-[11px] rm-text-muted">{{ $t('自動比對內容 SHA-256 指紋與相同檔名，可快速預覽並清理多餘重複複本。') }}</p>
+          </div>
+          <button @click="libDupModalOpen = false" class="rm-text-muted hover:rm-text">✕</button>
+        </div>
+        <div class="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+          <div v-if="!libDupGroups.length" class="py-12 text-center text-emerald-400 font-semibold">
+            {{ $t('🎉 太棒了！您的課程庫非常整齊，目前沒有任何重複講義。') }}
+          </div>
+          <div v-for="(g, gi) in libDupGroups" :key="g.key + gi" class="p-3.5 rounded-xl bg-slate-900/80 border border-slate-800 space-y-2">
+            <div class="flex items-center gap-2">
+              <span class="text-[10px] font-bold px-2 py-0.5 rounded-full"
+                :class="g.kind === 'exact_content' ? 'bg-rose-500/20 text-rose-300' : 'bg-amber-500/20 text-amber-300'">
+                {{ g.kind === 'exact_content' ? $t('內容 100% 相同') : $t('檔名重複') }}
+              </span>
+              <span class="font-mono text-[11px] text-slate-400">{{ $t('共 {n} 份', { n: g.count }) }}</span>
+            </div>
+            <div v-for="d in g.docs" :key="d.id" class="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-slate-950/70 border border-slate-800">
+              <div class="min-w-0 font-mono">
+                <span class="text-indigo-300">{{ d.course_name }}</span> / <span class="text-white">{{ d.filename }}</span>
+                <span class="text-slate-400 ml-2">{{ fmtSize(d.size_bytes) }} · {{ $t('{n} 頁', { n: d.page_count }) }}</span>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button @click="openQuickPreview(d.id, 1)" class="px-2 py-1 rounded bg-indigo-600/30 text-indigo-200 text-[11px]">{{ $t('👁️ 預覽') }}</button>
+                <button @click="deleteDuplicateDoc(d.id)" class="px-2 py-1 rounded bg-rose-600/30 hover:bg-rose-600 text-rose-200 text-[11px]">{{ $t('🗑️ 刪除此重複檔') }}</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 👁️ 投影片／PDF 快速瀏覽彈窗 -->
+    <CourseQuickPreviewModal
+      :open="previewOpen"
+      :doc="previewDoc"
+      :initial-page="previewPage"
+      @close="previewOpen = false"
+    />
   </div>
 </template>
 
@@ -343,6 +492,7 @@ import { ref, reactive, computed, onMounted, nextTick } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import { collectDroppedEntries, collectInputEntries, formatDuration } from '../utils/dropUpload'
+import CourseQuickPreviewModal from '../components/CourseQuickPreviewModal.vue'
 
 const { t } = useI18n()
 const emit = defineEmits(['toast'])
@@ -351,7 +501,10 @@ const SUPPORTED_EXTS = new Set(['.pptx', '.pdf', '.docx', '.md', '.txt', '.csv',
 
 const overview = ref({ courses: [], docs: [] })
 const syncing = ref(false)
+const organizing = ref(false)
+const dupLoading = ref(false)
 const uploadCourse = ref('')
+const autoClassifyOnUpload = ref(true)
 const uploading = ref(false)
 const uploadCancelled = ref(false)
 const isDragging = ref(false)
@@ -359,6 +512,19 @@ let dragDepth = 0
 const uploadProgress = reactive({ cur: 0, tot: 0, pct: 0, currentName: '', etaLabel: '--' })
 const fileInput = ref(null)
 const folderInput = ref(null)
+
+// 重複預檢決策與庫內重複清理
+const conflictModalOpen = ref(false)
+const conflictItems = ref([])
+let pendingUploadPlan = null
+const libDupModalOpen = ref(false)
+const libDupGroups = ref([])
+
+// 快速瀏覽彈窗 & 手動搬移科目
+const previewOpen = ref(false)
+const previewDoc = ref(null)
+const previewPage = ref(1)
+const moveCourseInput = ref('')
 
 const searchQuery = ref('')
 const filterCourse = ref('')
@@ -470,62 +636,164 @@ function cancelUpload() {
   uploadCancelled.value = true
 }
 
+async function computeSha256Prefix(file) {
+  try {
+    if (!file || file.size > 64 * 1024 * 1024 || !crypto?.subtle) return ''
+    const buf = await file.arrayBuffer()
+    const hashBuf = await crypto.subtle.digest('SHA-256', buf)
+    return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16)
+  } catch {
+    return ''
+  }
+}
+
 async function uploadCourseEntries(rawEntries) {
   const { valid, skipped } = filterLectureEntries(rawEntries || [])
   if (!valid.length) {
     emit('toast', t('未偵測到支援的講義格式（支援 .pptx / .pdf / .docx / .md / .txt / .ipynb）'), 'error')
     return
   }
+
+  // 1. 解析每個檔案的目標科目與 SHA-256 指紋，先做重複預檢
+  const prepared = []
+  for (let i = 0; i < valid.length; i += 1) {
+    const item = valid[i]
+    const relParts = (item.relPath || item.file.name).replace(/\\/g, '/').split('/').filter(Boolean)
+    let courseName = uploadCourse.value.trim()
+    let subPath = ''
+    if (relParts.length >= 2) {
+      if (!courseName) courseName = relParts[0]
+      if (relParts.length > 2) subPath = relParts.slice(1, -1).join('/')
+    } else if (!courseName) {
+      courseName = '未分類課程'
+    }
+    const sha256 = await computeSha256Prefix(item.file)
+    prepared.push({
+      client_id: String(i),
+      file: item.file,
+      relPath: item.relPath || item.file.name,
+      course_name: courseName,
+      rel_subpath: subPath,
+      filename: item.file.name,
+      size_bytes: item.file.size || 0,
+      sha256,
+      conflict_action: 'overwrite',
+    })
+  }
+
+  try {
+    const chk = await apiFetch('/api/v80/courses/check-duplicates', {
+      method: 'POST',
+      body: {
+        items: prepared.map(p => ({
+          client_id: p.client_id,
+          course_name: p.course_name,
+          rel_subpath: p.rel_subpath,
+          filename: p.filename,
+          size_bytes: p.size_bytes,
+          sha256: p.sha256,
+        }))
+      }
+    })
+    if (chk && chk.conflict_count > 0) {
+      pendingUploadPlan = { prepared, skipped }
+      conflictItems.value = chk.conflicts.map(c => ({
+        ...c,
+        decision: c.match_type === 'exact_content' ? 'skip' : 'overwrite',
+        altCourse: ''
+      }))
+      conflictModalOpen.value = true
+      return
+    }
+  } catch {
+    // 若預檢異常則維持正常上傳流程
+  }
+
+  await executeUploadPlan(prepared, skipped)
+}
+
+function applyAllConflicts(decision) {
+  for (const cf of conflictItems.value) {
+    cf.decision = decision
+  }
+}
+
+function cancelConflictModal() {
+  conflictModalOpen.value = false
+  conflictItems.value = []
+  pendingUploadPlan = null
+}
+
+async function confirmConflictUpload() {
+  if (!pendingUploadPlan) return
+  const plan = pendingUploadPlan
+  const byId = Object.fromEntries(conflictItems.value.map(c => [c.client_id, c]))
+  for (const p of plan.prepared) {
+    const cf = byId[p.client_id]
+    if (!cf) continue
+    if (cf.decision === 'change_course' && cf.altCourse.trim()) {
+      p.course_name = cf.altCourse.trim()
+      p.conflict_action = 'keep_both'
+    } else {
+      p.conflict_action = cf.decision || 'overwrite'
+    }
+  }
+  conflictModalOpen.value = false
+  conflictItems.value = []
+  pendingUploadPlan = null
+  await executeUploadPlan(plan.prepared, plan.skipped)
+}
+
+async function executeUploadPlan(prepared, skipped = 0) {
   uploading.value = true
   uploadCancelled.value = false
   uploadProgress.cur = 0
-  uploadProgress.tot = valid.length
+  uploadProgress.tot = prepared.length
   uploadProgress.pct = 0
   uploadProgress.etaLabel = '--'
-  const totalBytes = valid.reduce((acc, it) => acc + (it.file?.size || 0), 0)
+  const totalBytes = prepared.reduce((acc, it) => acc + (it.size_bytes || 0), 0)
   let doneBytes = 0
   const startTs = performance.now()
   let okCount = 0
+  let skipDupCount = 0
   let failCount = 0
 
   try {
-    for (const item of valid) {
+    for (const item of prepared) {
       if (uploadCancelled.value) break
       uploadProgress.cur += 1
-      const relParts = (item.relPath || item.file.name).replace(/\\/g, '/').split('/').filter(Boolean)
-      let courseName = uploadCourse.value.trim()
-      let subPath = ''
-      if (relParts.length >= 2) {
-        if (!courseName) courseName = relParts[0]
-        if (relParts.length > 2) subPath = relParts.slice(1, -1).join('/')
-      } else if (!courseName) {
-        courseName = '未分類課程'
-      }
-      uploadProgress.currentName = item.relPath || item.file.name
+      uploadProgress.currentName = item.relPath
 
-      const fd = new FormData()
-      fd.append('course_name', courseName)
-      fd.append('rel_subpath', subPath)
-      fd.append('file', item.file)
+      if (item.conflict_action === 'skip') {
+        skipDupCount += 1
+      } else {
+        const fd = new FormData()
+        fd.append('course_name', item.course_name)
+        fd.append('rel_subpath', item.rel_subpath)
+        fd.append('conflict_action', item.conflict_action || 'overwrite')
+        fd.append('auto_classify', autoClassifyOnUpload.value ? 'true' : 'false')
+        fd.append('file', item.file)
 
-      try {
-        const resp = await fetch('/api/v80/courses/upload', { method: 'POST', body: fd, credentials: 'same-origin' })
-        if (!resp.ok) {
+        try {
+          const resp = await fetch('/api/v80/courses/upload', { method: 'POST', body: fd, credentials: 'same-origin' })
+          if (!resp.ok) {
+            failCount += 1
+          } else {
+            const data = await resp.json().catch(() => ({}))
+            if (data.status === 'skipped') skipDupCount += 1
+            else okCount += 1
+          }
+        } catch {
           failCount += 1
-        } else {
-          okCount += 1
         }
-      } catch {
-        failCount += 1
       }
 
-      doneBytes += item.file?.size || 0
+      doneBytes += item.size_bytes || 0
       const elapsed = Math.max(0.2, (performance.now() - startTs) / 1000)
       const frac = totalBytes > 0 ? doneBytes / totalBytes : uploadProgress.cur / uploadProgress.tot
       uploadProgress.pct = Math.min(100, Math.round(frac * 100))
       if (frac > 0.02 && uploadProgress.cur < uploadProgress.tot) {
-        const remSecs = (elapsed / frac) * (1 - frac)
-        uploadProgress.etaLabel = formatDuration(remSecs)
+        uploadProgress.etaLabel = formatDuration((elapsed / frac) * (1 - frac))
       } else {
         uploadProgress.etaLabel = '0s'
       }
@@ -535,6 +803,8 @@ async function uploadCourseEntries(rawEntries) {
       emit('toast', t('已取消上傳（已完成 {ok} 份講義索引）', { ok: okCount }))
     } else if (failCount > 0) {
       emit('toast', t('上傳完成：成功 {ok} 份、失敗 {fail} 份', { ok: okCount, fail: failCount }), 'error')
+    } else if (skipDupCount > 0) {
+      emit('toast', t('上傳完成：新增/更新 {ok} 份，略過重複 {dup} 份', { ok: okCount, dup: skipDupCount }))
     } else if (skipped > 0) {
       emit('toast', t('已成功上傳並完成 {n} 份講義索引（自動略過 {skip} 個非講義檔案）', { n: okCount, skip: skipped }))
     } else {
@@ -544,6 +814,76 @@ async function uploadCourseEntries(rawEntries) {
   } finally {
     uploading.value = false
     uploadCancelled.value = false
+  }
+}
+
+async function runAutoOrganize() {
+  organizing.value = true
+  try {
+    const res = await apiFetch('/api/v80/courses/auto-organize', {
+      method: 'POST',
+      body: { only_uncategorized: false, use_ai: true }
+    })
+    emit('toast', t('AI 自動分類整理完成：已歸類 {n} 份，其餘 {u} 份分類正確', { n: res.organized_count || 0, u: res.unchanged_count || 0 }))
+    await loadOverview()
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    organizing.value = false
+  }
+}
+
+async function openLibDuplicates() {
+  dupLoading.value = true
+  try {
+    const res = await apiFetch('/api/v80/courses/duplicates')
+    libDupGroups.value = res.groups || []
+    libDupModalOpen.value = true
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    dupLoading.value = false
+  }
+}
+
+async function deleteDuplicateDoc(docId) {
+  if (!confirm(t('確定刪除此重複講義（同時移除 AGX 硬碟上的重複複本）？'))) return
+  try {
+    await apiFetch(`/api/v80/courses/docs/${encodeURIComponent(docId)}?delete_file=true`, { method: 'DELETE' })
+    emit('toast', t('已清理重複講義'))
+    await loadOverview()
+    const res = await apiFetch('/api/v80/courses/duplicates')
+    libDupGroups.value = res.groups || []
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
+async function openQuickPreview(docId, pageNum = 1) {
+  try {
+    const detail = (activeDoc.value && activeDoc.value.id === docId)
+      ? activeDoc.value
+      : await apiFetch(`/api/v80/courses/docs/${encodeURIComponent(docId)}`)
+    previewDoc.value = detail
+    previewPage.value = Number(pageNum || 1)
+    previewOpen.value = true
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
+async function moveActiveDocCourse() {
+  if (!activeDoc.value || !moveCourseInput.value.trim()) return
+  try {
+    const updated = await apiFetch(`/api/v80/courses/docs/${encodeURIComponent(activeDoc.value.id)}/move`, {
+      method: 'POST',
+      body: { course_name: moveCourseInput.value.trim() }
+    })
+    activeDoc.value = updated
+    emit('toast', t('已歸類並搬移至「{course}」', { course: updated.course_name }))
+    await loadOverview()
+  } catch (e) {
+    emit('toast', e.message, 'error')
   }
 }
 
@@ -567,6 +907,7 @@ async function runSearch() {
 async function openDoc(docId, pageNum = 1) {
   try {
     activeDoc.value = await apiFetch(`/api/v80/courses/docs/${encodeURIComponent(docId)}`)
+    moveCourseInput.value = activeDoc.value?.course_name || ''
     focusPage.value = pageNum
     docSubTab.value = 'pages'
     await nextTick()

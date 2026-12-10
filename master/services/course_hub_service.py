@@ -534,27 +534,76 @@ class CourseHubService:
             with self._lock:
                 self._syncing = False
 
-    def upload_course_file(self, course_name: str, filename: str, raw_bytes: bytes, rel_subpath: str = "") -> Dict[str, Any]:
+    def upload_course_file(
+        self,
+        course_name: str,
+        filename: str,
+        raw_bytes: bytes,
+        rel_subpath: str = "",
+        conflict_action: str = "overwrite",
+        auto_classify: bool = False,
+    ) -> Dict[str, Any]:
         if len(raw_bytes) > MAX_UPLOAD_BYTES:
             raise ValueError("單檔上限 120 MB")
-        safe_course = sanitize_segment(course_name, "未分類課程")
         safe_name = sanitize_segment(filename, "")
         ext = os.path.splitext(safe_name)[1].lower()
         if ext not in SUPPORTED_EXTS:
             raise ValueError(f"不支援的格式 {ext}（支援 .pptx / .pdf / .docx / .md / .txt / .ipynb / .py / .csv）")
 
+        sha = hashlib.sha256(raw_bytes).hexdigest()[:16]
+        auto_tags: List[str] = []
+        raw_course = (course_name or "").strip()
+
+        # 若勾選自動分類且未指定具體科目（或為「未分類課程」），先解析文字自動辨識科目與標籤
+        if auto_classify and (not raw_course or raw_course == "未分類課程"):
+            try:
+                pages_preview = extract_pages_from_bytes(safe_name, raw_bytes)
+                existing_courses = self._list_course_names()
+                cls = self.classify_lecture(safe_name, pages_preview, existing_courses, use_ai=True)
+                raw_course = cls.get("course_name") or "未分類課程"
+                auto_tags = cls.get("tags") or []
+            except Exception as ce:
+                logger.debug(f"auto_classify on upload fallback: {ce}")
+
+        safe_course = sanitize_segment(raw_course, "未分類課程")
         sub_segs = [
             sanitize_segment(seg, "")
             for seg in (rel_subpath or "").replace("\\", "/").split("/")
             if seg.strip() and seg.strip() not in (".", "..")
         ]
         sub_segs = [s for s in sub_segs if s]
-        if sub_segs:
-            rel_path = "/".join([safe_course] + sub_segs + [safe_name])
-            remote_dir = posixpath.join(COURSES_REMOTE_ROOT, safe_course, *sub_segs)
-        else:
-            rel_path = f"{safe_course}/{safe_name}"
-            remote_dir = posixpath.join(COURSES_REMOTE_ROOT, safe_course)
+
+        def _build_rel(name_val: str) -> str:
+            return "/".join([safe_course] + sub_segs + [name_val]) if sub_segs else f"{safe_course}/{name_val}"
+
+        rel_path = _build_rel(safe_name)
+        action = (conflict_action or "overwrite").strip().lower()
+        if action not in ("overwrite", "keep_both", "skip"):
+            action = "overwrite"
+
+        # 檢查是否與現有講義衝突（同名或相同內容）
+        with self.db._lock, self.db._connect() as conn:
+            existing_path = conn.execute("SELECT id, rel_path, course_name, filename, size_bytes, sha256 FROM course_docs WHERE rel_path = ?", (rel_path,)).fetchone()
+            existing_sha = conn.execute("SELECT id, rel_path, course_name, filename, size_bytes, sha256 FROM course_docs WHERE sha256 = ? LIMIT 1", (sha,)).fetchone()
+
+        if action == "skip" and (existing_path or existing_sha):
+            hit = dict(existing_path or existing_sha)
+            return {"status": "skipped", "reason": "duplicate", "existing": hit, "filename": safe_name, "course_name": safe_course}
+
+        if action == "keep_both" and existing_path:
+            stem, fext = os.path.splitext(safe_name)
+            with self.db._lock, self.db._connect() as conn:
+                idx = 2
+                while idx < 500:
+                    cand_name = f"{stem} ({idx}){fext}"
+                    cand_rel = _build_rel(cand_name)
+                    if not conn.execute("SELECT 1 FROM course_docs WHERE rel_path = ?", (cand_rel,)).fetchone():
+                        safe_name = cand_name
+                        rel_path = cand_rel
+                        break
+                    idx += 1
+
+        remote_dir = posixpath.join(COURSES_REMOTE_ROOT, safe_course, *sub_segs) if sub_segs else posixpath.join(COURSES_REMOTE_ROOT, safe_course)
         remote_path = posixpath.join(remote_dir, safe_name)
 
         ssh, sftp = self._open_agx_sftp()
@@ -568,7 +617,16 @@ class CourseHubService:
             sftp.close()
             ssh.close()
 
-        return self.index_document_bytes(rel_path, safe_course, safe_name, raw_bytes, mtime=mtime)
+        doc = self.index_document_bytes(rel_path, safe_course, safe_name, raw_bytes, mtime=mtime)
+        if auto_tags:
+            try:
+                self.update_doc_meta(doc["id"], tags=auto_tags)
+                doc["tags"] = auto_tags
+            except Exception:
+                pass
+        doc["status"] = "uploaded"
+        doc["auto_classified"] = bool(auto_classify)
+        return doc
 
     def read_doc_file(self, doc_id: str) -> Tuple[str, bytes]:
         with self.db._lock, self.db._connect() as conn:
@@ -920,4 +978,308 @@ class CourseHubService:
             "model": used_model,
             "answer": answer,
             "citations": citations,
+        }
+
+    # ------------------------------------------------------------------
+    #  v8.6 新增：重複檔案預檢、庫內重複掃描與 AI＋規則自動分類整理
+    # ------------------------------------------------------------------
+    def _list_course_names(self) -> List[str]:
+        with self.db._lock, self.db._connect() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT course_name FROM course_docs WHERE course_name != '未分類課程' ORDER BY course_name ASC"
+            ).fetchall()
+        return [r["course_name"] for r in rows]
+
+    def check_duplicates(self, items: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """上傳前批次檢查重複：同時比對 SHA-256 內容指紋與同科目/同名檔案"""
+        with self.db._lock, self.db._connect() as conn:
+            docs = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT id, rel_path, course_name, filename, ext, size_bytes, mtime, sha256, page_count FROM course_docs"
+                ).fetchall()
+            ]
+        by_rel = {d["rel_path"].lower(): d for d in docs}
+        by_sha: Dict[str, Dict[str, Any]] = {}
+        by_name: Dict[str, List[Dict[str, Any]]] = {}
+        for d in docs:
+            if d.get("sha256"):
+                by_sha.setdefault(d["sha256"].lower(), d)
+            by_name.setdefault(d["filename"].lower(), []).append(d)
+
+        conflicts = []
+        for idx, it in enumerate(items or []):
+            cid = str(it.get("client_id") or idx)
+            raw_course = sanitize_segment(str(it.get("course_name") or ""), "未分類課程")
+            fname = sanitize_segment(str(it.get("filename") or ""), "")
+            sub = "/".join(
+                sanitize_segment(s, "")
+                for s in str(it.get("rel_subpath") or "").replace("\\", "/").split("/")
+                if s.strip() and s.strip() not in (".", "..")
+            )
+            rel = f"{raw_course}/{sub}/{fname}" if sub else f"{raw_course}/{fname}"
+            sha16 = str(it.get("sha256") or "").strip().lower()[:16]
+            size_b = int(it.get("size_bytes") or 0)
+
+            hit = None
+            match_type = ""
+            if sha16 and sha16 in by_sha:
+                hit = by_sha[sha16]
+                match_type = "exact_content"
+            elif rel.lower() in by_rel:
+                hit = by_rel[rel.lower()]
+                match_type = "same_path"
+            elif fname.lower() in by_name:
+                # 若未指定科目（自動分類模式）但庫內已有同名檔，同樣通知使用者確認
+                hit = by_name[fname.lower()][0]
+                match_type = "same_name"
+
+            if hit:
+                conflicts.append({
+                    "client_id": cid,
+                    "match_type": match_type,
+                    "incoming": {
+                        "course_name": raw_course,
+                        "rel_subpath": sub,
+                        "filename": fname,
+                        "size_bytes": size_b,
+                        "sha256": sha16,
+                    },
+                    "existing": {
+                        "id": hit["id"],
+                        "course_name": hit["course_name"],
+                        "rel_path": hit["rel_path"],
+                        "filename": hit["filename"],
+                        "size_bytes": hit["size_bytes"],
+                        "mtime": hit["mtime"],
+                        "page_count": hit["page_count"],
+                    },
+                })
+        return {"total_checked": len(items or []), "conflict_count": len(conflicts), "conflicts": conflicts}
+
+    def find_library_duplicates(self) -> Dict[str, Any]:
+        """掃描課程庫內已存在的重複講義（完全相同內容 SHA-256 或重複檔名）"""
+        with self.db._lock, self.db._connect() as conn:
+            docs = [
+                dict(r)
+                for r in conn.execute(
+                    "SELECT id, rel_path, course_name, filename, ext, size_bytes, mtime, sha256, page_count FROM course_docs ORDER BY mtime DESC"
+                ).fetchall()
+            ]
+        by_sha: Dict[str, List[Dict[str, Any]]] = {}
+        by_name: Dict[str, List[Dict[str, Any]]] = {}
+        for d in docs:
+            if d.get("sha256"):
+                by_sha.setdefault(d["sha256"], []).append(d)
+            by_name.setdefault(d["filename"].lower(), []).append(d)
+
+        groups = []
+        seen_doc_ids = set()
+        for sha, grp in by_sha.items():
+            if len(grp) > 1:
+                groups.append({"kind": "exact_content", "key": sha, "count": len(grp), "docs": grp})
+                for d in grp:
+                    seen_doc_ids.add(d["id"])
+        for nm, grp in by_name.items():
+            rem = [d for d in grp if d["id"] not in seen_doc_ids]
+            if len(grp) > 1 and len(rem) > 0:
+                groups.append({"kind": "same_name", "key": nm, "count": len(grp), "docs": grp})
+        return {"group_count": len(groups), "groups": groups}
+
+    def classify_lecture(
+        self,
+        filename: str,
+        pages: List[Dict[str, Any]],
+        existing_courses: Optional[List[str]] = None,
+        use_ai: bool = True,
+    ) -> Dict[str, Any]:
+        """兩段式智慧分類：規則特徵秒判 ＋ 本地 Ollama 結合現有科目精準歸類與標籤擷取"""
+        existing = [c for c in (existing_courses or []) if c and c != "未分類課程"]
+        sample_parts = [filename]
+        for p in (pages or [])[:4]:
+            if p.get("page_title"):
+                sample_parts.append(p["page_title"])
+            if p.get("content"):
+                sample_parts.append(p["content"][:500])
+        blob = "\n".join(sample_parts)
+        low = blob.lower()
+
+        # 萃取常見週次／章節／考前標籤
+        auto_tags: List[str] = []
+        for m in re.findall(r"(?:week|wk|ch|chap|chapter|lec|lecture|lab)\s*0*(\d{1,2})", low):
+            pass
+        wk = re.search(r"(?:week|wk)\s*[-_]?0*(\d{1,2})", low)
+        if wk:
+            auto_tags.append(f"Week{int(wk.group(1)):02d}")
+        ch = re.search(r"(?:ch|chapter)\s*[-_]?0*(\d{1,2})", low)
+        if ch:
+            auto_tags.append(f"Ch{int(ch.group(1))}")
+        if any(k in low for k in ("midterm", "期中")):
+            auto_tags.append("期中考")
+        if any(k in low for k in ("final", "期末")):
+            auto_tags.append("期末考")
+        if any(k in low for k in ("lab", "homework", "hw", "作業", "實驗")):
+            auto_tags.append("實作作業")
+
+        # 1. 優先比對使用者現有科目名稱（完全命中檔名或標題）
+        rule_course = ""
+        for ec in existing:
+            if len(ec) >= 2 and ec.lower() in low:
+                rule_course = ec
+                break
+
+        # 2. 常見學科特徵規則（中英雙語）
+        SUBJECT_RULES = [
+            ("作業系統", ("operating system", "deadlock", "semaphore", "mutex", "paging", "virtual memory", "process scheduling", "cpu scheduling", "作業系統", "死結", "排程", "行程", "分頁")),
+            ("機器學習與AI", ("machine learning", "deep learning", "neural network", "backpropagation", "gradient descent", "transformer", "cnn", "rnn", "llm", "overfitting", "機器學習", "深度學習", "類神經", "梯度下降", "反向傳播")),
+            ("演算法與資料結構", ("algorithm", "data structure", "dynamic programming", "binary tree", "dijkstra", "quicksort", "big-o", "np-complete", "演算法", "資料結構", "動態規劃", "二元樹", "圖論")),
+            ("計算機網路", ("computer network", "tcp/ip", "udp", "http", "dns", "routing", "ospf", "congestion control", "osi model", "socket", "計算機網路", "網路協定", "擁塞控制", "封包")),
+            ("資料庫系統", ("database", "sql", "b+ tree", "normalization", "acid", "transaction", "er diagram", "relational algebra", "資料庫", "正規化", "交易處理", "關聯式")),
+            ("計算機結構", ("computer architecture", "pipeline", "cache", "risc-v", "mips", "assembly", "alu", "cpu design", "計算機組織", "計算機結構", "管線", "組合語言")),
+            ("資訊安全", ("cybersecurity", "cryptography", "aes", "rsa", "xss", "sql injection", "firewall", "zero trust", "資訊安全", "密碼學", "滲透", "防火牆")),
+            ("線性代數", ("linear algebra", "eigenvalue", "eigenvector", "matrix", "determinant", "svd", "vector space", "線性代數", "特徵值", "矩陣", "向量空間")),
+            ("機率與統計", ("probability", "statistics", "bayesian", "gaussian", "normal distribution", "hypothesis testing", "variance", "機率", "統計", "貝氏", "常態分佈", "迴歸")),
+            ("微積分", ("calculus", "derivative", "integral", "taylor series", "differential equation", "微積分", "導數", "積分", "微分方程")),
+            ("軟體工程", ("software engineering", "agile", "scrum", "uml", "design pattern", "ci/cd", "unit test", "軟體工程", "設計模式", "敏捷")),
+            ("數位邏輯與嵌入式", ("verilog", "fpga", "embedded", "arduino", "stm32", "jetson", "gpio", "pwm", "數位邏輯", "嵌入式", "微處理機")),
+            ("程式設計", ("python", "c++", "java", "javascript", "object-oriented", "pointer", "recursion", "程式設計", "物件導向")),
+        ]
+        if not rule_course:
+            best_score = 0
+            best_subj = ""
+            for subj, kws in SUBJECT_RULES:
+                sc = sum(2 if kw in filename.lower() else 1 for kw in kws if kw in low)
+                if sc > best_score:
+                    best_score = sc
+                    best_subj = subj
+            if best_score >= 2:
+                rule_course = best_subj
+
+        # 3. 若啟用本地 Ollama AI，請 AI 做最終科目歸類與精煉標籤（優先沿用現有科目避免碎片化）
+        if use_ai:
+            try:
+                ex_str = "、".join(existing[:25]) if existing else "（尚無，可自行命名簡潔繁中科目名）"
+                sys_p = "你是大學課程講義自動分類助教。請嚴格只回傳 JSON，格式為 {\"course_name\":\"簡短科目名\",\"tags\":[\"標籤1\",\"標籤2\"]}，不要輸出其他說明文字。"
+                usr_p = (
+                    f"檔名：{filename}\n"
+                    f"使用者現有科目清單（若符合請優先沿用）：{ex_str}\n"
+                    f"規則初判建議：{rule_course or '無'}\n"
+                    f"講義開頭摘錄：\n{blob[:1400]}\n\n"
+                    "請回傳最適合的繁體中文科目資料夾名稱（2~12字，不含斜線）與 2~4 個精準主題標籤 JSON。"
+                )
+                raw_reply, _ = self._call_ollama(usr_p, sys_p, timeout=25)
+                m = re.search(r"\{[\s\S]*?\}", raw_reply)
+                if m:
+                    parsed = json.loads(m.group(0))
+                    ai_course = sanitize_segment(str(parsed.get("course_name") or ""), "")
+                    ai_tags = [str(x).strip().lstrip("#")[:20] for x in (parsed.get("tags") or []) if str(x).strip()]
+                    merged_tags = list(dict.fromkeys(auto_tags + ai_tags))[:6]
+                    if ai_course:
+                        return {"course_name": ai_course, "tags": merged_tags, "method": "ai"}
+            except Exception as e:
+                logger.debug(f"AI classify fallback to rule: {e}")
+
+        final_course = rule_course or "未分類課程"
+        if final_course != "未分類課程" and final_course not in auto_tags:
+            auto_tags.insert(0, final_course)
+        return {"course_name": final_course, "tags": list(dict.fromkeys(auto_tags))[:6], "method": "rule"}
+
+    def move_doc_to_course(self, doc_id: str, new_course_name: str, tags: Optional[List[str]] = None, move_remote: bool = True) -> Dict[str, Any]:
+        """將講義歸類至新科目並同步搬移 AGX SSD 實體檔案至對應科目資料夾"""
+        new_course = sanitize_segment(new_course_name, "未分類課程")
+        with self.db._lock, self.db._connect() as conn:
+            row = conn.execute("SELECT * FROM course_docs WHERE id = ?", (doc_id,)).fetchone()
+            if not row:
+                raise FileNotFoundError("找不到講義")
+            old_rel = row["rel_path"]
+            fname = row["filename"]
+            old_course = row["course_name"]
+            new_rel = old_rel
+            if old_course != new_course:
+                parts = old_rel.split("/")
+                sub = parts[1:-1] if len(parts) > 2 else []
+                cand_rel = "/".join([new_course] + sub + [fname]) if sub else f"{new_course}/{fname}"
+                # 避免目標路徑衝突
+                if conn.execute("SELECT 1 FROM course_docs WHERE rel_path = ? AND id != ?", (cand_rel, doc_id)).fetchone():
+                    stem, fext = os.path.splitext(fname)
+                    idx = 2
+                    while idx < 200:
+                        alt_name = f"{stem} ({idx}){fext}"
+                        alt_rel = "/".join([new_course] + sub + [alt_name]) if sub else f"{new_course}/{alt_name}"
+                        if not conn.execute("SELECT 1 FROM course_docs WHERE rel_path = ?", (alt_rel,)).fetchone():
+                            fname = alt_name
+                            cand_rel = alt_rel
+                            break
+                        idx += 1
+                new_rel = cand_rel
+
+        if move_remote and new_rel != old_rel and ".." not in old_rel and ".." not in new_rel:
+            try:
+                ssh, sftp = self._open_agx_sftp()
+                try:
+                    src_remote = posixpath.join(COURSES_REMOTE_ROOT, old_rel)
+                    dst_remote = posixpath.join(COURSES_REMOTE_ROOT, new_rel)
+                    self._sftp_makedirs(sftp, posixpath.dirname(dst_remote))
+                    sftp.rename(src_remote, dst_remote)
+                finally:
+                    sftp.close()
+                    ssh.close()
+            except Exception as e:
+                logger.warning(f"Remote move skipped ({old_rel} -> {new_rel}): {e}")
+
+        with self.db._lock, self.db._connect() as conn:
+            cur_tags_json = row["tags_json"]
+            if tags is not None:
+                cur_tags_json = json.dumps([str(x).strip().lstrip("#")[:30] for x in tags if str(x).strip()][:12], ensure_ascii=False)
+            conn.execute(
+                "UPDATE course_docs SET course_name = ?, rel_path = ?, filename = ?, tags_json = ? WHERE id = ?",
+                (new_course, new_rel, fname, cur_tags_json, doc_id),
+            )
+            conn.execute(
+                "UPDATE course_pages_fts SET course_name = ?, filename = ? WHERE doc_id = ?",
+                (new_course, fname, doc_id),
+            )
+        return self.get_doc_detail(doc_id)
+
+    def auto_organize_library(
+        self,
+        only_uncategorized: bool = False,
+        use_ai: bool = True,
+        move_remote: bool = True,
+    ) -> Dict[str, Any]:
+        """一鍵自動整理分類課程講義並同步搬移至各科目資料夾"""
+        with self.db._lock, self.db._connect() as conn:
+            if only_uncategorized:
+                docs = conn.execute("SELECT id, course_name, filename FROM course_docs WHERE course_name = '未分類課程'").fetchall()
+            else:
+                docs = conn.execute("SELECT id, course_name, filename FROM course_docs WHERE course_name != '使用指南'").fetchall()
+
+        existing_courses = self._list_course_names()
+        moved = []
+        unchanged = 0
+        for d in docs:
+            detail = self.get_doc_detail(d["id"])
+            cls = self.classify_lecture(detail["filename"], detail["pages"], existing_courses, use_ai=use_ai)
+            target_course = cls["course_name"]
+            new_tags = list(dict.fromkeys((detail.get("tags") or []) + (cls.get("tags") or [])))[:8]
+            if target_course != "未分類課程" and target_course not in existing_courses:
+                existing_courses.append(target_course)
+            if target_course != detail["course_name"] or set(new_tags) != set(detail.get("tags") or []):
+                self.move_doc_to_course(d["id"], target_course, tags=new_tags, move_remote=move_remote)
+                moved.append({
+                    "id": d["id"],
+                    "filename": detail["filename"],
+                    "from": detail["course_name"],
+                    "to": target_course,
+                    "tags": new_tags,
+                    "method": cls.get("method", "rule"),
+                })
+            else:
+                unchanged += 1
+        return {
+            "status": "ok",
+            "total_checked": len(docs),
+            "organized_count": len(moved),
+            "unchanged_count": unchanged,
+            "changes": moved,
         }
