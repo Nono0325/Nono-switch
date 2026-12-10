@@ -477,6 +477,9 @@
         </div>
       </div>
     </div>
+
+    <!-- ==================== TAB 6: 3-2-1 跨碟時光機快照與 Cloudflare R2 ==================== -->
+    <V80SnapshotTimeMachineCard v-if="activeTab === 'snapshots'" @toast="(m, tp) => $emit('toast', m, tp)" />
   </section>
 </template>
 
@@ -484,6 +487,7 @@
 import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
+import V80SnapshotTimeMachineCard from './V80SnapshotTimeMachineCard.vue'
 
 const { t } = useI18n()
 const emit = defineEmits(['toast'])
@@ -526,6 +530,7 @@ const tabs = computed(() => [
   { id: 'disks', label: t('磁碟與 USB 掛載'), badge: unmountedUsbCount.value || '' },
   { id: 'shares', label: t('共享資料夾與 ACL'), badge: shares.value.length || '' },
   { id: 'users', label: t('帳號、審核與邀請碼'), badge: pendingCount.value || '' },
+  { id: 'snapshots', label: t('時光機快照與 R2'), badge: '' },
   { id: 'settings', label: t('獨立網頁與安全設定'), badge: '' },
   { id: 'audit', label: t('連線與稽核日誌'), badge: sessions.value.length || '' },
 ])

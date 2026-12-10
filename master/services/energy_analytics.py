@@ -4,8 +4,11 @@
 
 import time
 import math
+import json
+import csv
+import io
 import logging
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 
 from core.database import DatabaseManager
 
@@ -15,13 +18,23 @@ TAIWAN_GRID_CO2_KG_PER_KWH = 0.494
 
 
 class EnergyAnalyticsService:
-    """每分鐘採集整櫃即時瓦數，計算夜間休眠省下之度數 (kWh)、新台幣電費與減碳量"""
+    """每分鐘採集整櫃與各節點即時瓦數，計算夜間休眠省下之度數 (kWh)、分節點新台幣電費與減碳量"""
 
     def __init__(self, db: DatabaseManager, sample_interval_secs: float = 60.0):
         self.db = db
         self.sample_interval_secs = sample_interval_secs
         self._last_sample_ts = 0.0
         self._rolling_daytime_baseline_w = 42.0
+        self._ensure_schema()
+
+    def _ensure_schema(self):
+        try:
+            with self.db._lock, self.db._connect() as conn:
+                cols = {r["name"] for r in conn.execute("PRAGMA table_info(energy_samples)").fetchall()}
+                if "node_watts_json" not in cols:
+                    conn.execute("ALTER TABLE energy_samples ADD COLUMN node_watts_json TEXT DEFAULT '{}'")
+        except Exception as e:
+            logger.debug(f"energy_samples schema check skipped: {e}")
 
     def estimate_rack_watts(self, nodes: Dict[str, Any], night_active: bool = False) -> Dict[str, float]:
         total_w = 0.0
@@ -82,11 +95,12 @@ class EnergyAnalyticsService:
             return calc
 
         self._last_sample_ts = now
+        node_json = json.dumps(calc.get("node_breakdown") or {}, ensure_ascii=False)
         with self.db._lock, self.db._connect() as conn:
             conn.execute(
-                """INSERT INTO energy_samples (ts, total_watts, baseline_watts, saved_watts, night_mode_active, online_nodes)
-                   VALUES (?, ?, ?, ?, ?, ?)""",
-                (now, calc["total_watts"], calc["baseline_watts"], calc["saved_watts"], 1 if night_active else 0, calc["online_nodes"]),
+                """INSERT INTO energy_samples (ts, total_watts, baseline_watts, saved_watts, night_mode_active, online_nodes, node_watts_json)
+                   VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (now, calc["total_watts"], calc["baseline_watts"], calc["saved_watts"], 1 if night_active else 0, calc["online_nodes"], node_json),
             )
             # 自動清理超過 90 天的舊紀錄
             conn.execute("DELETE FROM energy_samples WHERE ts < ?", (now - 86400 * 90,))
@@ -127,13 +141,15 @@ class EnergyAnalyticsService:
         cutoff = time.time() - days * 86400
         with self.db._lock, self.db._connect() as conn:
             rows = conn.execute(
-                "SELECT ts, total_watts, baseline_watts, saved_watts, night_mode_active FROM energy_samples WHERE ts >= ? ORDER BY ts ASC",
+                "SELECT ts, total_watts, baseline_watts, saved_watts, night_mode_active, COALESCE(node_watts_json, '{}') AS node_watts_json FROM energy_samples WHERE ts >= ? ORDER BY ts ASC",
                 (cutoff,),
             ).fetchall()
 
         total_wh = 0.0
         saved_wh = 0.0
         night_hours = 0.0
+        node_wh: Dict[str, float] = {}
+        node_samples: Dict[str, List[float]] = {}
         for i, r in enumerate(rows):
             if i + 1 < len(rows):
                 dt_hours = min(2.0, max(0.0, (rows[i + 1]["ts"] - r["ts"]) / 3600.0))
@@ -143,6 +159,50 @@ class EnergyAnalyticsService:
             saved_wh += float(r["saved_watts"]) * dt_hours
             if r["night_mode_active"]:
                 night_hours += dt_hours
+            try:
+                nb = json.loads(r["node_watts_json"] or "{}")
+                if isinstance(nb, dict):
+                    for nid, w in nb.items():
+                        fw = float(w or 0.0)
+                        node_wh[nid] = node_wh.get(nid, 0.0) + fw * dt_hours
+                        node_samples.setdefault(nid, []).append(fw)
+            except Exception:
+                pass
+
+        # 計算各節點電費分攤明細（結合歷史平均與即時瓦數）
+        live_breakdown = live_calc.get("node_breakdown") or {}
+        all_nids = list(dict.fromkeys(list(nodes.keys()) + list(live_breakdown.keys()) + list(node_wh.keys())))
+        per_node: List[Dict[str, Any]] = []
+        total_monthly_kwh_sum = 0.0
+        for nid in all_nids:
+            n_info = nodes.get(nid) or {}
+            cur_w = float(live_breakdown.get(nid, 0.0))
+            hist_list = node_samples.get(nid) or []
+            avg_w = round(sum(hist_list) / len(hist_list), 2) if hist_list else cur_w
+            eff_w = avg_w if avg_w > 0 else cur_w
+            daily_kwh = round((eff_w * 24.0) / 1000.0, 3)
+            monthly_kwh = round(daily_kwh * 30.0, 2)
+            monthly_cost = round(monthly_kwh * rate_twd, 1)
+            rec_kwh = round(node_wh.get(nid, 0.0) / 1000.0, 3)
+            total_monthly_kwh_sum += monthly_kwh
+            per_node.append({
+                "id": nid,
+                "name": n_info.get("name") or nid,
+                "type": n_info.get("type") or "node",
+                "ip": n_info.get("ip") or "",
+                "online": bool(n_info.get("online", cur_w > 0.6)),
+                "current_watts": round(cur_w, 2),
+                "avg_watts": round(eff_w, 2),
+                "temp_c": n_info.get("temp_c") or n_info.get("temperature"),
+                "daily_kwh": daily_kwh,
+                "monthly_kwh": monthly_kwh,
+                "monthly_cost_twd": monthly_cost,
+                "recorded_kwh": rec_kwh,
+                "recorded_cost_twd": round(rec_kwh * rate_twd, 1),
+            })
+        for item in per_node:
+            item["share_pct"] = round((item["monthly_kwh"] / total_monthly_kwh_sum) * 100.0, 1) if total_monthly_kwh_sum > 0 else 0.0
+        per_node.sort(key=lambda x: x["monthly_cost_twd"], reverse=True)
 
         # 同時提供「若每日啟用 8 小時夜間休眠」之月度預估省電效益，讓剛啟用的用戶也能直觀看到月省金額
         est_sleep_saving_w = max(16.0, live_calc["baseline_watts"] * 0.52)
@@ -181,5 +241,35 @@ class EnergyAnalyticsService:
             "projected_monthly_saved_kwh": projected_monthly_saved_kwh,
             "projected_monthly_saved_cost": round(projected_monthly_saved_kwh * rate_twd, 0),
             "projected_co2_saved_kg": round(projected_monthly_saved_kwh * TAIWAN_GRID_CO2_KG_PER_KWH, 2),
+            "per_node": per_node,
             "series": series,
         }
+
+    def export_csv(self, live_snapshot: Optional[Dict[str, Any]] = None, days: int = 30) -> str:
+        """匯出 UTF-8 BOM 格式的各節點電費月報與歷史功耗 CSV"""
+        report = self.get_report(live_snapshot=live_snapshot, days=days)
+        buf = io.StringIO()
+        buf.write("\ufeff")
+        w = csv.writer(buf)
+        w.writerow(["=== Rack Master 各節點台幣電費分攤月報 ==="])
+        w.writerow(["匯出時間", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())])
+        w.writerow(["電價費率 (TWD/kWh)", report["rate_per_kwh"]])
+        w.writerow(["統計天數", report["recorded_days"]])
+        w.writerow(["預估月總耗電 (kWh)", report["projected_monthly_kwh"]])
+        w.writerow(["預估月總電費 (TWD)", report["projected_monthly_cost"]])
+        w.writerow(["夜間休眠月省電費 (TWD)", report["projected_monthly_saved_cost"]])
+        w.writerow([])
+        w.writerow(["節點名稱", "節點 ID", "IP", "狀態", "即時瓦數 (W)", "平均瓦數 (W)", "每日耗電 (kWh)", "預估月耗電 (kWh)", "預估月電費 (TWD)", "佔比 (%)"])
+        for n in report.get("per_node") or []:
+            w.writerow([
+                n["name"], n["id"], n["ip"],
+                "在線" if n["online"] else "離線/休眠",
+                n["current_watts"], n["avg_watts"],
+                n["daily_kwh"], n["monthly_kwh"], n["monthly_cost_twd"], n["share_pct"],
+            ])
+        w.writerow([])
+        w.writerow(["=== 歷史功耗時序 ==="])
+        w.writerow(["時間", "實際瓦數 (W)", "日間基準 (W)", "節省瓦數 (W)", "夜間模式"])
+        for pt in report.get("series") or []:
+            w.writerow([pt["label"], pt["watts"], pt["baseline_watts"], pt["saved_watts"], "是" if pt["night"] else "否"])
+        return buf.getvalue()

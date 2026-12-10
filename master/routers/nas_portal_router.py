@@ -31,7 +31,7 @@ UNSAFE_INLINE_MIMES = {
 TRUSTED_PROXY_IPS = {
     ip.strip()
     for ip in (
-        os.environ.get("RACKMASTER_TRUSTED_PROXIES", "127.0.0.1,::1,localhost,testclient,192.168.50.12")
+        os.environ.get("RACKMASTER_TRUSTED_PROXIES", "127.0.0.1,::1,localhost,testclient,192.168.50.12,192.168.50.239")
     ).split(",")
     if ip.strip()
 }

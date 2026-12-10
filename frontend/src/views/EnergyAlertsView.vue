@@ -53,6 +53,123 @@
       </div>
     </div>
 
+    <!-- #9 各節點台幣電費分攤月報 + CSV 匯出 -->
+    <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-base font-bold text-white">{{ $t('💡 各節點台幣電費分攤月報') }}</h3>
+          <p class="text-xs text-slate-400">{{ $t('依各主機實時與歷史功耗精算每日／每月度數與 NT$ 電費佔比') }}</p>
+        </div>
+        <a href="/api/energy/export-csv?days=30" download="rack_energy_report.csv"
+          class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">
+          {{ $t('📥 匯出電費月報 CSV') }}
+        </a>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead class="text-[11px] text-slate-400 border-b border-slate-800">
+            <tr>
+              <th class="py-2 pr-2">{{ $t('節點名稱') }}</th>
+              <th class="py-2 pr-2">{{ $t('狀態') }}</th>
+              <th class="py-2 pr-2">{{ $t('即時 / 平均功耗') }}</th>
+              <th class="py-2 pr-2">{{ $t('預估月耗電') }}</th>
+              <th class="py-2 pr-2">{{ $t('預估月電費') }}</th>
+              <th class="py-2">{{ $t('功耗佔比') }}</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-800/60">
+            <tr v-for="n in (energy.per_node || [])" :key="n.id" class="hover:bg-slate-900/40">
+              <td class="py-2 pr-2 font-semibold text-white">
+                {{ n.name }}
+                <span v-if="n.temp_c" class="ml-1.5 text-[10px] font-mono text-amber-300">{{ n.temp_c }}°C</span>
+              </td>
+              <td class="py-2 pr-2">
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded"
+                  :class="n.online ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-800 text-slate-400'">
+                  {{ n.online ? $t('運行中') : $t('休眠/離線') }}
+                </span>
+              </td>
+              <td class="py-2 pr-2 font-mono text-sky-300">{{ n.current_watts }} W / {{ n.avg_watts }} W</td>
+              <td class="py-2 pr-2 font-mono text-slate-200">{{ n.monthly_kwh }} kWh</td>
+              <td class="py-2 pr-2 font-mono font-bold text-amber-300">NT$ {{ n.monthly_cost_twd }}</td>
+              <td class="py-2 w-36">
+                <div class="flex items-center gap-2">
+                  <div class="flex-1 h-1.5 rounded-full bg-slate-800 overflow-hidden">
+                    <div class="h-full bg-sky-400 rounded-full" :style="{ width: Math.min(100, n.share_pct) + '%' }"></div>
+                  </div>
+                  <span class="font-mono text-[11px] text-slate-400 w-10 text-right">{{ n.share_pct }}%</span>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- #9 主動溫控曲線與 AGX 過熱自動降頻保護 -->
+    <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-base font-bold text-white">{{ $t('🌡️ 主動溫控風扇曲線與 AGX 過熱自動降頻自保') }}</h3>
+          <p class="text-xs text-slate-400">{{ $t('高溫自動聯動 HA 排風扇並切換 AGX nvpmodel 降頻，降溫後自動恢復滿血 MAXN') }}</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="text-xs font-mono px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-sky-300">
+            AGX: {{ thermal.agx_nvp?.mode_name || 'MAXN' }} (ID {{ thermal.agx_nvp?.mode_id ?? 0 }})
+          </span>
+          <label class="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer">
+            <input type="checkbox" v-model="thermalForm.enabled" class="accent-emerald-500 w-4 h-4" />
+            <span>{{ $t('啟用溫控保護') }}</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="text-xs text-slate-400">{{ $t('AGX 功耗模式即時切換：') }}</span>
+        <button v-for="m in (thermal.nvp_modes || [])" :key="m.id" @click="setAgxMode(m.id)" :disabled="thermalBusy"
+          class="px-2.5 py-1.5 rounded-lg text-xs font-semibold border transition"
+          :class="thermal.agx_nvp?.mode_id === m.id ? 'bg-sky-600 text-white border-sky-400' : 'bg-slate-900 text-slate-300 border-slate-700 hover:border-sky-500/50'">
+          {{ m.label }}
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+        <label class="space-y-1">
+          <span class="text-[11px] text-slate-400">{{ $t('開啟排風扇溫度 (°C)') }}</span>
+          <input v-model.number="thermalForm.agx_warn_temp_c" type="number" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono" />
+        </label>
+        <label class="space-y-1">
+          <span class="text-[11px] text-slate-400">{{ $t('過熱降頻溫度 (°C)') }}</span>
+          <input v-model.number="thermalForm.agx_throttle_temp_c" type="number" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono" />
+        </label>
+        <label class="space-y-1">
+          <span class="text-[11px] text-slate-400">{{ $t('恢復滿血溫度 (°C)') }}</span>
+          <input v-model.number="thermalForm.agx_recover_temp_c" type="number" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono" />
+        </label>
+        <label class="space-y-1">
+          <span class="text-[11px] text-slate-400">{{ $t('過熱降頻目標模式') }}</span>
+          <select v-model.number="thermalForm.throttle_nvp_mode" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5">
+            <option v-for="m in (thermal.nvp_modes || [])" :key="m.id" :value="m.id">{{ m.label }}</option>
+          </select>
+        </label>
+        <label class="space-y-1">
+          <span class="text-[11px] text-slate-400">{{ $t('HA 排風扇實體 ID (選填)') }}</span>
+          <input v-model="thermalForm.ha_fan_entity" placeholder="switch.rack_fan" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 font-mono" />
+        </label>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap gap-2 text-[11px] font-mono">
+          <span v-for="nt in (thermal.node_temps || [])" :key="nt.id" class="px-2 py-0.5 rounded bg-slate-900 border border-slate-800 text-slate-300">
+            {{ nt.name }}: <strong :class="nt.temp_c >= 75 ? 'text-rose-400' : 'text-emerald-300'">{{ nt.temp_c }}°C</strong>
+          </span>
+        </div>
+        <button @click="saveThermal" :disabled="thermalBusy" class="px-4 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold">
+          {{ $t('儲存溫控曲線設定') }}
+        </button>
+      </div>
+    </div>
+
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
       <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-4">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -170,7 +287,17 @@ import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
 
 const { t, locale } = useI18n()
 const emit = defineEmits(['toast'])
-const energy = ref({ series: [] })
+const energy = ref({ series: [], per_node: [] })
+const thermal = ref({ config: {}, agx_nvp: {}, nvp_modes: [], node_temps: [], events: [] })
+const thermalBusy = ref(false)
+const thermalForm = reactive({
+  enabled: true,
+  agx_warn_temp_c: 72,
+  agx_throttle_temp_c: 78,
+  agx_recover_temp_c: 65,
+  throttle_nvp_mode: 2,
+  ha_fan_entity: ''
+})
 const alerts = ref({ rules: [], channels: [], events: [], silence: { active: false, remaining_mins: 0 } })
 const rateInput = ref(3.5)
 const browserNotifyEnabled = ref(
@@ -182,15 +309,46 @@ const newCh = reactive({ kind: 'discord', name: '', webhook_url: '', bot_token: 
 
 async function loadAll() {
   try {
-    const [eRes, aRes] = await Promise.all([
+    const [eRes, aRes, tRes] = await Promise.all([
       apiFetch('/api/energy/report'),
-      apiFetch('/api/alerts/overview')
+      apiFetch('/api/alerts/overview'),
+      apiFetch('/api/v80/thermal/overview').catch(() => null)
     ])
     energy.value = eRes
     rateInput.value = eRes.rate_per_kwh || 3.5
     alerts.value = aRes
+    if (tRes) {
+      thermal.value = tRes
+      Object.assign(thermalForm, tRes.config || {})
+    }
   } catch (e) {
     emit('toast', e.message, 'error')
+  }
+}
+
+async function saveThermal() {
+  thermalBusy.value = true
+  try {
+    const res = await apiFetch('/api/v80/thermal/config', { method: 'POST', body: { ...thermalForm } })
+    thermal.value.config = res.config
+    emit('toast', t('主動溫控曲線設定已儲存'))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    thermalBusy.value = false
+  }
+}
+
+async function setAgxMode(modeId) {
+  thermalBusy.value = true
+  try {
+    const res = await apiFetch('/api/v80/thermal/nvpmodel', { method: 'POST', body: { mode_id: modeId } })
+    emit('toast', t('AGX 已切換為 {label}', { label: res.mode?.label || modeId }))
+    await loadAll()
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    thermalBusy.value = false
   }
 }
 

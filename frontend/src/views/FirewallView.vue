@@ -16,6 +16,7 @@
     </div>
 
     <UptimeWallCard @toast="$emit('toast', $event)" />
+    <V80NetDefenseCard @toast="(m, tp) => $emit('toast', m, tp)" />
 
     <div class="bg-gradient-to-r from-emerald-950/50 via-rack-panel to-sky-950/50 border border-emerald-500/35 rounded-2xl p-4 sm:p-5 shadow-lg">
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -227,6 +228,7 @@ import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import UptimeWallCard from '../components/UptimeWallCard.vue'
 import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
+import V80NetDefenseCard from '../components/V80NetDefenseCard.vue'
 
 const { t, locale } = useI18n()
 

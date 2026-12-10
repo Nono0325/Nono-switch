@@ -22,6 +22,7 @@ from services.night_mode_service import NightModeService
 from services.ai_marketplace import AIMarketplaceService
 from services.energy_analytics import EnergyAnalyticsService
 from services.alert_service import AlertService
+from services.v80_infra_service import V80InfraService
 from services.ota_manager import OTAManager
 from services.quant_engine import QuantTradingEngine
 from services.dev_studio import DevStudioService
@@ -87,6 +88,7 @@ class RackListener:
         self.ai_marketplace = AIMarketplaceService(self.db)
         self.energy = EnergyAnalyticsService(self.db)
         self.alerts = AlertService(self.db, ha_service=self.ha)
+        self.v80_infra = V80InfraService(self.db, ha_service=self.ha, alert_service=self.alerts)
         self.ota = OTAManager(self.db, repo_root=REPO_ROOT)
         self.compute_queue = XavierComputeQueue(node_id="jetson_agx")
         self.quant = QuantTradingEngine(
@@ -250,6 +252,10 @@ class RackListener:
                     logger.warning(f"排程災難備份略過: {be}")
                 lic = self.get_license_status()
                 await self.alerts.evaluate_snapshot(snapshot, allow_external_push=lic["features"]["active_push_alerts"])
+                try:
+                    self.v80_infra.evaluate_thermal_guard(snapshot)
+                except Exception as te:
+                    logger.debug(f"主動溫控巡檢略過: {te}")
             except Exception as e:
                 logger.error(f"監聽採集輪詢異常: {e}")
             await asyncio.sleep(interval)
