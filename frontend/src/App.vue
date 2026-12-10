@@ -27,15 +27,18 @@
             mobileNavOpen ? 'translate-x-0 w-[256px]' : '-translate-x-full lg:translate-x-0'
           ]">
           <!-- 品牌標頭 -->
-          <div class="h-14 px-3.5 flex items-center justify-between border-b border-rack-border shrink-0">
-            <button @click="selectNav('rack')" class="flex items-center gap-2.5 min-w-0 text-left group">
+          <div class="h-14 flex items-center border-b border-rack-border shrink-0"
+            :class="sidebarCollapsed && !mobileNavOpen ? 'justify-center px-2' : 'justify-between px-3.5'">
+            <button v-show="!sidebarCollapsed || mobileNavOpen" @click="selectNav('rack')" class="flex items-center gap-2.5 min-w-0 text-left group">
               <span class="w-7 h-7 rounded-lg bg-sky-500/15 border border-sky-500/35 text-sky-400 flex items-center justify-center text-xs font-bold shrink-0">R</span>
-              <div v-show="!sidebarCollapsed || mobileNavOpen" class="min-w-0">
+              <div class="min-w-0">
                 <div class="text-xs font-bold tracking-tight rm-text truncate">RACK MASTER</div>
                 <div class="text-[10px] font-mono rm-text-muted truncate">{{ rackName }} · v{{ appVersion }}</div>
               </div>
             </button>
-            <button @click="toggleSidebar" class="hidden lg:inline-flex items-center justify-center w-7 h-7 rounded-lg rm-btn-ghost text-xs"
+            <button @click="toggleSidebar"
+              class="hidden lg:inline-flex items-center justify-center rounded-lg rm-btn-ghost border border-rack-border text-xs transition shrink-0"
+              :class="sidebarCollapsed ? 'w-9 h-9 bg-sky-500/10 border-sky-500/35 text-sky-400' : 'w-7 h-7 border-transparent'"
               :title="sidebarCollapsed ? $t('展開側邊欄') : $t('收合側邊欄')">
               {{ sidebarCollapsed ? '»' : '«' }}
             </button>
@@ -54,10 +57,13 @@
               <button v-for="item in grp.items" :key="item.id"
                 @click="selectNav(item.id)" @mouseenter="prefetchTab(item.id)"
                 :title="sidebarCollapsed ? item.label : ''"
-                class="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium transition group"
-                :class="currentTab === item.id
-                  ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30 shadow-sm'
-                  : 'rm-text-secondary hover:rm-text hover:bg-rack-elevated/70 border border-transparent'">
+                class="w-full flex items-center gap-2 py-2 rounded-xl text-xs font-medium transition group"
+                :class="[
+                  sidebarCollapsed && !mobileNavOpen ? 'justify-center px-0' : 'justify-between px-2.5',
+                  currentTab === item.id
+                    ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30 shadow-sm'
+                    : 'rm-text-secondary hover:rm-text hover:bg-rack-elevated/70 border border-transparent'
+                ]">
                 <div class="flex items-center gap-2.5 min-w-0">
                   <span class="text-sm shrink-0 w-5 text-center">{{ item.icon }}</span>
                   <span v-show="!sidebarCollapsed || mobileNavOpen" class="truncate">{{ item.label }}</span>
@@ -74,7 +80,8 @@
 
           <!-- 邊欄底部：即時連線狀態 -->
           <div class="p-2.5 border-t border-rack-border shrink-0">
-            <div class="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl rm-inset text-[11px] rm-text-secondary">
+            <div class="flex items-center gap-2 py-1.5 rounded-xl rm-inset text-[11px] rm-text-secondary"
+              :class="sidebarCollapsed && !mobileNavOpen ? 'justify-center px-0' : 'justify-between px-2.5'">
               <div class="flex items-center gap-2 min-w-0">
                 <span class="w-2 h-2 rounded-full shrink-0" :class="wsConnected ? 'bg-emerald-500 led-pulse' : 'bg-amber-500'"></span>
                 <span v-show="!sidebarCollapsed || mobileNavOpen" class="truncate">
