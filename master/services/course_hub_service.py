@@ -534,7 +534,7 @@ class CourseHubService:
             with self._lock:
                 self._syncing = False
 
-    def upload_course_file(self, course_name: str, filename: str, raw_bytes: bytes) -> Dict[str, Any]:
+    def upload_course_file(self, course_name: str, filename: str, raw_bytes: bytes, rel_subpath: str = "") -> Dict[str, Any]:
         if len(raw_bytes) > MAX_UPLOAD_BYTES:
             raise ValueError("單檔上限 120 MB")
         safe_course = sanitize_segment(course_name, "未分類課程")
@@ -543,8 +543,18 @@ class CourseHubService:
         if ext not in SUPPORTED_EXTS:
             raise ValueError(f"不支援的格式 {ext}（支援 .pptx / .pdf / .docx / .md / .txt / .ipynb / .py / .csv）")
 
-        rel_path = f"{safe_course}/{safe_name}"
-        remote_dir = posixpath.join(COURSES_REMOTE_ROOT, safe_course)
+        sub_segs = [
+            sanitize_segment(seg, "")
+            for seg in (rel_subpath or "").replace("\\", "/").split("/")
+            if seg.strip() and seg.strip() not in (".", "..")
+        ]
+        sub_segs = [s for s in sub_segs if s]
+        if sub_segs:
+            rel_path = "/".join([safe_course] + sub_segs + [safe_name])
+            remote_dir = posixpath.join(COURSES_REMOTE_ROOT, safe_course, *sub_segs)
+        else:
+            rel_path = f"{safe_course}/{safe_name}"
+            remote_dir = posixpath.join(COURSES_REMOTE_ROOT, safe_course)
         remote_path = posixpath.join(remote_dir, safe_name)
 
         ssh, sftp = self._open_agx_sftp()

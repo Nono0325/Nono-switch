@@ -99,17 +99,59 @@
           </div>
         </div>
         </template>
-        <!-- v5.0 沙盒 NAS 網頁檔案總管 -->
-        <div v-if="section === 'all' || section === 'nas_files'" :class="section === 'all' ? 'pt-2 border-t border-rack-border' : ''" class="space-y-2">
-          <div class="flex items-center justify-between gap-2">
-            <span class="font-semibold rm-text">{{ $t('NAS 共享檔案總管') }} ({{ nasFiles.current_path || '/' }})</span>
-            <div class="flex items-center gap-1.5">
+        <!-- v5.0 沙盒 NAS 網頁檔案總管（v8.5 支援拖曳資料夾／多檔上傳與預估時間） -->
+        <div v-if="section === 'all' || section === 'nas_files'"
+          :class="[section === 'all' ? 'pt-2 border-t border-rack-border' : '', nasDragging ? 'ring-2 ring-sky-400 rounded-xl p-2 bg-sky-500/10' : '']"
+          class="space-y-2.5 transition"
+          @dragenter.prevent="nasDragging = true"
+          @dragover.prevent="nasDragging = true"
+          @dragleave.prevent="nasDragging = false"
+          @drop.prevent="onNasDrop">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="font-semibold rm-text">{{ $t('NAS 共享檔案總管') }} ({{ nasFiles.current_path || '/' }})</span>
+              <button v-if="nasFiles.current_path" @click="goNasParent"
+                class="px-2 py-0.5 rounded border border-rack-border rm-btn-ghost text-[11px]">
+                {{ $t('⬆ 上一層') }}
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <input ref="nasFileInput" type="file" multiple @change="onNasFilesPicked" class="hidden" />
+              <input ref="nasFolderInput" type="file" webkitdirectory directory multiple @change="onNasFolderPicked" class="hidden" />
+              <button @click="nasFileInput?.click()" :disabled="nasUploading" class="px-2.5 py-1 rounded border border-rack-border rm-btn-ghost text-[11px]">
+                {{ $t('📄 上傳檔案') }}
+              </button>
+              <button @click="nasFolderInput?.click()" :disabled="nasUploading" class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white text-[11px] font-semibold">
+                {{ $t('📂 上傳資料夾') }}
+              </button>
               <input v-model="newFolderName" type="text" :placeholder="$t('新資料夾名稱')"
-                class="w-28 rounded border border-rack-border bg-rack-panel px-2 py-0.5 text-[11px]" />
-              <button @click="mkdirNas" :disabled="!newFolderName" class="px-2 py-0.5 rounded rm-btn-primary text-[11px]">{{ $t('建立') }}</button>
+                class="w-28 rounded border border-rack-border bg-rack-panel px-2 py-1 text-[11px]" />
+              <button @click="mkdirNas" :disabled="!newFolderName" class="px-2.5 py-1 rounded rm-btn-primary text-[11px]">{{ $t('建立') }}</button>
             </div>
           </div>
-          <div class="space-y-1 max-h-28 overflow-y-auto">
+
+          <!-- 拖曳提示區 -->
+          <div class="px-3 py-2 rounded-lg border border-dashed text-[11px] flex items-center justify-between gap-2 transition"
+            :class="nasDragging ? 'border-sky-400 bg-sky-500/15 text-sky-300' : 'border-rack-border rm-text-muted'">
+            <span>{{ nasDragging ? $t('放開滑鼠立即上傳至目前目錄！') : $t('💡 可直接將電腦上的檔案或整個資料夾拖曳至此區上傳（自動建立子資料夾）') }}</span>
+          </div>
+
+          <!-- NAS 上傳進度與 ETA -->
+          <div v-if="nasUploading" class="p-2.5 rounded-lg bg-rack-panel border border-sky-500/40 space-y-1.5 text-[11px]">
+            <div class="flex items-center justify-between gap-2 font-mono">
+              <span class="truncate rm-text">{{ $t('上傳中 ({cur}/{tot})：{name}', { cur: nasUpProg.cur, tot: nasUpProg.tot, name: nasUpProg.name }) }}</span>
+              <div class="flex items-center gap-2 shrink-0">
+                <span class="text-sky-400">{{ nasUpProg.pct }}%</span>
+                <span class="text-amber-400">{{ $t('剩餘 {eta}', { eta: nasUpProg.eta }) }}</span>
+                <button @click="nasUploadCancelled = true" class="text-rose-400 hover:underline">{{ $t('取消') }}</button>
+              </div>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-slate-800 overflow-hidden">
+              <div class="h-full bg-sky-500 transition-all" :style="{ width: nasUpProg.pct + '%' }"></div>
+            </div>
+          </div>
+
+          <div class="space-y-1 max-h-56 overflow-y-auto">
             <div v-for="f in (nasFiles.entries || [])" :key="f.path"
               class="px-2.5 py-1.5 rounded bg-rack-panel border border-rack-border flex items-center justify-between gap-2 text-[11px]">
               <button @click="f.is_dir ? loadNasFiles(f.path) : null" class="font-mono rm-text truncate text-left">
@@ -129,9 +171,10 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import { apiFetch, getAuthToken } from '../api'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
+import { collectDroppedEntries, collectInputEntries, formatDuration } from '../utils/dropUpload'
 
 const { t } = useI18n()
 const props = defineProps({
@@ -144,6 +187,12 @@ const lan = ref({ devices: [], total: 0, unknown_count: 0 })
 const ups = ref({ battery_pct: 100, load_pct: 0, input_voltage: 110, config: {} })
 const nasFiles = ref({ current_path: '', entries: [] })
 const newFolderName = ref('')
+const nasDragging = ref(false)
+const nasUploading = ref(false)
+const nasUploadCancelled = ref(false)
+const nasFileInput = ref(null)
+const nasFolderInput = ref(null)
+const nasUpProg = reactive({ cur: 0, tot: 0, pct: 0, name: '', eta: '--' })
 const tftScreen = ref('standby')
 const tftNonce = ref(Date.now())
 
@@ -231,8 +280,79 @@ async function deleteNasItem(p) {
 }
 
 function nasDownloadUrl(p) {
-  const tok = encodeURIComponent(getAuthToken() || '')
-  return `/api/nas/files/download?path=${encodeURIComponent(p)}&token=${tok}`
+  return `/api/nas/files/download?path=${encodeURIComponent(p)}`
+}
+
+function goNasParent() {
+  const cur = (nasFiles.value.current_path || '').replace(/^\/+|\/+$/g, '')
+  if (!cur) return
+  const parts = cur.split('/')
+  parts.pop()
+  loadNasFiles(parts.join('/'))
+}
+
+async function onNasDrop(ev) {
+  nasDragging.value = false
+  if (nasUploading.value) return
+  const entries = await collectDroppedEntries(ev.dataTransfer)
+  await uploadNasEntries(entries)
+}
+
+async function onNasFilesPicked(ev) {
+  const entries = collectInputEntries(ev.target.files)
+  if (nasFileInput.value) nasFileInput.value.value = ''
+  await uploadNasEntries(entries)
+}
+
+async function onNasFolderPicked(ev) {
+  const entries = collectInputEntries(ev.target.files)
+  if (nasFolderInput.value) nasFolderInput.value.value = ''
+  await uploadNasEntries(entries)
+}
+
+async function uploadNasEntries(entries) {
+  if (!entries || !entries.length) return
+  nasUploading.value = true
+  nasUploadCancelled.value = false
+  nasUpProg.cur = 0
+  nasUpProg.tot = entries.length
+  nasUpProg.pct = 0
+  nasUpProg.eta = '--'
+  const base = (nasFiles.value.current_path || '').replace(/^\/+|\/+$/g, '')
+  const totalBytes = entries.reduce((a, it) => a + (it.file?.size || 0), 0)
+  let doneBytes = 0
+  const startTs = performance.now()
+  let okCount = 0
+
+  try {
+    for (const it of entries) {
+      if (nasUploadCancelled.value) break
+      nasUpProg.cur += 1
+      const cleanRel = (it.relPath || it.file.name).replace(/\\/g, '/').replace(/^\/+/, '')
+      const targetPath = base ? `${base}/${cleanRel}` : cleanRel
+      nasUpProg.name = cleanRel
+      try {
+        const resp = await fetch(`/api/nas/files/upload?path=${encodeURIComponent(targetPath)}`, {
+          method: 'POST',
+          body: it.file,
+          credentials: 'same-origin'
+        })
+        if (resp.ok) okCount += 1
+      } catch {}
+      doneBytes += it.file?.size || 0
+      const elapsed = Math.max(0.2, (performance.now() - startTs) / 1000)
+      const frac = totalBytes > 0 ? doneBytes / totalBytes : nasUpProg.cur / nasUpProg.tot
+      nasUpProg.pct = Math.min(100, Math.round(frac * 100))
+      nasUpProg.eta = (frac > 0.02 && nasUpProg.cur < nasUpProg.tot) ? formatDuration((elapsed / frac) * (1 - frac)) : '0s'
+    }
+    emit('toast', nasUploadCancelled.value
+      ? t('已取消上傳（已完成 {n} 個檔案）', { n: okCount })
+      : t('已成功上傳 {n} 個檔案至 NAS！', { n: okCount }))
+    await loadNasFiles(nasFiles.value.current_path || '')
+  } finally {
+    nasUploading.value = false
+    nasUploadCancelled.value = false
+  }
 }
 
 async function runMorningBriefing() {

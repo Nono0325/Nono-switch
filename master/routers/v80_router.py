@@ -191,12 +191,18 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
         request: Request,
         file: UploadFile = File(...),
         course_name: str = Form("未分類課程"),
+        rel_subpath: str = Form(""),
     ):
         raw = await file.read()
         loop = asyncio.get_running_loop()
         try:
             res = await loop.run_in_executor(
-                None, listener.courses.upload_course_file, course_name, file.filename or "lecture.pdf", raw
+                None,
+                listener.courses.upload_course_file,
+                course_name,
+                file.filename or "lecture.pdf",
+                raw,
+                rel_subpath,
             )
             _audit("courses_upload", res["rel_path"], f"pages={res['page_count']}", request)
             return res

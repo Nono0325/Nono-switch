@@ -1,5 +1,17 @@
 <template>
-  <div class="space-y-5">
+  <div class="space-y-5 relative"
+    @dragenter.prevent="onDragEnter"
+    @dragover.prevent="onDragOver"
+    @dragleave.prevent="onDragLeave"
+    @drop.prevent="onDropFiles">
+    <!-- 全頁拖曳覆蓋提示層 -->
+    <div v-if="isDragging"
+      class="fixed inset-0 z-50 bg-indigo-950/80 backdrop-blur-sm border-4 border-dashed border-indigo-400 flex flex-col items-center justify-center gap-3 pointer-events-none">
+      <div class="text-5xl">📂</div>
+      <div class="text-xl font-bold text-white">{{ $t('放開滑鼠即可上傳整個資料夾或多個講義檔案') }}</div>
+      <div class="text-xs text-indigo-200">{{ $t('自動保留資料夾科目分類並即時建立 .pptx / .pdf / .docx / .md / .ipynb 全文索引') }}</div>
+    </div>
+
     <!-- 頂部：課程講義庫統計 + 一鍵掃描 + 上傳 -->
     <div class="bg-gradient-to-r from-indigo-950/60 via-rack-panel to-sky-950/50 border border-indigo-500/35 rounded-2xl p-5 space-y-4">
       <div class="flex flex-wrap items-start justify-between gap-4">
@@ -20,9 +32,9 @@
             class="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition">
             {{ syncing ? $t('掃描解析中...') : $t('🔄 掃描 AGX 課程資料夾') }}
           </button>
-          <button @click="showUpload = !showUpload"
+          <button @click="folderInput?.click()" :disabled="uploading"
             class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow transition">
-            {{ $t('📤 上傳課程 PPT / PDF') }}
+            {{ $t('📂 選擇整個資料夾上傳') }}
           </button>
         </div>
       </div>
@@ -43,31 +55,55 @@
         </div>
       </div>
 
-      <!-- 展開上傳面板 -->
-      <div v-if="showUpload" class="p-4 rounded-xl bg-slate-950/80 border border-indigo-500/40 space-y-3">
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-          <label class="space-y-1">
-            <span class="text-slate-400">{{ $t('科目資料夾名稱（可輸入新科目）') }}</span>
-            <input v-model="uploadCourse" list="course-name-list" :placeholder="$t('例如：作業系統、機器學習、線性代數')"
-              class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white" />
+      <!-- 拖曳資料夾／檔案上傳區（隨時可直接拖入，也可點擊選擇檔案或整個資料夾） -->
+      <div class="p-4 rounded-xl bg-slate-950/75 border-2 border-dashed transition space-y-3"
+        :class="isDragging ? 'border-indigo-400 bg-indigo-950/40' : 'border-indigo-500/35 hover:border-indigo-400/60'">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="text-2xl shrink-0">📥</span>
+            <div class="min-w-0">
+              <div class="text-xs font-bold text-white">{{ $t('直接將「整個課程資料夾」或「多個 PPT / PDF 檔案」拖曳到此處即可自動上傳與秒建索引') }}</div>
+              <div class="text-[11px] text-slate-400">
+                {{ $t('拖入資料夾會自動以資料夾名稱作為科目分類並保留巢狀子目錄（支援 .pptx / .pdf / .docx / .md / .txt / .ipynb）') }}
+              </div>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <input v-model="uploadCourse" list="course-name-list" :placeholder="$t('指定科目名稱（留空自動用資料夾名）')"
+              class="w-52 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
             <datalist id="course-name-list">
               <option v-for="c in (overview.courses || [])" :key="c.name" :value="c.name" />
             </datalist>
-          </label>
-          <label class="space-y-1 sm:col-span-2">
-            <span class="text-slate-400">{{ $t('選擇講義檔案（可複選 .pptx / .pdf / .docx / .md / .txt / .ipynb）') }}</span>
-            <input ref="fileInput" type="file" multiple accept=".pptx,.pdf,.docx,.md,.txt,.csv,.py,.ipynb" @change="onFilesPicked"
-              class="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-1.5 text-slate-200 file:mr-3 file:px-3 file:py-1 file:rounded file:border-0 file:bg-indigo-600 file:text-white file:text-xs" />
-          </label>
+            <input ref="fileInput" type="file" multiple accept=".pptx,.pdf,.docx,.md,.txt,.csv,.py,.ipynb" @change="onFilesPicked" class="hidden" />
+            <input ref="folderInput" type="file" webkitdirectory directory multiple @change="onFolderPicked" class="hidden" />
+            <button @click="fileInput?.click()" :disabled="uploading"
+              class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-xs font-semibold">
+              {{ $t('📄 選擇檔案') }}
+            </button>
+            <button @click="folderInput?.click()" :disabled="uploading"
+              class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold">
+              {{ $t('📂 選擇資料夾') }}
+            </button>
+          </div>
         </div>
-        <div class="flex items-center justify-between text-xs">
-          <span class="text-slate-400">
-            {{ pendingFiles.length ? $t('已選 {n} 個檔案準備上傳並自動建立全文索引', { n: pendingFiles.length }) : $t('也支援直接從 nas.nono.me.uk 將整包課程資料夾拖進 Courses 共享資料夾！') }}
-          </span>
-          <button @click="doUpload" :disabled="uploading || !pendingFiles.length"
-            class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-bold">
-            {{ uploading ? $t('上傳解析中 ({cur}/{tot})...', { cur: uploadProgress.cur, tot: uploadProgress.tot }) : $t('開始上傳並秒建索引') }}
-          </button>
+
+        <!-- 上傳進度條與預估時間 -->
+        <div v-if="uploading" class="p-3 rounded-xl bg-slate-900/90 border border-indigo-500/40 space-y-2 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <span class="font-mono text-indigo-200 truncate">
+              {{ $t('正在上傳並索引 ({cur}/{tot})：{name}', { cur: uploadProgress.cur, tot: uploadProgress.tot, name: uploadProgress.currentName }) }}
+            </span>
+            <div class="flex items-center gap-3 shrink-0 font-mono text-[11px]">
+              <span class="text-sky-300">{{ uploadProgress.pct }}%</span>
+              <span class="text-amber-300">{{ $t('預估剩餘：{eta}', { eta: uploadProgress.etaLabel }) }}</span>
+              <button @click="cancelUpload" class="px-2 py-0.5 rounded bg-rose-600/30 hover:bg-rose-600/50 text-rose-200">
+                {{ $t('取消') }}
+              </button>
+            </div>
+          </div>
+          <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+            <div class="h-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-200" :style="{ width: uploadProgress.pct + '%' }"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -306,18 +342,23 @@
 import { ref, reactive, computed, onMounted, nextTick } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
+import { collectDroppedEntries, collectInputEntries, formatDuration } from '../utils/dropUpload'
 
 const { t } = useI18n()
 const emit = defineEmits(['toast'])
 
+const SUPPORTED_EXTS = new Set(['.pptx', '.pdf', '.docx', '.md', '.txt', '.csv', '.py', '.ipynb'])
+
 const overview = ref({ courses: [], docs: [] })
 const syncing = ref(false)
-const showUpload = ref(false)
 const uploadCourse = ref('')
-const pendingFiles = ref([])
 const uploading = ref(false)
-const uploadProgress = reactive({ cur: 0, tot: 0 })
+const uploadCancelled = ref(false)
+const isDragging = ref(false)
+let dragDepth = 0
+const uploadProgress = reactive({ cur: 0, tot: 0, pct: 0, currentName: '', etaLabel: '--' })
 const fileInput = ref(null)
+const folderInput = ref(null)
 
 const searchQuery = ref('')
 const filterCourse = ref('')
@@ -371,38 +412,138 @@ async function syncCourses() {
   }
 }
 
-function onFilesPicked(ev) {
-  pendingFiles.value = Array.from(ev.target.files || [])
+function filterLectureEntries(entries) {
+  const valid = []
+  let skipped = 0
+  for (const item of entries) {
+    const name = (item.file?.name || '').trim()
+    if (!name || name.startsWith('.') || name.startsWith('~$')) {
+      skipped += 1
+      continue
+    }
+    const dot = name.lastIndexOf('.')
+    const ext = dot >= 0 ? name.slice(dot).toLowerCase() : ''
+    if (!SUPPORTED_EXTS.has(ext)) {
+      skipped += 1
+      continue
+    }
+    valid.push(item)
+  }
+  return { valid, skipped }
 }
 
-async function doUpload() {
-  if (!pendingFiles.value.length) return
+function onDragEnter() {
+  dragDepth += 1
+  isDragging.value = true
+}
+
+function onDragOver() {
+  isDragging.value = true
+}
+
+function onDragLeave() {
+  dragDepth = Math.max(0, dragDepth - 1)
+  if (dragDepth === 0) isDragging.value = false
+}
+
+async function onDropFiles(ev) {
+  dragDepth = 0
+  isDragging.value = false
+  if (uploading.value) return
+  const entries = await collectDroppedEntries(ev.dataTransfer)
+  await uploadCourseEntries(entries)
+}
+
+async function onFilesPicked(ev) {
+  const entries = collectInputEntries(ev.target.files)
+  if (fileInput.value) fileInput.value.value = ''
+  await uploadCourseEntries(entries)
+}
+
+async function onFolderPicked(ev) {
+  const entries = collectInputEntries(ev.target.files)
+  if (folderInput.value) folderInput.value.value = ''
+  await uploadCourseEntries(entries)
+}
+
+function cancelUpload() {
+  uploadCancelled.value = true
+}
+
+async function uploadCourseEntries(rawEntries) {
+  const { valid, skipped } = filterLectureEntries(rawEntries || [])
+  if (!valid.length) {
+    emit('toast', t('未偵測到支援的講義格式（支援 .pptx / .pdf / .docx / .md / .txt / .ipynb）'), 'error')
+    return
+  }
   uploading.value = true
+  uploadCancelled.value = false
   uploadProgress.cur = 0
-  uploadProgress.tot = pendingFiles.value.length
+  uploadProgress.tot = valid.length
+  uploadProgress.pct = 0
+  uploadProgress.etaLabel = '--'
+  const totalBytes = valid.reduce((acc, it) => acc + (it.file?.size || 0), 0)
+  let doneBytes = 0
+  const startTs = performance.now()
   let okCount = 0
+  let failCount = 0
+
   try {
-    for (const f of pendingFiles.value) {
+    for (const item of valid) {
+      if (uploadCancelled.value) break
       uploadProgress.cur += 1
-      const fd = new FormData()
-      fd.append('course_name', uploadCourse.value.trim() || '未分類課程')
-      fd.append('file', f)
-      const resp = await fetch('/api/v80/courses/upload', { method: 'POST', body: fd, credentials: 'same-origin' })
-      if (!resp.ok) {
-        const err = await resp.json().catch(() => ({}))
-        throw new Error(err.detail || `Upload failed (${resp.status})`)
+      const relParts = (item.relPath || item.file.name).replace(/\\/g, '/').split('/').filter(Boolean)
+      let courseName = uploadCourse.value.trim()
+      let subPath = ''
+      if (relParts.length >= 2) {
+        if (!courseName) courseName = relParts[0]
+        if (relParts.length > 2) subPath = relParts.slice(1, -1).join('/')
+      } else if (!courseName) {
+        courseName = '未分類課程'
       }
-      okCount += 1
+      uploadProgress.currentName = item.relPath || item.file.name
+
+      const fd = new FormData()
+      fd.append('course_name', courseName)
+      fd.append('rel_subpath', subPath)
+      fd.append('file', item.file)
+
+      try {
+        const resp = await fetch('/api/v80/courses/upload', { method: 'POST', body: fd, credentials: 'same-origin' })
+        if (!resp.ok) {
+          failCount += 1
+        } else {
+          okCount += 1
+        }
+      } catch {
+        failCount += 1
+      }
+
+      doneBytes += item.file?.size || 0
+      const elapsed = Math.max(0.2, (performance.now() - startTs) / 1000)
+      const frac = totalBytes > 0 ? doneBytes / totalBytes : uploadProgress.cur / uploadProgress.tot
+      uploadProgress.pct = Math.min(100, Math.round(frac * 100))
+      if (frac > 0.02 && uploadProgress.cur < uploadProgress.tot) {
+        const remSecs = (elapsed / frac) * (1 - frac)
+        uploadProgress.etaLabel = formatDuration(remSecs)
+      } else {
+        uploadProgress.etaLabel = '0s'
+      }
     }
-    emit('toast', t('已成功上傳並完成 {n} 份講義全文索引！', { n: okCount }))
-    pendingFiles.value = []
-    if (fileInput.value) fileInput.value.value = ''
-    showUpload.value = false
+
+    if (uploadCancelled.value) {
+      emit('toast', t('已取消上傳（已完成 {ok} 份講義索引）', { ok: okCount }))
+    } else if (failCount > 0) {
+      emit('toast', t('上傳完成：成功 {ok} 份、失敗 {fail} 份', { ok: okCount, fail: failCount }), 'error')
+    } else if (skipped > 0) {
+      emit('toast', t('已成功上傳並完成 {n} 份講義索引（自動略過 {skip} 個非講義檔案）', { n: okCount, skip: skipped }))
+    } else {
+      emit('toast', t('已成功上傳並完成 {n} 份講義全文索引！', { n: okCount }))
+    }
     await loadOverview()
-  } catch (e) {
-    emit('toast', e.message, 'error')
   } finally {
     uploading.value = false
+    uploadCancelled.value = false
   }
 }
 
