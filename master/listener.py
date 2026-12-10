@@ -24,6 +24,7 @@ from services.energy_analytics import EnergyAnalyticsService
 from services.alert_service import AlertService
 from services.v80_infra_service import V80InfraService
 from services.course_hub_service import CourseHubService
+from services.v80_netsec_service import V80NetSecService
 from services.ota_manager import OTAManager
 from services.quant_engine import QuantTradingEngine
 from services.dev_studio import DevStudioService
@@ -102,6 +103,7 @@ class RackListener:
         )
         self.dev_studio = DevStudioService(self.db, alert_service=self.alerts, compute_queue=self.compute_queue)
         self.firewall = FirewallService(self.db, alert_service=self.alerts)
+        self.v80_netsec = V80NetSecService(self.db, firewall_service=self.firewall, alert_service=self.alerts)
         self.news = NewsService(self.db, alert_service=self.alerts, compute_queue=self.compute_queue)
         self.workloads = ClusterWorkloadTracker(
             ai_marketplace=self.ai_marketplace,
@@ -258,6 +260,10 @@ class RackListener:
                     self.v80_infra.evaluate_thermal_guard(snapshot)
                 except Exception as te:
                     logger.debug(f"主動溫控巡檢略過: {te}")
+                try:
+                    self.v80_netsec.maybe_run_hourly()
+                except Exception as se:
+                    logger.debug(f"ISP 排程測速略過: {se}")
             except Exception as e:
                 logger.error(f"監聽採集輪詢異常: {e}")
             await asyncio.sleep(interval)

@@ -17,6 +17,8 @@
       </div>
     </section>
 
+    <V80OpsWidgetsCard mode="apps" @toast="(m, tp) => $emit('toast', m, tp)" />
+
     <div v-if="loading && !(fleet.containers || []).length" class="rm-card p-12 text-center text-xs rm-text-muted">
       {{ $t('正在透過加密 SSH 掃描各節點 Docker 容器...') }}
     </div>
@@ -106,6 +108,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
+import V80OpsWidgetsCard from '../components/V80OpsWidgetsCard.vue'
 
 const { t } = useI18n()
 const emit = defineEmits(['toast'])

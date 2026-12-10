@@ -47,6 +47,7 @@ PUBLIC_API_PATHS = {
     "/api/legal/status",
     "/api/auth/login",
     "/api/auth/logout",
+    "/api/v80/honeypot/report",
 }
 
 

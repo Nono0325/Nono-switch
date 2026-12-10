@@ -1,5 +1,6 @@
 # ==============================================================================
-#  Rack Master v8.0 - 統一擴充路由 (Sprint 1: #4/#5/#9, 後續擴充 #31/#13/#14/#15/#23/#26/#29)
+#  Rack Master v8.0 - 統一擴充路由
+#  Sprint 1 (#4/#5/#9) · Sprint 2 (#31 課程講義秒查) · Sprint 3/4 (#13/#14/#15/#23/#26/#29)
 # ==============================================================================
 
 import asyncio
@@ -10,6 +11,17 @@ from fastapi.responses import Response
 
 def create_v80_router(listener, extract_client_ip) -> APIRouter:
     router = APIRouter()
+
+    def _audit(action: str, target: str, detail: str, request: Request = None):
+        try:
+            a2 = getattr(listener, "audit_2fa", None)
+            if a2 is not None:
+                user = getattr(request.state, "user", None) if request is not None else None
+                actor = (user or {}).get("username", "admin")
+                ip = extract_client_ip(request) if request is not None else ""
+                a2.record(action=action, actor=actor, ip=ip, target=target, detail=detail)
+        except Exception:
+            pass
 
     # ------------------------------------------------------------------
     #  #4 AdGuard Home 全屋去廣告 DNS ＋ HA Cloudflare Tunnel
@@ -28,13 +40,7 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
             res = await loop.run_in_executor(
                 None, listener.v80_infra.set_adguard_protection, enabled, pause_minutes
             )
-            listener.db.log_audit(
-                "admin",
-                "adguard_protection",
-                "adguard",
-                f"enabled={enabled}, pause_min={pause_minutes}",
-                extract_client_ip(request),
-            )
+            _audit("adguard_protection", "adguard", f"enabled={enabled}, pause_min={pause_minutes}", request)
             return res
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"AdGuard 切換失敗: {e}")
@@ -47,7 +53,7 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
                 payload.get("username", "Nono"),
                 payload.get("password"),
             )
-            listener.db.log_audit("admin", "adguard_config", "adguard", res["url"], extract_client_ip(request))
+            _audit("adguard_config", "adguard", res["url"], request)
             return res
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
@@ -71,7 +77,7 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
         if scope not in ("all", "fast"):
             scope = "all"
         res = listener.v80_infra.trigger_snapshot(scope=scope)
-        listener.db.log_audit("admin", "restic_snapshot_run", "agx_restic", f"scope={scope}", extract_client_ip(request))
+        _audit("restic_snapshot_run", "agx_restic", f"scope={scope}", request)
         return res
 
     @router.get("/api/v80/snapshots/{snap_id}/files")
@@ -90,7 +96,7 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
         loop = asyncio.get_running_loop()
         try:
             res = await loop.run_in_executor(None, listener.v80_infra.restore_snapshot_item, snap_id, target_path)
-            listener.db.log_audit("admin", "restic_restore", snap_id, target_path, extract_client_ip(request))
+            _audit("restic_restore", snap_id, target_path, request)
             return res
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
@@ -104,7 +110,7 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
     @router.post("/api/v80/r2/config")
     def save_r2_config(payload: dict, request: Request):
         res = listener.v80_infra.save_r2_settings(payload)
-        listener.db.log_audit("admin", "r2_config_save", res.get("bucket", "r2"), f"enabled={res.get('enabled')}", extract_client_ip(request))
+        _audit("r2_config_save", res.get("bucket", "r2"), f"enabled={res.get('enabled')}", request)
         return res
 
     @router.post("/api/v80/r2/upload-now")
@@ -112,7 +118,7 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
         loop = asyncio.get_running_loop()
         try:
             res = await loop.run_in_executor(None, listener.v80_infra.upload_db_to_r2)
-            listener.db.log_audit("admin", "r2_upload_now", "r2", res.get("object_key", ""), extract_client_ip(request))
+            _audit("r2_upload_now", "r2", res.get("object_key", ""), request)
             return res
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
@@ -132,7 +138,7 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
     def save_thermal_config(payload: dict, request: Request):
         try:
             cfg = listener.v80_infra.save_thermal_config(payload)
-            listener.db.log_audit("admin", "thermal_config_save", "agx_thermal", str(cfg), extract_client_ip(request))
+            _audit("thermal_config_save", "agx_thermal", str(cfg), request)
             return {"status": "saved", "config": cfg}
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
@@ -146,7 +152,7 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
             res = await loop.run_in_executor(
                 None, listener.v80_infra.set_agx_nvp_mode, int(payload["mode_id"]), "機櫃網頁手動切換"
             )
-            listener.db.log_audit("admin", "agx_nvpmodel", "jetson_agx", f"mode={payload['mode_id']}", extract_client_ip(request))
+            _audit("agx_nvpmodel", "jetson_agx", f"mode={payload['mode_id']}", request)
             return res
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
@@ -175,7 +181,7 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
         loop = asyncio.get_running_loop()
         try:
             res = await loop.run_in_executor(None, listener.courses.sync_courses_from_agx)
-            listener.db.log_audit("admin", "courses_sync", "agx_courses", f"indexed={res.get('indexed', 0)}", extract_client_ip(request))
+            _audit("courses_sync", "agx_courses", f"indexed={res.get('indexed', 0)}", request)
             return res
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"掃描課程庫失敗: {e}")
@@ -192,7 +198,7 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
             res = await loop.run_in_executor(
                 None, listener.courses.upload_course_file, course_name, file.filename or "lecture.pdf", raw
             )
-            listener.db.log_audit("admin", "courses_upload", res["rel_path"], f"pages={res['page_count']}", extract_client_ip(request))
+            _audit("courses_upload", res["rel_path"], f"pages={res['page_count']}", request)
             return res
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
@@ -247,8 +253,7 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
         loop = asyncio.get_running_loop()
         try:
             res = await loop.run_in_executor(None, listener.courses.delete_doc, doc_id, delete_file)
-            if request:
-                listener.db.log_audit("admin", "courses_delete", doc_id, f"delete_file={delete_file}", extract_client_ip(request))
+            _audit("courses_delete", doc_id, f"delete_file={delete_file}", request)
             return res
         except FileNotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e))
@@ -276,5 +281,49 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"AI 跨講義問答失敗: {e}")
+
+    # ------------------------------------------------------------------
+    #  #15 Canary 內網蜜罐偵測 · #14 ISP 寬頻測速 · #13/#23/#26/#29 Kali 套件
+    # ------------------------------------------------------------------
+    @router.post("/api/v80/honeypot/report")
+    def report_honeypot_hit(payload: dict, request: Request):
+        token = request.headers.get("X-Canary-Token", "")
+        if not listener.v80_netsec.verify_canary_token(token):
+            raise HTTPException(status_code=403, detail="Invalid X-Canary-Token")
+        try:
+            return listener.v80_netsec.record_honeypot_hit(payload)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.get("/api/v80/honeypot/overview")
+    def get_honeypot_overview(limit: int = Query(30, ge=5, le=100)):
+        return listener.v80_netsec.get_honeypot_overview(limit=limit)
+
+    @router.post("/api/v80/honeypot/settings")
+    def save_honeypot_settings(payload: dict, request: Request):
+        if "canary_token" in payload and payload["canary_token"]:
+            listener.v80_netsec.set_canary_token(str(payload["canary_token"]))
+        res = listener.v80_netsec.save_honeypot_settings(bool(payload.get("auto_block", False)))
+        _audit("honeypot_settings", "canary", f"auto_block={res['auto_block']}", request)
+        return res
+
+    @router.get("/api/v80/speedtest/overview")
+    def get_speedtest_overview(days: int = Query(7, ge=1, le=60)):
+        return listener.v80_netsec.get_speedtest_overview(days=days)
+
+    @router.post("/api/v80/speedtest/run")
+    async def run_speedtest_now(request: Request):
+        loop = asyncio.get_running_loop()
+        try:
+            res = await loop.run_in_executor(None, listener.v80_netsec.run_speedtest_now)
+            _audit("isp_speedtest", "isp", f"dl={res.get('download_mbps')}Mbps ul={res.get('upload_mbps')}Mbps", request)
+            return res
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"測速失敗: {e}")
+
+    @router.get("/api/v80/kali-apps/overview")
+    async def get_kali_apps_overview(force: bool = Query(False)):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, listener.v80_netsec.get_kali_apps_overview, force)
 
     return router
