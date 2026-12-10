@@ -23,6 +23,7 @@ from services.ai_marketplace import AIMarketplaceService
 from services.energy_analytics import EnergyAnalyticsService
 from services.alert_service import AlertService
 from services.v80_infra_service import V80InfraService
+from services.course_hub_service import CourseHubService
 from services.ota_manager import OTAManager
 from services.quant_engine import QuantTradingEngine
 from services.dev_studio import DevStudioService
@@ -89,6 +90,7 @@ class RackListener:
         self.energy = EnergyAnalyticsService(self.db)
         self.alerts = AlertService(self.db, ha_service=self.ha)
         self.v80_infra = V80InfraService(self.db, ha_service=self.ha, alert_service=self.alerts)
+        self.courses = CourseHubService(self.db, compute_pool=getattr(self, "compute_pool", None))
         self.ota = OTAManager(self.db, repo_root=REPO_ROOT)
         self.compute_queue = XavierComputeQueue(node_id="jetson_agx")
         self.quant = QuantTradingEngine(

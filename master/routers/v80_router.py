@@ -3,7 +3,8 @@
 # ==============================================================================
 
 import asyncio
-from fastapi import APIRouter, HTTPException, Query, Request
+import urllib.parse
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 
 
@@ -161,5 +162,119 @@ def create_v80_router(listener, extract_client_ip) -> APIRouter:
             media_type="text/csv; charset=utf-8",
             headers={"Content-Disposition": 'attachment; filename="rack_energy_report.csv"'},
         )
+
+    # ------------------------------------------------------------------
+    #  #31 🎓 課程 PPT / PDF / 講義智慧整理與全文＋AI 秒查中樞
+    # ------------------------------------------------------------------
+    @router.get("/api/v80/courses/overview")
+    def get_courses_overview():
+        return listener.courses.get_overview()
+
+    @router.post("/api/v80/courses/sync")
+    async def sync_courses(request: Request):
+        loop = asyncio.get_running_loop()
+        try:
+            res = await loop.run_in_executor(None, listener.courses.sync_courses_from_agx)
+            listener.db.log_audit("admin", "courses_sync", "agx_courses", f"indexed={res.get('indexed', 0)}", extract_client_ip(request))
+            return res
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"掃描課程庫失敗: {e}")
+
+    @router.post("/api/v80/courses/upload")
+    async def upload_course_file(
+        request: Request,
+        file: UploadFile = File(...),
+        course_name: str = Form("未分類課程"),
+    ):
+        raw = await file.read()
+        loop = asyncio.get_running_loop()
+        try:
+            res = await loop.run_in_executor(
+                None, listener.courses.upload_course_file, course_name, file.filename or "lecture.pdf", raw
+            )
+            listener.db.log_audit("admin", "courses_upload", res["rel_path"], f"pages={res['page_count']}", extract_client_ip(request))
+            return res
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"上傳課程檔案失敗: {e}")
+
+    @router.get("/api/v80/courses/search")
+    def search_courses(
+        q: str = Query(""),
+        course: str = Query(""),
+        ext: str = Query(""),
+        limit: int = Query(40, ge=1, le=100),
+    ):
+        return listener.courses.search_pages(q, course_name=course, ext=ext, limit=limit)
+
+    @router.get("/api/v80/courses/docs/{doc_id}")
+    def get_course_doc(doc_id: str):
+        try:
+            return listener.courses.get_doc_detail(doc_id)
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+
+    @router.get("/api/v80/courses/docs/{doc_id}/download")
+    async def download_course_doc(doc_id: str):
+        loop = asyncio.get_running_loop()
+        try:
+            filename, raw = await loop.run_in_executor(None, listener.courses.read_doc_file, doc_id)
+            quoted = urllib.parse.quote(filename)
+            return Response(
+                content=raw,
+                media_type="application/octet-stream",
+                headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quoted}"},
+            )
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @router.post("/api/v80/courses/docs/{doc_id}/meta")
+    def update_course_doc_meta(doc_id: str, payload: dict):
+        try:
+            return listener.courses.update_doc_meta(
+                doc_id,
+                course_name=payload.get("course_name"),
+                tags=payload.get("tags"),
+            )
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+
+    @router.delete("/api/v80/courses/docs/{doc_id}")
+    async def delete_course_doc(doc_id: str, delete_file: bool = Query(False), request: Request = None):
+        loop = asyncio.get_running_loop()
+        try:
+            res = await loop.run_in_executor(None, listener.courses.delete_doc, doc_id, delete_file)
+            if request:
+                listener.db.log_audit("admin", "courses_delete", doc_id, f"delete_file={delete_file}", extract_client_ip(request))
+            return res
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+
+    @router.post("/api/v80/courses/docs/{doc_id}/ai-summarize")
+    async def ai_summarize_course_doc(doc_id: str, payload: dict = None):
+        model = str((payload or {}).get("model") or "")
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.courses.ai_summarize_doc, doc_id, model)
+        except (FileNotFoundError, ValueError) as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"AI 整理失敗: {e}")
+
+    @router.post("/api/v80/courses/ai-ask")
+    async def ai_ask_courses(payload: dict):
+        question = str(payload.get("question") or "").strip()
+        course_name = str(payload.get("course_name") or "").strip()
+        model = str(payload.get("model") or "").strip()
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.courses.ai_ask_courses, question, course_name, model)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"AI 跨講義問答失敗: {e}")
 
     return router

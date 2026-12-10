@@ -209,6 +209,10 @@
           @toast="showToast"
         />
 
+        <CourseHubView v-else-if="currentTab === 'courses'"
+          @toast="showToast"
+        />
+
         <IntegrationsView v-else-if="['nas', 'ha'].includes(currentTab)"
           :mode="currentTab"
           :nas-overview="snapshot.nas_overview"
@@ -312,6 +316,7 @@ const TAB_LOADERS = {
   netsec: () => import('./views/FirewallView.vue'),
   docker: () => import('./views/DockerFleetView.vue'),
   news: () => import('./views/NewsCenterView.vue'),
+  courses: () => import('./views/CourseHubView.vue'),
   nas: () => import('./views/IntegrationsView.vue'),
   ha: () => import('./views/IntegrationsView.vue'),
   settings: () => import('./views/SettingsOtaView.vue'),
@@ -339,6 +344,7 @@ const EnergyAlertsView = defineAsyncComponent(TAB_LOADERS.energy)
 const FirewallView = defineAsyncComponent(TAB_LOADERS.netsec)
 const DockerFleetView = defineAsyncComponent(TAB_LOADERS.docker)
 const NewsCenterView = defineAsyncComponent(TAB_LOADERS.news)
+const CourseHubView = defineAsyncComponent(TAB_LOADERS.courses)
 const IntegrationsView = defineAsyncComponent(TAB_LOADERS.nas)
 const SettingsOtaView = defineAsyncComponent(TAB_LOADERS.settings)
 const EmbeddedWorkspaceView = defineAsyncComponent(TAB_LOADERS.openwebui)
@@ -465,6 +471,7 @@ const DOMAIN_SUBTABS = {
     { id: 'openclaw', label: 'OpenClaw 代理' },
     { id: 'devstudio', label: 'AI 開發工廠' },
     { id: 'ai', label: '邊緣 AI 市集' },
+    { id: 'courses', label: '🎓 課程講義秒查' },
     { id: 'news', label: '每日國際新聞' }
   ],
   finance: [{ id: 'quant', label: 'OKX 量化模擬' }],
@@ -486,6 +493,7 @@ const TAB_TO_DOMAIN = {
   openclaw: 'workspace',
   devstudio: 'workspace',
   ai: 'workspace',
+  courses: 'workspace',
   news: 'workspace',
   quant: 'finance',
   netsec: 'infrastructure',
