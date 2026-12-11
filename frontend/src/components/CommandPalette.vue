@@ -69,6 +69,7 @@ const allItems = computed(() => {
     { id: 'nav_ha', group: t('智慧家庭'), title: t('Home Assistant × Google Home Matter'), subtitle: t('Matter Bridge 配對碼與智慧開關聯動'), action: () => emit('navigate', 'ha') },
     { id: 'nav_quant', group: t('金融'), title: t('OKX 量化模擬與硬風控'), subtitle: t('模擬盤淨值、機構級 Sharpe/Sortino 指標與影子擂台'), action: () => emit('navigate', 'quant') },
     { id: 'nav_news', group: t('資訊'), title: t('每日國際新聞情報中心'), subtitle: t('免費國際 RSS 聚合與 08:00 繁中 AI 晨報'), action: () => emit('navigate', 'news') },
+    { id: 'nav_github_trending', group: t('資訊'), title: t('🐙 GitHub 本週熱門專案雷達'), subtitle: t('追蹤本週／今日／本月開源爆紅專案、README 預覽與 AGX AI 繁中速讀'), action: () => emit('navigate', 'github_trending') },
     { id: 'nav_privacy_ai', group: t('系統與研究'), title: t('🧪 隱私 AI 實驗室'), subtitle: t('去中心化隱私遮罩與雙層 LDP 推演台'), action: () => emit('navigate', 'privacy_ai') },
     { id: 'nav_settings', group: t('系統'), title: t('系統設定、加密災難備份與 OTA'), subtitle: t('Xavier NVMe 自動備份、版本管理與授權'), action: () => emit('navigate', 'settings') },
     { id: 'ext_nas', group: t('外網服務'), title: 'Cloud NAS (nas.nono.me.uk) ↗', subtitle: t('開啟獨立親友雲端硬碟與課程檔案庫'), action: () => window.open('https://nas.nono.me.uk', '_blank') },

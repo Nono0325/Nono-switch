@@ -273,6 +273,10 @@
           @toast="showToast"
         />
 
+        <GitHubTrendingView v-else-if="currentTab === 'github_trending'"
+          @toast="showToast"
+        />
+
         <CourseHubView v-else-if="currentTab === 'courses'"
           @toast="showToast"
         />
@@ -382,6 +386,7 @@ const TAB_LOADERS = {
   netsec: () => import('./views/FirewallView.vue'),
   docker: () => import('./views/DockerFleetView.vue'),
   news: () => import('./views/NewsCenterView.vue'),
+  github_trending: () => import('./views/GitHubTrendingView.vue'),
   courses: () => import('./views/CourseHubView.vue'),
   nas: () => import('./views/IntegrationsView.vue'),
   ha: () => import('./views/IntegrationsView.vue'),
@@ -406,6 +411,7 @@ const EnergyAlertsView = defineAsyncComponent(TAB_LOADERS.energy)
 const FirewallView = defineAsyncComponent(TAB_LOADERS.netsec)
 const DockerFleetView = defineAsyncComponent(TAB_LOADERS.docker)
 const NewsCenterView = defineAsyncComponent(TAB_LOADERS.news)
+const GitHubTrendingView = defineAsyncComponent(TAB_LOADERS.github_trending)
 const CourseHubView = defineAsyncComponent(TAB_LOADERS.courses)
 const IntegrationsView = defineAsyncComponent(TAB_LOADERS.nas)
 const SettingsOtaView = defineAsyncComponent(TAB_LOADERS.settings)
@@ -594,7 +600,8 @@ const navGroups = computed(() => {
       label: t('金融與資訊'),
       items: [
         { id: 'quant', icon: '📈', label: t('OKX 量化模擬'), dot: ksActive ? 'bg-rose-500 led-pulse' : 'bg-emerald-500' },
-        { id: 'news', icon: '📰', label: t('每日國際新聞') }
+        { id: 'news', icon: '📰', label: t('每日國際新聞') },
+        { id: 'github_trending', icon: '🐙', label: t('GitHub 熱門專案') }
       ]
     },
     {

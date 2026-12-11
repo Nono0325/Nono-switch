@@ -31,6 +31,7 @@ from services.dev_studio import DevStudioService
 from services.creative_studio import CreativeStudioService
 from services.firewall_service import FirewallService
 from services.news_service import NewsService
+from services.github_trending_service import GithubTrendingService
 from services.compute_queue import XavierComputeQueue
 from services.workload_tracker import ClusterWorkloadTracker
 from services.telemetry_history import TelemetryHistoryService
@@ -132,6 +133,12 @@ class RackListener:
         self.creative_studio = CreativeStudioService(self.db, listener=self)
         self.nas_portal = NasPortalService(self.db, listener=self)
         self.model_hub = ModelHubService(self.db, self)
+        self.github_trending = GithubTrendingService(
+            self.db,
+            compute_pool=self.compute_pool,
+            compute_queue=self.compute_queue,
+            alert_service=self.alerts,
+        )
 
         self._running = False
         self._tasks = []
@@ -247,6 +254,10 @@ class RackListener:
                 self._latest_snapshot = snapshot
                 await self.night_mode.check_schedule(snapshot.get("nodes"))
                 await self.news.check_schedule()
+                try:
+                    await self.github_trending.check_schedule()
+                except Exception as ghe:
+                    logger.debug(f"GitHub Trending 排程略過: {ghe}")
                 self.energy.maybe_record_sample(snapshot)
                 self.telemetry_history.maybe_record_snapshot(snapshot.get("nodes"))
                 await self.uptime.maybe_check_all(snapshot.get("nodes"))
