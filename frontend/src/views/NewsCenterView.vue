@@ -23,10 +23,67 @@
             class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-xs font-bold shadow transition">
             {{ briefBusy ? $t('⏳ AI 整理晨報中...') : $t('🤖 立即生成 AI 繁中晨報') }}
           </button>
+          <button @click="showCustomNeeds = !showCustomNeeds"
+            class="px-3 py-2 rounded-xl bg-indigo-950/80 hover:bg-indigo-900/70 border border-indigo-500/40 text-indigo-200 text-xs font-semibold transition">
+            {{ $t('🎯 自訂新聞需求') }} {{ showCustomNeeds ? '▲' : '▼' }}
+          </button>
           <button @click="showSources = !showSources"
             class="px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-xs font-semibold transition">
             {{ $t('📡 來源與排程') }} {{ showSources ? '▲' : '▼' }}
           </button>
+        </div>
+      </div>
+
+      <!-- 🎯 個人化新聞需求與關鍵字追蹤設定 -->
+      <div v-if="showCustomNeeds" class="bg-slate-950/85 border border-indigo-500/35 rounded-xl p-4 space-y-3.5 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-800">
+          <div>
+            <div class="font-bold text-indigo-300">{{ $t('🎯 個人新聞需求與自訂 AI 晨報指令') }}</div>
+            <div class="text-[11px] text-slate-400">{{ $t('設定您想追蹤的主題關鍵字、排除雜訊與專屬晨報撰寫要求，AI 會自動優先剖析符合需求的頭條') }}</div>
+          </div>
+          <button @click="saveSettings" :disabled="busy" class="px-3.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold">
+            {{ $t('💾 儲存我的需求') }}
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <label class="space-y-1">
+            <span class="block text-[11px] text-slate-300 font-semibold">{{ $t('⭐ 特別關注關鍵字（逗號分隔，命中文章自動高亮）') }}</span>
+            <input v-model="sched.focus_keywords" type="text"
+              :placeholder="$t('例如：AI 晶片, 台積電, NVIDIA, 資安漏洞, Bitcoin')"
+              class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 outline-none focus:border-indigo-400" />
+          </label>
+          <label class="space-y-1">
+            <span class="block text-[11px] text-slate-300 font-semibold">{{ $t('🚫 自動排除關鍵字（逗號分隔，隱藏雜訊）') }}</span>
+            <input v-model="sched.exclude_keywords" type="text"
+              :placeholder="$t('例如：娛樂, 八卦, 體育, 影劇')"
+              class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 outline-none focus:border-rose-400" />
+          </label>
+        </div>
+
+        <label class="block space-y-1">
+          <span class="block text-[11px] text-slate-300 font-semibold">{{ $t('🤖 自訂 AI 晨報撰寫需求（選填）') }}</span>
+          <textarea v-model="sched.custom_prompt" rows="2"
+            :placeholder="$t('例如：請重點分析對台灣半導體供應鏈與開源 AI 生態的影響，每點加上 1 句實務觀察，總字數 400 字以內...')"
+            class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 outline-none focus:border-indigo-400 resize-y"></textarea>
+        </label>
+
+        <!-- 一鍵加入關鍵字專屬新聞源 (Google News 免費 RSS) -->
+        <div class="pt-2 border-t border-slate-800 space-y-1.5">
+          <div class="text-[11px] font-semibold text-emerald-300">{{ $t('🔍 一鍵新增關鍵字即時追蹤新聞源（免 API Key）') }}</div>
+          <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+            <input v-model="kwSrc.keyword" @keyup.enter="addKeywordSource" type="text"
+              :placeholder="$t('輸入想追蹤的主題（如：台積電、OpenAI）')"
+              class="sm:col-span-2 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-100 outline-none" />
+            <select v-model="kwSrc.lang" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-slate-200 outline-none">
+              <option value="zh-TW">{{ $t('🇹🇼 繁體中文新聞') }}</option>
+              <option value="en">{{ $t('🌐 英文國際新聞') }}</option>
+            </select>
+            <button @click="addKeywordSource" :disabled="busy || !kwSrc.keyword.trim()"
+              class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-semibold">
+              {{ $t('+ 建立並同步追蹤') }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -38,10 +95,7 @@
               <span>{{ $t('⏰ 每日自動生成國際晨報並推播') }}</span>
             </label>
             <input v-model="sched.daily_briefing_time" type="time" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 font-mono" />
-            <select v-model="sched.briefing_model" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-slate-200 font-mono">
-              <option value="qwen2.5:1.5b">{{ $t('Qwen2.5 1.5B (極速)') }}</option>
-              <option value="qwen2.5:7b">{{ $t('Qwen2.5 7B (精翻)') }}</option>
-            </select>
+            <LocalModelSelect v-model="sched.briefing_model" />
           </div>
           <button @click="saveSettings" :disabled="busy" class="px-3.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold">
             {{ $t('💾 儲存晨報排程') }}
@@ -128,9 +182,13 @@
         class="bg-rack-panel border border-rack-border hover:border-sky-500/40 rounded-2xl p-4 flex flex-col justify-between gap-3 transition">
         <div class="space-y-2">
           <div class="flex items-center justify-between gap-2 text-[11px]">
-            <div class="flex items-center gap-1.5 min-w-0">
+            <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
               <span class="px-2 py-0.5 rounded font-semibold shrink-0" :class="catBadgeClass(a.category)">
                 {{ catLabel(a.category) }}
+              </span>
+              <span v-if="a.matched_focus && a.matched_focus.length"
+                class="px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 font-semibold shrink-0">
+                🎯 {{ a.matched_focus[0] }}
               </span>
               <span class="text-slate-400 truncate font-mono">{{ a.source_name }}</span>
             </div>
@@ -180,6 +238,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
+import LocalModelSelect from '../components/LocalModelSelect.vue'
 
 const { t, locale } = useI18n()
 const emit = defineEmits(['toast', 'navigate'])
@@ -188,6 +247,7 @@ const overview = ref({})
 const activeCat = ref('all')
 const searchQuery = ref('')
 const showSources = ref(false)
+const showCustomNeeds = ref(false)
 const syncing = ref(false)
 const briefBusy = ref(false)
 const busy = ref(false)
@@ -197,13 +257,18 @@ const selectedBriefIdx = ref(0)
 const sched = reactive({
   daily_briefing_enabled: true,
   daily_briefing_time: '08:00',
-  briefing_model: 'qwen2.5:1.5b'
+  briefing_model: '',
+  focus_keywords: '',
+  exclude_keywords: '',
+  custom_prompt: ''
 })
 
 const newSrc = reactive({ name: '', category: 'world', url: '' })
+const kwSrc = reactive({ keyword: '', category: 'tech', lang: 'zh-TW' })
 
 const catTabs = computed(() => [
   { id: 'all', label: t('📰 全部國際') },
+  { id: 'focus', label: t('🎯 符合我的關注') },
   { id: 'world', label: t('🌍 國際要聞') },
   { id: 'finance', label: t('💰 財經與加密') },
   { id: 'tech', label: t('🤖 AI 與科技') },
@@ -240,6 +305,8 @@ async function fetchOverview(initCfg = false) {
     const params = new URLSearchParams()
     if (activeCat.value === 'bookmarked') {
       params.set('bookmarked', 'true')
+    } else if (activeCat.value === 'focus') {
+      params.set('focus_only', 'true')
     } else if (activeCat.value !== 'all') {
       params.set('category', activeCat.value)
     }
@@ -249,7 +316,10 @@ async function fetchOverview(initCfg = false) {
     if (initCfg && data.settings) {
       sched.daily_briefing_enabled = data.settings.daily_briefing_enabled !== false
       sched.daily_briefing_time = data.settings.daily_briefing_time || '08:00'
-      sched.briefing_model = data.settings.briefing_model || 'qwen2.5:1.5b'
+      sched.briefing_model = (data.settings.briefing_model === 'qwen2.5:1.5b' ? '' : (data.settings.briefing_model || ''))
+      sched.focus_keywords = data.settings.focus_keywords || ''
+      sched.exclude_keywords = data.settings.exclude_keywords || ''
+      sched.custom_prompt = data.settings.custom_prompt || ''
     }
   } catch (e) {
     emit('toast', e.message, 'error')
@@ -297,6 +367,24 @@ async function saveSettings() {
   try {
     overview.value = await apiFetch('/api/news/settings', { method: 'POST', body: { ...sched } })
     emit('toast', t('✓ 已儲存每日國際晨報排程設定'))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function addKeywordSource() {
+  if (!kwSrc.keyword.trim()) return
+  busy.value = true
+  try {
+    const res = await apiFetch('/api/news/sources/keyword', {
+      method: 'POST',
+      body: { keyword: kwSrc.keyword.trim(), category: kwSrc.category, lang: kwSrc.lang, sync_now: true }
+    })
+    overview.value = res.overview || overview.value
+    emit('toast', t('✓ 已建立關鍵字追蹤源「{kw}」並完成同步！', { kw: kwSrc.keyword.trim() }))
+    kwSrc.keyword = ''
   } catch (e) {
     emit('toast', e.message, 'error')
   } finally {

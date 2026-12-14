@@ -134,15 +134,19 @@
             <option value="automation_script">{{ $t('系統維運 / 爬蟲 / 自動化腳本 (Python/Shell)') }}</option>
           </select>
         </label>
-        <label class="space-y-1">
-          <span class="text-slate-400">{{ $t('AI 生成模型引擎') }}</span>
-          <select v-model="jobForm.model_choice" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-slate-200 outline-none font-mono">
-            <option value="xavier:qwen2.5-coder:7b">{{ $t('⚡ Xavier GPU · Qwen2.5-Coder 7B (程式專精推薦)') }}</option>
-            <option value="xavier:qwen2.5:7b">{{ $t('⚡ Xavier GPU · Qwen2.5 7B (通用高品質)') }}</option>
-            <option value="xavier:qwen2.5:1.5b">{{ $t('⚡ Xavier GPU · Qwen2.5 1.5B (45 tok/s 極速)') }}</option>
-            <option value="cloud:default">{{ $t('☁️ 選配雲端 OpenAI 相容模型') }}</option>
-          </select>
-        </label>
+        <div class="space-y-1">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-slate-400">{{ $t('AI 生成模型引擎 (自動搜尋本地模型)') }}</span>
+            <label class="inline-flex items-center gap-1 text-[11px] text-sky-300 cursor-pointer">
+              <input v-model="jobForm.use_cloud" type="checkbox" class="accent-sky-400" />
+              <span>{{ $t('改用雲端 API') }}</span>
+            </label>
+          </div>
+          <LocalModelSelect v-if="!jobForm.use_cloud" v-model="jobForm.model_choice" :block="true" />
+          <div v-else class="px-3 py-2 rounded-xl bg-slate-900 border border-sky-500/40 text-sky-300 text-xs font-mono">
+            ☁️ {{ cfgForm.cloud_llm_model || 'gpt-4o-mini' }}
+          </div>
+        </div>
       </div>
 
       <div class="space-y-2">
@@ -326,6 +330,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import CreativeStudioPanel from '../components/CreativeStudioPanel.vue'
+import LocalModelSelect from '../components/LocalModelSelect.vue'
 
 const { t, locale } = useI18n()
 const emit = defineEmits(['toast'])
@@ -344,7 +349,8 @@ let pollTimer = null
 const jobForm = reactive({
   project_name: '',
   template: 'python_cli',
-  model_choice: 'xavier:qwen2.5-coder:7b',
+  model_choice: '',
+  use_cloud: false,
   prompt: ''
 })
 
@@ -470,9 +476,9 @@ async function fetchOverview(initCfg = false) {
 async function startNewJob() {
   busy.value = true
   try {
-    const isCloud = jobForm.model_choice.startsWith('cloud:')
+    const isCloud = Boolean(jobForm.use_cloud || (jobForm.model_choice || '').startsWith('cloud:'))
     const provider = isCloud ? 'openai_compatible' : 'xavier_ollama'
-    const model = isCloud ? cfgForm.cloud_llm_model : jobForm.model_choice.replace('xavier:', '')
+    const model = isCloud ? cfgForm.cloud_llm_model : (jobForm.model_choice || '').replace('xavier:', '')
     const res = await apiFetch('/api/dev-studio/jobs', {
       method: 'POST',
       body: {

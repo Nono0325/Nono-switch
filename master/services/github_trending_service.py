@@ -333,11 +333,12 @@ class GithubTrendingService:
     CACHE_TTL_SEC = 6 * 3600  # 預設 6 小時自動刷新快取
     SUMMARY_TTL_SEC = 7 * 86400  # AI 繁中速讀快取 7 天
 
-    def __init__(self, db: DatabaseManager, compute_pool=None, compute_queue=None, alert_service=None):
+    def __init__(self, db: DatabaseManager, compute_pool=None, compute_queue=None, alert_service=None, local_models=None):
         self.db = db
         self.compute_pool = compute_pool
         self.compute_queue = compute_queue
         self.alerts = alert_service
+        self.local_models = local_models
         self._last_schedule_check = 0.0
         self._bg_sync_running = False
         self._ensure_tables()
@@ -877,6 +878,15 @@ class GithubTrendingService:
         return base, (model or "qwen2.5:7b")
 
     async def _call_ollama(self, prompt: str, model_override: Optional[str] = None, num_predict: int = 620) -> Tuple[str, str, str]:
+        if self.local_models is not None:
+            sel = (model_override if model_override is not None else self.cfg.get("ai_model") or "").strip()
+            res = await self.local_models.generate_text(
+                prompt, selection=sel, num_predict=num_predict, num_ctx=4096, temperature=0.25, timeout=110.0
+            )
+            if len(res["text"]) < 25:
+                raise RuntimeError("Ollama 回傳內容過短")
+            return res["text"], f"{res['model']} ({res['node_name']})", "ollama"
+
         base, model = await self._pick_ollama_endpoint(model_override or "")
         payload: Dict[str, Any] = {
             "model": model,

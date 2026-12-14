@@ -3,7 +3,7 @@
     <!-- 載入中畫面 -->
     <div v-if="bootState === 'loading'" class="min-h-screen flex flex-col items-center justify-center gap-3">
       <div class="w-5 h-5 rounded-full border-2 border-zinc-500 border-t-transparent animate-spin"></div>
-      <div class="text-xs tracking-wide rm-text-muted">{{ $t('正在載入 Rack Master v6.1...') }}</div>
+      <div class="text-xs tracking-wide rm-text-muted">{{ $t('正在載入 Rack Master...') }}</div>
     </div>
 
     <!-- 首次開機設定精靈 -->
@@ -316,7 +316,7 @@
           <!-- 極簡法律與免責頁尾 -->
           <footer class="border-t border-rack-border bg-rack-dark/80 mt-6">
             <div class="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] rm-text-muted">
-              <span>{{ $t('Rack Master v8.5 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
+              <span>{{ $t('Rack Master v9.1 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
               <div class="flex items-center gap-3">
                 <span v-if="legalStatus?.accepted" class="font-mono">{{ $t('已同意條款 v{version}', { version: legalStatus.version }) }}</span>
                 <button @click="legalModalOpen = true" class="underline underline-offset-4 hover:rm-text transition">
@@ -423,7 +423,7 @@ const setupInfo = ref({})
 const currentUser = ref(null)
 const license = ref({})
 const rackName = ref('Rack Master 智慧機櫃')
-const appVersion = ref('8.5')
+const appVersion = ref('9.1')
 const currentTab = ref('rack')
 const sidebarCollapsed = ref(localStorage.getItem('rm_sidebar_collapsed') === '1')
 const mobileNavOpen = ref(false)

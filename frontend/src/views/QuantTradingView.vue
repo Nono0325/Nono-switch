@@ -347,10 +347,7 @@
         <div class="flex flex-wrap items-center gap-2 text-xs">
           <input v-model="schedForm.daily_digest_time" type="time"
             class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-200 outline-none font-mono" />
-          <select v-model="schedForm.digest_model" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-200 outline-none font-mono">
-            <option value="qwen2.5:1.5b">{{ $t('Qwen2.5 1.5B (極速)') }}</option>
-            <option value="qwen2.5:7b">{{ $t('Qwen2.5 7B (深度)') }}</option>
-          </select>
+          <LocalModelSelect v-model="schedForm.digest_model" />
           <button @click="generateDigestNow" :disabled="digestBusy || busy"
             class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold transition">
             {{ digestBusy ? $t('⏳ AI 撰寫覆盤中...') : $t('📝 立即生成覆盤日報') }}
@@ -578,6 +575,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch, getAuthToken } from '../api'
 import { useI18n } from '../i18n'
 import QuantBacktestCard from '../components/QuantBacktestCard.vue'
+import LocalModelSelect from '../components/LocalModelSelect.vue'
 
 const { t, locale } = useI18n()
 const emit = defineEmits(['toast', 'navigate'])
@@ -607,7 +605,7 @@ const schedForm = reactive({
   auto_sleep_xavier_after: true,
   daily_digest_enabled: true,
   daily_digest_time: '21:30',
-  digest_model: 'qwen2.5:1.5b'
+  digest_model: ''
 })
 
 const activeDigest = computed(() => {
@@ -717,7 +715,7 @@ function syncFormFromOverview(data) {
   if (sc.auto_sleep_xavier_after !== undefined) schedForm.auto_sleep_xavier_after = Boolean(sc.auto_sleep_xavier_after)
   if (sc.daily_digest_enabled !== undefined) schedForm.daily_digest_enabled = Boolean(sc.daily_digest_enabled)
   if (sc.daily_digest_time) schedForm.daily_digest_time = sc.daily_digest_time
-  if (sc.digest_model) schedForm.digest_model = sc.digest_model
+  if (sc.digest_model !== undefined) schedForm.digest_model = (sc.digest_model === 'qwen2.5:1.5b' ? '' : (sc.digest_model || ''))
 }
 
 async function saveSchedules() {

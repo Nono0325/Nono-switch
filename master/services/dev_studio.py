@@ -155,10 +155,11 @@ def build_verification_report_md(job: Dict[str, Any]) -> str:
 class DevStudioService:
     """Rack Master v2.0 AI 開發工廠核心編排服務"""
 
-    def __init__(self, db: DatabaseManager, alert_service=None, compute_queue=None):
+    def __init__(self, db: DatabaseManager, alert_service=None, compute_queue=None, local_models=None):
         self.db = db
         self.alerts = alert_service
         self.compute_queue = compute_queue
+        self.local_models = local_models
         self._tasks: Dict[str, asyncio.Task] = {}
         self._load_or_init_config()
 
@@ -353,10 +354,24 @@ class DevStudioService:
                 content = r.json()["choices"][0]["message"]["content"]
                 return content, (model or self.public_cfg.get("cloud_llm_model", "gpt-4o-mini"))
 
-        # 預設：Jetson AGX Xavier 本地 Ollama (免費、離線、內網保護)
+        # 預設：透過全機櫃本地模型自動路由（支援 RTX 4070 PC / Jetson AGX Xavier 任意本地模型）
+        chosen_sel = model or self.public_cfg.get("ollama_model") or ""
+        if self.local_models is not None:
+            res = await self.local_models.generate_text(
+                prompt,
+                selection=chosen_sel,
+                prefer_coding=True,
+                num_predict=1000,
+                num_ctx=4096,
+                temperature=0.15,
+                timeout=260.0,
+                convert_tw=False,
+            )
+            return res["text"], f"{res['model']} ({res['node_name']})"
+
         xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
         xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
-        chosen_model = model or self.public_cfg.get("ollama_model", "qwen2.5:7b")
+        chosen_model = chosen_sel or "qwen2.5:7b"
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0)) as client:
             tags_r = await client.get(f"http://{xavier_ip}:11435/api/tags", timeout=5.0)

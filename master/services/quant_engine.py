@@ -1246,9 +1246,22 @@ class QuantTradingEngine:
         used_model = "deterministic-summary"
 
         if not force_fallback:
-            # 優先透過 Jetson AGX Xavier 上的 Ollama (與 OpenClaw 共用 Qwen2.5 模型算力) 生成自然語言覆盤
+            # 優先透過全機櫃本地模型自動路由 (RTX 4070 / Jetson AGX Xavier) 生成自然語言覆盤
             async def _invoke_quant_ollama():
                 nonlocal summary_md, engine_used, used_model, model_name
+                lm = getattr(self, "local_models", None)
+                if lm is not None:
+                    sel = (model_override if model_override is not None else self.public_cfg.get("digest_model") or "").strip()
+                    res_gen = await lm.generate_text(
+                        prompt, selection=sel, num_predict=380, num_ctx=2048, temperature=0.3, timeout=90.0
+                    )
+                    text = (res_gen.get("text") or "").strip()
+                    if len(text) >= 40:
+                        summary_md = text
+                        engine_used = "openclaw_ollama"
+                        used_model = f"{res_gen['model']} ({res_gen['node_name']})"
+                    return
+
                 async with httpx.AsyncClient(timeout=90.0) as client:
                     # 確認模型清單，若指定模型不在則自動選第一個可用模型
                     tags_r = await client.get(f"http://{xavier_ip}:11435/api/tags", timeout=3.0)

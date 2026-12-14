@@ -104,9 +104,10 @@
         </div>
       </div>
 
-      <div class="flex gap-2">
+      <div class="flex flex-col sm:flex-row gap-2">
+        <LocalModelSelect v-model="chatModel" />
         <input v-model="chatPrompt" @keyup.enter="runQuickChat" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-sky-500" :placeholder="$t('輸入問題直接測試邊緣大模型推論...')" />
-        <button @click="runQuickChat" :disabled="chatLoading" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl">
+        <button @click="runQuickChat" :disabled="chatLoading" class="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl shrink-0">
           {{ chatLoading ? $t('推論中...') : $t('發送測試') }}
         </button>
       </div>
@@ -123,6 +124,7 @@ import { useI18n } from '../i18n'
 import ElasticComputePoolCard from '../components/ElasticComputePoolCard.vue'
 import ModelHubPanel from '../components/ModelHubPanel.vue'
 import PrivacySchedulerCard from '../components/PrivacySchedulerCard.vue'
+import LocalModelSelect from '../components/LocalModelSelect.vue'
 
 const { t } = useI18n()
 
@@ -146,7 +148,7 @@ const selectedTarget = reactive({
 })
 const deployingId = ref('')
 const pullModelName = ref('')
-const chatModel = ref('qwen2.5:1.5b')
+const chatModel = ref('')
 const chatPrompt = ref(t('請用繁體中文簡短自我介紹'))
 const chatReply = ref('')
 const chatLoading = ref(false)
@@ -209,11 +211,12 @@ async function runQuickChat() {
   chatLoading.value = true
   chatReply.value = ''
   try {
-    const res = await apiFetch('/api/ai/generate', {
+    const res = await apiFetch('/api/local-models/chat', {
       method: 'POST',
       body: { model: chatModel.value, prompt: chatPrompt.value }
     })
-    chatReply.value = res.response || JSON.stringify(res)
+    const tag = res.model ? `[${res.model} @ ${res.node_name}]\n` : ''
+    chatReply.value = tag + (res.reply || JSON.stringify(res))
   } catch (e) {
     emit('toast', e.message, 'error')
   } finally {

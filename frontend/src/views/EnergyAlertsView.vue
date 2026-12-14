@@ -270,6 +270,9 @@
       </div>
     </div>
 
+    <!-- v9.1 本地 AI 離線守護與安全自動修復 -->
+    <AIWatchdogCard @toast="(m, tp) => $emit('toast', m, tp)" />
+
     <div class="bg-rack-panel border border-rack-border rounded-2xl p-5 space-y-3">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-bold text-white">{{ $t('🔔 最近系統告警事件紀錄') }}</h3>
@@ -297,6 +300,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
+import AIWatchdogCard from '../components/AIWatchdogCard.vue'
 
 const { t, locale } = useI18n()
 const emit = defineEmits(['toast'])
@@ -305,7 +309,7 @@ const energyTab = ref('billing')
 const energyTabs = computed(() => [
   { id: 'billing', label: t('💡 電費月報與功耗') },
   { id: 'thermal', label: t('🌡️ AGX 溫控曲線') },
-  { id: 'alerts', label: t('🔔 告警規則與 UPS') },
+  { id: 'alerts', label: t('🔔 告警規則、AI 自動修復與 UPS') },
 ])
 const thermal = ref({ config: {}, agx_nvp: {}, nvp_modes: [], node_temps: [], events: [] })
 const thermalBusy = ref(false)

@@ -130,11 +130,7 @@
           <div class="flex flex-wrap items-center gap-3 text-xs">
             <div class="flex items-center gap-1.5">
               <span class="rm-text-muted">{{ $t('目標模型') }}</span>
-              <select v-model="selectedModel" class="rm-inset px-2 py-1 font-mono text-xs rm-text outline-none">
-                <option value="qwen2.5:14b">qwen2.5:14b (RTX 4070)</option>
-                <option value="qwen2.5:7b">qwen2.5:7b (Xavier / PC)</option>
-                <option value="qwen2.5:1.5b">qwen2.5:1.5b ({{ $t('極速') }})</option>
-              </select>
+              <LocalModelSelect v-model="selectedModel" value-mode="name" :allow-auto="false" :compact="true" />
             </div>
             <div class="flex items-center gap-1.5">
               <span class="rm-text-muted">SLA</span>
@@ -289,6 +285,7 @@
 import { ref, computed, nextTick, onMounted } from 'vue'
 import { apiFetch, getAuthToken } from '../api'
 import { useI18n } from '../i18n'
+import LocalModelSelect from '../components/LocalModelSelect.vue'
 
 const { t } = useI18n()
 const emit = defineEmits(['toast'])

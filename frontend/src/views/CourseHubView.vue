@@ -260,6 +260,7 @@
               </div>
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
+              <LocalModelSelect v-model="selectedAiModel" :compact="true" />
               <button @click="openQuickPreview(activeDoc.id, focusPage)"
                 class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold">
                 {{ $t('👁️ 快速瀏覽') }}
@@ -338,6 +339,7 @@
           <option value="">{{ $t('全部課程講義') }}</option>
           <option v-for="c in (overview.courses || [])" :key="c.name" :value="c.name">{{ c.name }}</option>
         </select>
+        <LocalModelSelect v-model="selectedAiModel" />
         <input v-model="ragQuestion" @keyup.enter="askRag"
           :placeholder="$t('輸入想複習的問題，例如：請比較 Deadlock 的四個必要條件與銀行家演算法，並標註講義頁碼...')"
           class="flex-1 bg-slate-950 border border-slate-700 focus:border-indigo-400 rounded-xl px-4 py-2.5 text-sm text-white outline-none" />
@@ -493,6 +495,7 @@ import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import { collectDroppedEntries, collectInputEntries, formatDuration } from '../utils/dropUpload'
 import CourseQuickPreviewModal from '../components/CourseQuickPreviewModal.vue'
+import LocalModelSelect from '../components/LocalModelSelect.vue'
 
 const { t } = useI18n()
 const emit = defineEmits(['toast'])
@@ -538,6 +541,7 @@ const activeDoc = ref(null)
 const focusPage = ref(1)
 const docSubTab = ref('pages')
 const aiBusy = ref(false)
+const selectedAiModel = ref('')
 
 const ragCourse = ref('')
 const ragQuestion = ref('')
@@ -924,7 +928,7 @@ async function generateAiNotes() {
   try {
     const res = await apiFetch(`/api/v80/courses/docs/${encodeURIComponent(activeDoc.value.id)}/ai-summarize`, {
       method: 'POST',
-      body: {}
+      body: { model: selectedAiModel.value }
     })
     activeDoc.value.ai_summary_md = res.ai_summary_md
     activeDoc.value.tags = res.tags
@@ -956,7 +960,7 @@ async function askRag() {
   try {
     ragResult.value = await apiFetch('/api/v80/courses/ai-ask', {
       method: 'POST',
-      body: { question: ragQuestion.value.trim(), course_name: ragCourse.value }
+      body: { question: ragQuestion.value.trim(), course_name: ragCourse.value, model: selectedAiModel.value }
     })
   } catch (e) {
     emit('toast', e.message, 'error')

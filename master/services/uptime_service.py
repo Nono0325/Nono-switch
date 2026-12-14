@@ -26,6 +26,7 @@ class UptimeMonitorService:
         self._last_prune_ts: float = 0.0
         self._consec_fails: Dict[str, int] = {}
         self._checking = False
+        self.on_service_down = None  # async callback(target_dict, check_result, consec_fails)
 
     def _build_targets(self, nodes: Optional[Dict[str, Any]] = None) -> List[Dict[str, str]]:
         nodes = nodes or {}
@@ -38,14 +39,20 @@ class UptimeMonitorService:
         xavier_ip = _ip("jetson_agx", "192.168.50.253")
         nano_ip = _ip("jetson_nano", "192.168.50.229")
         ha_ip = _ip("rpi_4g_ha", "192.168.50.12")
+        kali_ip = _ip("kali_pi4_8g", "192.168.50.239")
 
         return [
-            {"id": "ollama", "name": "Ollama GPU 推論", "host": xavier_ip, "url": f"http://{xavier_ip}:11435/api/tags"},
-            {"id": "open_webui", "name": "Open WebUI", "host": nano_ip, "url": f"http://{nano_ip}:3000/"},
-            {"id": "openclaw", "name": "OpenClaw 代理", "host": nano_ip, "url": f"http://{nano_ip}:18789/"},
-            {"id": "home_assistant", "name": "Home Assistant", "host": ha_ip, "url": f"http://{ha_ip}:8123/"},
-            {"id": "matter_hub", "name": "Google Home Matter", "host": ha_ip, "url": f"http://{ha_ip}:8482/api/matter/bridges"},
-            {"id": "okx_api", "name": "OKX 行情閘道", "host": "www.okx.com", "url": "https://www.okx.com/api/v5/public/time"},
+            {"id": "ollama", "name": "Ollama GPU 推論", "host": xavier_ip, "node_id": "jetson_agx", "url": f"http://{xavier_ip}:11435/api/tags"},
+            {"id": "open_webui", "name": "Open WebUI", "host": nano_ip, "node_id": "jetson_nano", "url": f"http://{nano_ip}:3000/"},
+            {"id": "openclaw", "name": "OpenClaw 代理", "host": nano_ip, "node_id": "jetson_nano", "url": f"http://{nano_ip}:18789/"},
+            {"id": "home_assistant", "name": "Home Assistant", "host": ha_ip, "node_id": "rpi_4g_ha", "url": f"http://{ha_ip}:8123/"},
+            {"id": "matter_hub", "name": "Google Home Matter", "host": ha_ip, "node_id": "rpi_4g_ha", "url": f"http://{ha_ip}:8482/api/matter/bridges"},
+            {"id": "nas_portal", "name": "Cloud NAS 雲端", "host": "127.0.0.1", "node_id": "master_pi", "url": "http://127.0.0.1:8090/"},
+            {"id": "adguard_dns", "name": "AdGuard 去廣告 DNS", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:3080/"},
+            {"id": "uptime_kuma", "name": "Uptime Kuma 看板", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:3001/"},
+            {"id": "memos_notes", "name": "Memos 私有筆記", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:5230/"},
+            {"id": "n8n_auto", "name": "n8n 自動化引擎", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:5678/"},
+            {"id": "okx_api", "name": "OKX 行情閘道", "host": "www.okx.com", "node_id": "external", "url": "https://www.okx.com/api/v5/public/time"},
         ]
 
     async def _probe_one(self, client: httpx.AsyncClient, target: Dict[str, str]) -> Dict[str, Any]:
@@ -59,7 +66,8 @@ class UptimeMonitorService:
             up = 1 if code < 500 else 0
             note = "OK" if up else f"HTTP {code}"
         except Exception as e:
-            note = str(e)[:120]
+            err_msg = str(e).strip()
+            note = f"{type(e).__name__}: {err_msg}"[:120] if err_msg else type(e).__name__
         latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
         return {
             "service_id": target["id"],
@@ -100,18 +108,25 @@ class UptimeMonitorService:
                     self._consec_fails[sid] = 0
                 else:
                     self._consec_fails[sid] = self._consec_fails.get(sid, 0) + 1
-                    if self._consec_fails[sid] == 2 and self.alerts:
-                        t_name = next((t["name"] for t in targets if t["id"] == sid), sid)
-                        try:
-                            for ch in self.alerts.list_channels(include_secrets=True):
-                                if ch.get("enabled"):
-                                    self.alerts.send_via_channel(
-                                        ch,
-                                        f"⚠️ 服務離線告警：{t_name}",
-                                        f"服務 `{sid}` 已連續 2 次健康探測失敗：{r['note']}",
-                                    )
-                        except Exception:
-                            pass
+                    if self._consec_fails[sid] == 2:
+                        target_meta = next((t for t in targets if t["id"] == sid), {"id": sid, "name": sid, "host": "", "node_id": ""})
+                        t_name = target_meta["name"]
+                        if self.alerts:
+                            try:
+                                for ch in self.alerts.list_channels(include_secrets=True):
+                                    if ch.get("enabled"):
+                                        self.alerts.send_via_channel(
+                                            ch,
+                                            f"⚠️ 服務離線告警：{t_name}",
+                                            f"服務 `{sid}` 已連續 2 次健康探測失敗：{r['note']}",
+                                        )
+                            except Exception:
+                                pass
+                        if self.on_service_down is not None:
+                            try:
+                                asyncio.create_task(self.on_service_down(target_meta, r, self._consec_fails[sid]))
+                            except Exception as cb_err:
+                                logger.debug(f"[Uptime] AI Watchdog 回調略過: {cb_err}")
         finally:
             self._checking = False
         return results

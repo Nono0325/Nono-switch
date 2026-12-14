@@ -86,8 +86,14 @@ def create_firewall_news_router(listener, extract_ip_fn: Callable[[Request], str
         category: str = Query("all"),
         q: str = Query(""),
         bookmarked: bool = Query(False),
+        focus_only: bool = Query(False),
     ):
-        return listener.news.get_overview(category=category, query=q, bookmarked_only=bookmarked)
+        return listener.news.get_overview(
+            category=category,
+            query=q,
+            bookmarked_only=bookmarked,
+            focus_only=focus_only,
+        )
 
     @router.post("/api/news/sync")
     async def sync_news_feeds():
@@ -112,6 +118,21 @@ def create_firewall_news_router(listener, extract_ip_fn: Callable[[Request], str
     def add_news_source(payload: dict):
         try:
             return listener.news.add_source(payload or {})
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.post("/api/news/sources/keyword")
+    async def add_news_keyword_source(payload: dict):
+        payload = payload or {}
+        try:
+            res = listener.news.add_keyword_source(
+                keyword=str(payload.get("keyword") or ""),
+                category=str(payload.get("category") or "tech"),
+                lang=str(payload.get("lang") or "zh-TW"),
+            )
+            if bool(payload.get("sync_now", True)):
+                await listener.news.sync_all_sources()
+            return {**res, "overview": listener.news.get_overview()}
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e))
 

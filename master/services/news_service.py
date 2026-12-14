@@ -18,6 +18,7 @@ import asyncio
 import logging
 import datetime
 import email.utils
+import urllib.parse
 import xml.etree.ElementTree as ET
 from typing import Dict, Any, List, Optional
 
@@ -146,10 +147,11 @@ def parse_rss_or_atom_xml(xml_text: str, source_id: str, source_name: str, categ
 class NewsService:
     """每日國際新聞聚合器 + AI 繁中晨報引擎"""
 
-    def __init__(self, db: DatabaseManager, alert_service=None, compute_queue=None):
+    def __init__(self, db: DatabaseManager, alert_service=None, compute_queue=None, local_models=None):
         self.db = db
         self.alerts = alert_service
         self.compute_queue = compute_queue
+        self.local_models = local_models
         self.last_sync_ts: float = 0.0
         self._load_or_init_config()
         self._ensure_builtin_sources()
@@ -186,10 +188,13 @@ class NewsService:
         return {
             "daily_briefing_enabled": True,
             "daily_briefing_time": "08:00",
-            "briefing_model": "qwen2.5:1.5b",
+            "briefing_model": "",
             "auto_sync_interval_mins": 60,
             "openclaw_url": "http://192.168.50.229:18789",
             "last_briefing_date": "",
+            "focus_keywords": "",
+            "exclude_keywords": "",
+            "custom_prompt": "",
         }
 
     def _load_or_init_config(self):
@@ -208,12 +213,39 @@ class NewsService:
             self.cfg["daily_briefing_enabled"] = bool(payload["daily_briefing_enabled"])
         if "daily_briefing_time" in payload and payload["daily_briefing_time"]:
             self.cfg["daily_briefing_time"] = str(payload["daily_briefing_time"]).strip()[:5]
-        if "briefing_model" in payload and payload["briefing_model"]:
-            self.cfg["briefing_model"] = str(payload["briefing_model"]).strip()
+        if "briefing_model" in payload and payload["briefing_model"] is not None:
+            self.cfg["briefing_model"] = str(payload["briefing_model"]).strip()[:120]
         if "auto_sync_interval_mins" in payload:
             self.cfg["auto_sync_interval_mins"] = max(15, min(720, int(payload["auto_sync_interval_mins"])))
+        if "focus_keywords" in payload and payload["focus_keywords"] is not None:
+            self.cfg["focus_keywords"] = str(payload["focus_keywords"]).strip()[:400]
+        if "exclude_keywords" in payload and payload["exclude_keywords"] is not None:
+            self.cfg["exclude_keywords"] = str(payload["exclude_keywords"]).strip()[:400]
+        if "custom_prompt" in payload and payload["custom_prompt"] is not None:
+            self.cfg["custom_prompt"] = str(payload["custom_prompt"]).strip()[:800]
         self.db.set_service_config("news", True, self.cfg, {})
         return self.get_overview()
+
+    @staticmethod
+    def _parse_kw_list(raw: str) -> List[str]:
+        if not raw:
+            return []
+        parts = re.split(r"[,，、;\n]+", raw)
+        return [p.strip().lower() for p in parts if p.strip()]
+
+    def add_keyword_source(self, keyword: str, category: str = "tech", lang: str = "zh-TW") -> Dict[str, Any]:
+        kw = (keyword or "").strip()
+        if not kw or len(kw) > 80:
+            raise ValueError("請輸入 1~80 字的追蹤關鍵字（例如：台積電、NVIDIA、台灣資安）")
+        cat = category if category in NEWS_CATEGORIES else "tech"
+        q = urllib.parse.quote(kw)
+        if lang == "en":
+            url = f"https://news.google.com/rss/search?q={q}&hl=en-US&gl=US&ceid=US:en"
+            name = f"🔍 {kw} (EN)"
+        else:
+            url = f"https://news.google.com/rss/search?q={q}&hl=zh-TW&gl=TW&ceid=TW:zh-Hant"
+            name = f"🔍 {kw} (繁中)"
+        return self.add_source({"name": name, "category": cat, "url": url, "lang": lang})
 
     def _ensure_builtin_sources(self):
         with self.db._lock, self.db._connect() as conn:
@@ -315,6 +347,7 @@ class NewsService:
         category: str = "all",
         query: str = "",
         bookmarked_only: bool = False,
+        focus_only: bool = False,
         limit: int = 50,
     ) -> List[Dict[str, Any]]:
         sql = "SELECT * FROM news_articles WHERE 1=1"
@@ -329,7 +362,11 @@ class NewsService:
             sql += " AND (title LIKE ? OR summary LIKE ? OR source_name LIKE ?)"
             params.extend([q, q, q])
         sql += " ORDER BY published_ts DESC LIMIT ?"
-        params.append(max(1, min(120, int(limit))))
+        fetch_limit = max(1, min(200, int(limit) * 2))
+        params.append(fetch_limit)
+
+        focus_kws = self._parse_kw_list(self.cfg.get("focus_keywords", ""))
+        exclude_kws = self._parse_kw_list(self.cfg.get("exclude_keywords", ""))
 
         with self.db._lock, self.db._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
@@ -341,7 +378,16 @@ class NewsService:
                 d["title_zh"] = to_traditional_tw(d.get("title_zh", "") or "")
                 d["summary_zh"] = to_traditional_tw(d.get("summary_zh", "") or "")
                 d["bookmarked"] = bool(d["bookmarked"])
+                hay = f"{d['title']} {d['summary']} {d['title_zh']} {d['source_name']}".lower()
+                if exclude_kws and not d["bookmarked"] and any(ek in hay for ek in exclude_kws):
+                    continue
+                matched = [fk for fk in focus_kws if fk in hay]
+                d["matched_focus"] = matched
+                if focus_only and not matched:
+                    continue
                 out.append(d)
+                if len(out) >= max(1, min(120, int(limit))):
+                    break
             return out
 
     def toggle_bookmark(self, article_id: str) -> Dict[str, Any]:
@@ -375,9 +421,7 @@ class NewsService:
             title_zh = to_traditional_tw(force_mock.get("title_zh", ""))
             summary_zh = to_traditional_tw(force_mock.get("summary_zh", ""))
         else:
-            xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
-            xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
-            model_name = (model_override or self.cfg.get("briefing_model") or "qwen2.5:1.5b").strip()
+            model_sel = (model_override if model_override is not None else self.cfg.get("briefing_model") or "").strip()
             prompt = (
                 "你是專業台灣新聞編譯。請將以下英文新聞標題與摘要精準翻譯為【台灣繁體中文】，嚴禁任何簡體字。\n"
                 "請嚴格依以下兩行格式輸出，不要加任何多餘說明：\n"
@@ -386,18 +430,27 @@ class NewsService:
                 f"Original Title: {art.get('title', '')}\n"
                 f"Original Summary: {art.get('summary', '')}"
             )
-            async with httpx.AsyncClient(timeout=60.0) as client:
-                r = await client.post(
-                    f"http://{xavier_ip}:11435/api/generate",
-                    json={
-                        "model": model_name,
-                        "prompt": prompt,
-                        "stream": False,
-                        "options": {"temperature": 0.2, "num_predict": 240, "num_ctx": 1024},
-                    },
+            if self.local_models is not None:
+                res_gen = await self.local_models.generate_text(
+                    prompt, selection=model_sel, num_predict=260, num_ctx=2048, temperature=0.2, timeout=60.0
                 )
-                r.raise_for_status()
-                raw_txt = (r.json().get("response") or "").strip()
+                raw_txt = res_gen["text"]
+            else:
+                xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
+                xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
+                model_name = model_sel or "qwen2.5:7b"
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    r = await client.post(
+                        f"http://{xavier_ip}:11435/api/generate",
+                        json={
+                            "model": model_name,
+                            "prompt": prompt,
+                            "stream": False,
+                            "options": {"temperature": 0.2, "num_predict": 240, "num_ctx": 1024},
+                        },
+                    )
+                    r.raise_for_status()
+                    raw_txt = (r.json().get("response") or "").strip()
             for line in raw_txt.splitlines():
                 s = line.strip()
                 if s.upper().startswith("TITLE:"):
@@ -450,38 +503,66 @@ class NewsService:
             except Exception as e:
                 logger.warning(f"[News] 晨報前同步 RSS 失敗: {e}")
 
-        # 每個分類取最新 3 則 (共約 12~15 則核心國際頭條，控制輸入精煉高速推論)
+        # 優先納入符合使用者「自訂關注關鍵字」之新聞，再補齊各分類最新頭條
         selected: List[Dict[str, Any]] = []
+        seen_ids = set()
+        if self._parse_kw_list(self.cfg.get("focus_keywords", "")):
+            for a in self.list_articles(focus_only=True, limit=8):
+                if a["id"] not in seen_ids:
+                    seen_ids.add(a["id"])
+                    selected.append(a)
         for cat_key in NEWS_CATEGORIES.keys():
-            selected.extend(self.list_articles(category=cat_key, limit=3))
+            for a in self.list_articles(category=cat_key, limit=3):
+                if a["id"] not in seen_ids:
+                    seen_ids.add(a["id"])
+                    selected.append(a)
         if not selected:
             selected = self.list_articles(limit=12)
 
         date_str = datetime.date.today().isoformat()
         headlines_text = "\n".join(
-            f"[{a['category']}|{a['source_name']}] {a['title']}"
-            for a in selected[:15]
+            f"[{a['category']}|{a['source_name']}{'|★關注' if a.get('matched_focus') else ''}] {a['title']}"
+            for a in selected[:16]
         )
+
+        custom_prompt = (self.cfg.get("custom_prompt") or "").strip()
+        focus_str = (self.cfg.get("focus_keywords") or "").strip()
+        extra_inst = ""
+        if focus_str:
+            extra_inst += f"\n- 使用者特別關注主題：{focus_str}（請優先剖析相關動態）。"
+        if custom_prompt:
+            extra_inst += f"\n- 使用者自訂晨報需求（請務必優先滿足）：{custom_prompt}"
 
         prompt = (
             f"你是專業台灣國際新聞編輯。今天日期是 {date_str}。"
-            "請嚴格使用【台灣繁體中文（正體中文）】將以下最新國際頭條翻譯並整理為一份精煉的每日國際晨報（約250字），"
+            "請嚴格使用【台灣繁體中文（正體中文）】將以下最新國際頭條翻譯並整理為一份精煉的每日國際晨報（約300～420字），"
             "嚴禁出現任何簡體字，也禁止捏造未提供之日期或事件。\n"
-            "請分4點：1.🌍全球頭條 2.💰財經與加密風向 3.🤖AI與科技動態 4.🛡️資安提醒。\n"
+            "請分點整理：1.🌍全球頭條 2.💰財經與加密風向 3.🤖AI與科技動態 4.🛡️資安提醒（若有自訂關注主題請單獨強調）。"
+            f"{extra_inst}\n"
             f"頭條清單：\n{headlines_text}"
         )
 
         briefing_md = ""
         engine_used = "rule_fallback"
-        model_name = (model_override or self.cfg.get("briefing_model") or "qwen2.5:1.5b").strip()
+        model_name = (model_override if model_override is not None else self.cfg.get("briefing_model") or "").strip()
         used_model = "structured-headlines"
 
         if not force_fallback and selected:
-            xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
-            xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
-
             async def _invoke_ollama():
                 nonlocal briefing_md, engine_used, used_model, model_name
+                if self.local_models is not None:
+                    res_gen = await self.local_models.generate_text(
+                        prompt, selection=model_name, num_predict=560, num_ctx=3072, temperature=0.25, timeout=95.0
+                    )
+                    txt = (res_gen.get("text") or "").strip()
+                    if len(txt) >= 40:
+                        briefing_md = txt
+                        engine_used = "openclaw_ollama"
+                        used_model = f"{res_gen['model']} ({res_gen['node_name']})"
+                    return
+
+                xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
+                xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
                 async with httpx.AsyncClient(timeout=90.0) as client:
                     tags_r = await client.get(f"http://{xavier_ip}:11435/api/tags", timeout=3.0)
                     if tags_r.status_code == 200:
@@ -491,10 +572,10 @@ class NewsService:
                     gen_r = await client.post(
                         f"http://{xavier_ip}:11435/api/generate",
                         json={
-                            "model": model_name,
+                            "model": model_name or "qwen2.5:7b",
                             "prompt": prompt,
                             "stream": False,
-                            "options": {"temperature": 0.25, "num_predict": 360, "num_ctx": 2048},
+                            "options": {"temperature": 0.25, "num_predict": 420, "num_ctx": 2048},
                         },
                     )
                     if gen_r.status_code == 200:
@@ -502,7 +583,7 @@ class NewsService:
                         if len(txt) >= 40:
                             briefing_md = txt
                             engine_used = "openclaw_ollama"
-                            used_model = model_name
+                            used_model = model_name or "qwen2.5:7b"
 
             try:
                 if self.compute_queue:
@@ -595,12 +676,24 @@ class NewsService:
 
         return {"checked_at": f"{today_str} {hhmm}", "triggered": triggered}
 
-    def get_overview(self, category: str = "all", query: str = "", bookmarked_only: bool = False) -> Dict[str, Any]:
+    def get_overview(
+        self,
+        category: str = "all",
+        query: str = "",
+        bookmarked_only: bool = False,
+        focus_only: bool = False,
+    ) -> Dict[str, Any]:
         return {
             "settings": dict(self.cfg),
             "categories": NEWS_CATEGORIES,
             "last_sync_ts": self.last_sync_ts,
             "sources": self.list_sources(),
             "briefings": self.list_briefings(8),
-            "articles": self.list_articles(category=category, query=query, bookmarked_only=bookmarked_only, limit=60),
+            "articles": self.list_articles(
+                category=category,
+                query=query,
+                bookmarked_only=bookmarked_only,
+                focus_only=focus_only,
+                limit=60,
+            ),
         }

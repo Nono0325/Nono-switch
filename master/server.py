@@ -33,6 +33,7 @@ from routers.creative_studio_router import create_creative_studio_router
 from routers.nas_portal_router import create_nas_admin_router, create_nas_portal_app
 from routers.v80_router import create_v80_router
 from routers.github_trending_router import create_github_trending_router
+from routers.ai_watchdog_router import create_ai_watchdog_router
 from core.licensing import LicenseManager
 from services.ssh_bridge import SSHWebBridge
 from services.homeassistant_service import HomeAssistantService
@@ -347,6 +348,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     app.include_router(create_nas_admin_router(listener, _extract_client_ip))
     app.include_router(create_v80_router(listener, _extract_client_ip))
     app.include_router(create_github_trending_router(listener, _extract_client_ip))
+    app.include_router(create_ai_watchdog_router(listener, _extract_client_ip))
 
     # ==========================================================================
     # 1. 健康檢查、首次開機設定精靈 (Onboarding Wizard) 與登入驗證 API

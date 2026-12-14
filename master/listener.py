@@ -32,6 +32,8 @@ from services.creative_studio import CreativeStudioService
 from services.firewall_service import FirewallService
 from services.news_service import NewsService
 from services.github_trending_service import GithubTrendingService
+from services.local_model_registry import LocalModelRegistry
+from services.ai_watchdog_service import AIWatchdogService
 from services.compute_queue import XavierComputeQueue
 from services.workload_tracker import ClusterWorkloadTracker
 from services.telemetry_history import TelemetryHistoryService
@@ -133,12 +135,27 @@ class RackListener:
         self.creative_studio = CreativeStudioService(self.db, listener=self)
         self.nas_portal = NasPortalService(self.db, listener=self)
         self.model_hub = ModelHubService(self.db, self)
+        self.local_models = LocalModelRegistry(self.db, compute_pool=self.compute_pool, listener=self)
+        # 注入全機櫃本地模型自動搜尋路由至全站 AI 服務
+        self.news.local_models = self.local_models
+        self.dev_studio.local_models = self.local_models
+        self.quant.local_models = self.local_models
         self.github_trending = GithubTrendingService(
             self.db,
             compute_pool=self.compute_pool,
             compute_queue=self.compute_queue,
             alert_service=self.alerts,
+            local_models=self.local_models,
         )
+        self.ai_watchdog = AIWatchdogService(
+            self.db,
+            local_models=self.local_models,
+            alert_service=self.alerts,
+            night_mode_service=self.night_mode,
+            uptime_service=self.uptime,
+            audit_service=self.audit_2fa,
+        )
+        self.uptime.on_service_down = self.ai_watchdog.handle_service_down
 
         self._running = False
         self._tasks = []
@@ -267,6 +284,10 @@ class RackListener:
                     logger.warning(f"排程災難備份略過: {be}")
                 lic = self.get_license_status()
                 await self.alerts.evaluate_snapshot(snapshot, allow_external_push=lic["features"]["active_push_alerts"])
+                try:
+                    await self.ai_watchdog.check_offline_nodes(snapshot)
+                except Exception as wde:
+                    logger.debug(f"AI Watchdog 節點離線巡檢略過: {wde}")
                 try:
                     self.v80_infra.evaluate_thermal_guard(snapshot)
                 except Exception as te:

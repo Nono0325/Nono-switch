@@ -42,11 +42,10 @@
             <input v-model.number="settingsForm.auto_sync_hours" type="number" min="1" max="48"
               class="w-full px-2.5 py-1.5 rounded-lg bg-rack-dark border border-rack-border rm-text font-mono" />
           </label>
-          <label class="space-y-1">
-            <span class="block text-[11px] rm-text-muted">{{ $t('指定 AI 模型 (留空自動挑選)') }}</span>
-            <input v-model="settingsForm.ai_model" type="text" placeholder="qwen3:8b / qwen2.5:7b"
-              class="w-full px-2.5 py-1.5 rounded-lg bg-rack-dark border border-rack-border rm-text font-mono" />
-          </label>
+          <div class="space-y-1">
+            <span class="block text-[11px] rm-text-muted">{{ $t('指定本地 AI 模型 (自動搜尋全機櫃)') }}</span>
+            <LocalModelSelect v-model="settingsForm.ai_model" :block="true" />
+          </div>
           <label class="space-y-1">
             <span class="block text-[11px] rm-text-muted">{{ $t('每週定時生成 AI 週報') }}</span>
             <div class="flex items-center gap-2">
@@ -497,6 +496,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
+import LocalModelSelect from '../components/LocalModelSelect.vue'
 
 const { t } = useI18n()
 const emit = defineEmits(['toast'])

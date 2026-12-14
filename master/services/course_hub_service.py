@@ -808,6 +808,19 @@ class CourseHubService:
     #  本地 Ollama AI 講義重點整理 / 考題生成 & 跨講義 Course RAG
     # ------------------------------------------------------------------
     def _pick_ollama_endpoint(self, requested_model: str = "") -> Tuple[str, str]:
+        raw = (requested_model or "").strip()
+        if "::" in raw:
+            node_id, mname = raw.split("::", 1)
+            dev = self.db.get_device(node_id, include_secrets=False) or {}
+            if dev.get("ip"):
+                port = int(dev.get("ollama_port") or (11435 if node_id == "jetson_agx" else 11434))
+                if node_id == "jetson_agx" and port == 11434:
+                    port = 11435
+                return f"http://{dev['ip']}:{port}", mname.strip() or "qwen2.5:7b"
+            raw = mname.strip()
+        if raw.lower() == "auto":
+            raw = ""
+
         base = "http://192.168.50.253:11435"
         if self.compute_pool is not None:
             try:
@@ -816,7 +829,7 @@ class CourseHubService:
                     base = ep.rstrip("/")
             except Exception:
                 pass
-        model = (requested_model or "").strip()
+        model = raw
         if not model:
             try:
                 req = urllib.request.Request(f"{base}/api/tags")
@@ -824,7 +837,7 @@ class CourseHubService:
                     tags = json.loads(resp.read().decode("utf-8"))
                     models = [m.get("name") for m in (tags.get("models") or []) if m.get("name")]
                     # 優先挑選中文能力佳的 qwen / gemma / llama 模型
-                    for pref in ("qwen3", "qwen2.5", "gemma3", "gemma2", "llama3"):
+                    for pref in ("qwen2.5:14b", "qwen3", "qwen2.5", "gemma3", "gemma2", "llama3"):
                         hit = next((m for m in models if pref in m.lower()), None)
                         if hit:
                             model = hit
@@ -840,6 +853,7 @@ class CourseHubService:
         payload = {
             "model": chosen,
             "stream": False,
+            "think": False,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": prompt},
@@ -852,10 +866,23 @@ class CourseHubService:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode("utf-8", "replace"))
-            text = ((data.get("message") or {}).get("content") or "").strip()
-            return text, chosen
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+                text = ((data.get("message") or {}).get("content") or "").strip()
+        except Exception:
+            payload.pop("think", None)
+            req2 = urllib.request.Request(
+                f"{base}/api/chat",
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req2, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+                text = ((data.get("message") or {}).get("content") or "").strip()
+        text = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.IGNORECASE).strip()
+        return text, chosen
 
     def ai_summarize_doc(self, doc_id: str, model: str = "") -> Dict[str, Any]:
         """一鍵 AI 整理單份 PPT / PDF：自動標籤、3 分鐘核心重點、名詞公式表、5 題模擬考題與詳解"""
