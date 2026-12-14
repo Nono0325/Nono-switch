@@ -58,6 +58,10 @@
         class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost border border-rack-border transition">
         {{ $t('發送綜合晨報') }}
       </button>
+      <button @click="$emit('navigate', 'tft')"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost border border-rack-border transition">
+        {{ $t('🖥️ 2.8 吋實體螢幕') }}
+      </button>
       <button @click="$emit('navigate', 'settings')"
         class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost border border-rack-border transition">
         {{ $t('加密災備與螢幕') }}

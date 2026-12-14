@@ -71,6 +71,7 @@ class RackTouchApp:
         self._jwt = ""
         self._power_wave = [70.0] * 10
         self.state: Dict[str, Any] = {}
+        self._last_remote_seq: int = -1
 
     def _login(self):
         try:
@@ -101,9 +102,42 @@ class RackTouchApp:
                 return self._api(method, path, body=body, _retry=False)
             raise
 
-    def refresh_state(self):
+    def _apply_remote_ctrl(self, ctrl: Optional[Dict[str, Any]], drv: Optional[ILI9341TouchDriver] = None) -> bool:
+        if not isinstance(ctrl, dict):
+            return False
+        seq = int(ctrl.get("seq") or 0)
+        if seq <= 0 or seq == self._last_remote_seq:
+            return False
+        self._last_remote_seq = seq
+        if ctrl.get("screen"):
+            self.screen = str(ctrl["screen"])
+        if ctrl.get("theme") in ("dark", "light"):
+            self.theme = str(ctrl["theme"])
+        if "standby_style" in ctrl and ctrl["standby_style"] is not None:
+            self.standby_style = int(ctrl["standby_style"]) % len(STANDBY_STYLE_NAMES)
+        if "brightness" in ctrl:
+            b = ctrl["brightness"]
+            self.manual_brightness = None if b is None else max(0, min(100, int(b)))
+        if "idle_standby_secs" in ctrl and ctrl["idle_standby_secs"] is not None:
+            self.idle_standby_secs = max(10.0, float(ctrl["idle_standby_secs"]))
+        if "idle_sleep_secs" in ctrl and ctrl["idle_sleep_secs"] is not None:
+            self.idle_sleep_secs = max(0.0, float(ctrl["idle_sleep_secs"]))
+        # 網頁下發控制時立即喚醒螢幕（除非使用者指定息屏 brightness == 0）
+        if self.manual_brightness == 0:
+            if drv:
+                drv.set_backlight(0)
+        else:
+            self.last_touch_ts = time.time()
+            if drv:
+                drv.set_backlight(self.manual_brightness if self.manual_brightness is not None else 100)
+        logger.info("Applied remote TFT control seq=%d screen=%s theme=%s style=%d bright=%s",
+                    seq, self.screen, self.theme, self.standby_style, self.manual_brightness)
+        return True
+
+    def refresh_state(self, drv: Optional[ILI9341TouchDriver] = None):
         try:
             data = self._api("GET", "/api/tft/state")
+            self._apply_remote_ctrl(data.get("remote_ctrl"), drv=drv)
             w = float(((data.get("snapshot") or {}).get("energy_live") or {}).get("total_watts") or 0)
             if w > 0:
                 self._power_wave = (self._power_wave + [w])[-10:]
@@ -361,8 +395,11 @@ class RackTouchApp:
                 idle = now - self.last_touch_ts
                 night = bool(((self.state.get("snapshot") or {}).get("night_mode") or {}).get("active"))
                 hr = datetime.datetime.now().hour
-                deep_night_off = (1 <= hr < 7) and idle > 60
-                if idle > self.idle_sleep_secs or deep_night_off:
+                allow_sleep = self.idle_sleep_secs > 0
+                deep_night_off = allow_sleep and (1 <= hr < 7) and idle > 60
+                if self.manual_brightness == 0:
+                    drv.set_backlight(0)
+                elif (allow_sleep and idle > self.idle_sleep_secs) or deep_night_off:
                     drv.set_backlight(0)
                 elif self.manual_brightness is not None:
                     drv.set_backlight(self.manual_brightness)
@@ -375,7 +412,7 @@ class RackTouchApp:
                     self.screen = "standby"
 
                 if (now - last_refresh) >= 2.0:
-                    self.refresh_state()
+                    self.refresh_state(drv=drv)
                     # P0-2: 新未讀關鍵告警自動亮屏彈窗
                     al = next((a for a in (self.state.get("alerts_recent") or []) if not a.get("acknowledged")), None)
                     if al and al.get("id") != self._seen_alert_id:

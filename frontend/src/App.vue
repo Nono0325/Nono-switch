@@ -298,6 +298,11 @@
           @toast="showToast"
         />
 
+        <V5OperationsSuiteCard v-else-if="currentTab === 'tft'"
+          section="tft_ops"
+          @toast="showToast"
+        />
+
         <!-- 工作台同源內嵌 Open WebUI / OpenClaw（保活 v-show，切換分頁不中斷 AI 對話與連線） -->
         <EmbeddedWorkspaceView
           v-if="mountedEmbeds.openwebui"
@@ -391,6 +396,7 @@ const TAB_LOADERS = {
   nas: () => import('./views/IntegrationsView.vue'),
   ha: () => import('./views/IntegrationsView.vue'),
   settings: () => import('./views/SettingsOtaView.vue'),
+  tft: () => import('./components/V5OperationsSuiteCard.vue'),
   openwebui: () => import('./views/EmbeddedWorkspaceView.vue'),
   openclaw: () => import('./views/EmbeddedWorkspaceView.vue')
 }
@@ -415,6 +421,7 @@ const GitHubTrendingView = defineAsyncComponent(TAB_LOADERS.github_trending)
 const CourseHubView = defineAsyncComponent(TAB_LOADERS.courses)
 const IntegrationsView = defineAsyncComponent(TAB_LOADERS.nas)
 const SettingsOtaView = defineAsyncComponent(TAB_LOADERS.settings)
+const V5OperationsSuiteCard = defineAsyncComponent(TAB_LOADERS.tft)
 const EmbeddedWorkspaceView = defineAsyncComponent(TAB_LOADERS.openwebui)
 
 const { t, td } = useI18n()
@@ -609,6 +616,7 @@ const navGroups = computed(() => {
       label: t('系統與研究'),
       items: [
         { id: 'privacy_ai', icon: '🧪', label: t('隱私 AI 實驗室') },
+        { id: 'tft', icon: '🖥️', label: t('2.8 吋實體螢幕') },
         { id: 'settings', icon: '⚙️', label: t('系統設定與 OTA') }
       ]
     }

@@ -18,29 +18,107 @@
       </div>
     </div>
 
-    <!-- 2.8 吋 ILI9341 方案 D 雙態觸控螢幕即時預覽 (320×240) -->
-    <div v-if="section === 'all' || section === 'tft_ops'" class="rm-inset p-4 space-y-3">
+    <!-- 2.8 吋 ILI9341 方案 D 雙態觸控螢幕即時預覽與實體遠端控制台 (320×240) -->
+    <div v-if="section === 'all' || section === 'tft_ops'" class="rm-inset p-4 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
+        <div class="flex items-center gap-2 flex-wrap">
           <div class="text-xs font-semibold rm-text">{{ $t('2.8 吋 320×240 SPI 觸控螢幕即時預覽（方案 D 雙態旗艦版）') }}</div>
-          <div class="text-[11px] rm-text-muted">{{ $t('雙獨立 SPI0(顯示) + SPI1(觸控) 全腳位分開零共用，避開繼電器 BCM 17/27/22') }}</div>
+          <span class="text-[10px] px-2 py-0.5 rounded-full font-mono border"
+            :class="tftService.active ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35' : 'bg-zinc-500/15 rm-text-muted border-rack-border'">
+            {{ tftService.active ? $t('● 實體螢幕服務運行中') : ('○ ' + (tftService.state || 'standby')) }}
+          </span>
         </div>
         <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-          <button v-for="s in tftScreens" :key="s.id" @click="selectTftScreen(s.id)"
-            class="px-2.5 py-1 rounded-md border transition"
-            :class="tftScreen === s.id ? 'rm-btn-primary border-transparent' : 'rm-btn-ghost border-rack-border'">
-            {{ s.label }}
+          <button @click="wakeTftNow" :disabled="tftBusy"
+            class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition">
+            {{ $t('💡 喚醒亮屏') }}
+          </button>
+          <button @click="restartTftDriver" :disabled="tftBusy"
+            class="px-2.5 py-1 rounded-lg rm-btn-ghost border border-rack-border font-semibold transition">
+            {{ $t('🔄 重啟螢幕驅動') }}
           </button>
         </div>
       </div>
-      <div class="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-        <img :src="tftPreviewUrl" alt="TFT 320x240 Preview"
-          class="w-[320px] h-[240px] rounded-xl border-2 border-rack-border bg-black object-contain shrink-0" />
-        <div class="text-xs rm-text-secondary space-y-2 leading-relaxed">
-          <p>{{ $t('待機 30 秒自動切回沉浸式大字鐘／天氣／功耗波形看板；輕觸任一處即可進入 4 頁籤與 3×2 防誤觸巨型快控鍵。') }}</p>
-          <p class="font-mono text-[11px] rm-text-muted">LCD(SPI0): CS=8 SDI=10 SDO=9 SCK=11 DC=24 RST=25 LED=12</p>
-          <p class="font-mono text-[11px] rm-text-muted">Touch(SPI1): T_CS=18 T_DO=19 T_DIN=20 T_CLK=21 T_IRQ=23</p>
-          <button @click="refreshTft" class="px-3 py-1 rounded-lg rm-btn-ghost text-xs">{{ $t('刷新螢幕預覽') }}</button>
+
+      <!-- 畫面即時切換（點擊同步預覽並推送到實體 2.8 吋螢幕） -->
+      <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+        <span class="rm-text-muted mr-1">{{ $t('切換畫面：') }}</span>
+        <button v-for="s in tftScreens" :key="s.id" @click="selectTftScreen(s.id, true)"
+          class="px-2.5 py-1 rounded-md border transition"
+          :class="tftScreen === s.id ? 'rm-btn-primary border-transparent' : 'rm-btn-ghost border-rack-border'">
+          {{ s.label }}
+        </button>
+      </div>
+
+      <div class="flex flex-col lg:flex-row items-start gap-5">
+        <div class="space-y-2 shrink-0">
+          <img :src="tftPreviewUrl" alt="TFT 320x240 Preview"
+            class="w-[320px] h-[240px] rounded-xl border-2 border-rack-border bg-black object-contain" />
+          <div class="flex items-center justify-between gap-2 text-[11px]">
+            <span class="font-mono rm-text-muted">ILI9341 SPI0 + XPT2046 SPI1</span>
+            <button @click="refreshTft" class="px-2.5 py-1 rounded-lg rm-btn-ghost border border-rack-border">{{ $t('刷新螢幕預覽') }}</button>
+          </div>
+        </div>
+
+        <!-- 實體 2.8 吋螢幕硬體控制選項（亮度 / 待機風格 / 主題 / 自動息屏） -->
+        <div class="flex-1 w-full space-y-3 text-xs">
+          <!-- 背光亮度 -->
+          <div class="space-y-1.5">
+            <div class="text-[11px] font-semibold rm-text-secondary">{{ $t('🔆 背光亮度控制') }}</div>
+            <div class="flex flex-wrap gap-1.5">
+              <button v-for="b in brightnessOpts" :key="String(b.val)" @click="applyTftControl({ brightness: b.val })" :disabled="tftBusy"
+                class="px-2.5 py-1 rounded-lg border text-[11px] font-medium transition"
+                :class="tftCtrl.brightness === b.val ? 'bg-amber-500/20 text-amber-300 border-amber-400/50' : 'rm-btn-ghost border-rack-border'">
+                {{ b.label }}
+              </button>
+            </div>
+          </div>
+
+          <!-- 待機看板風格 -->
+          <div class="space-y-1.5">
+            <div class="text-[11px] font-semibold rm-text-secondary">{{ $t('🎨 待機畫面風格') }}</div>
+            <div class="flex flex-wrap gap-1.5">
+              <button v-for="st in standbyStyleOpts" :key="st.val" @click="applyTftControl({ standby_style: st.val, screen: 'standby' })" :disabled="tftBusy"
+                class="px-2.5 py-1 rounded-lg border text-[11px] font-medium transition"
+                :class="tftCtrl.standby_style === st.val ? 'bg-sky-500/20 text-sky-400 border-sky-400/50' : 'rm-btn-ghost border-rack-border'">
+                {{ st.label }}
+              </button>
+            </div>
+          </div>
+
+          <!-- 主題與自動息屏 -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div class="space-y-1.5">
+              <div class="text-[11px] font-semibold rm-text-secondary">{{ $t('🌓 螢幕顯示主題') }}</div>
+              <div class="flex gap-1.5">
+                <button @click="applyTftControl({ theme: 'dark' })" :disabled="tftBusy"
+                  class="flex-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition"
+                  :class="tftCtrl.theme === 'dark' ? 'bg-sky-500/20 text-sky-400 border-sky-400/50' : 'rm-btn-ghost border-rack-border'">
+                  {{ $t('🌙 極簡曜石黑') }}
+                </button>
+                <button @click="applyTftControl({ theme: 'light' })" :disabled="tftBusy"
+                  class="flex-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-medium transition"
+                  :class="tftCtrl.theme === 'light' ? 'bg-sky-500/20 text-sky-400 border-sky-400/50' : 'rm-btn-ghost border-rack-border'">
+                  {{ $t('☀️ 瑞士極簡白') }}
+                </button>
+              </div>
+            </div>
+
+            <div class="space-y-1.5">
+              <div class="text-[11px] font-semibold rm-text-secondary">{{ $t('⏱️ 閒置自動息屏時間') }}</div>
+              <select :value="tftCtrl.idle_sleep_secs" @change="applyTftControl({ idle_sleep_secs: Number($event.target.value) })" :disabled="tftBusy"
+                class="w-full px-2.5 py-1.5 rounded-lg bg-rack-dark border border-rack-border text-xs rm-text outline-none">
+                <option :value="0">{{ $t('永不息屏 (保持常亮)') }}</option>
+                <option :value="60">{{ $t('閒置 1 分鐘息屏') }}</option>
+                <option :value="300">{{ $t('閒置 5 分鐘息屏 (預設)') }}</option>
+                <option :value="900">{{ $t('閒置 15 分鐘息屏') }}</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="text-[11px] rm-text-muted font-mono pt-1 border-t border-rack-border/60">
+            LCD(SPI0): CS=8 SDI=10 SDO=9 SCK=11 DC=24 RST=25 LED=12 · Touch(SPI1): T_CS=18 T_DO=19 T_DIN=20 T_CLK=21 T_IRQ=23
+          </div>
         </div>
       </div>
     </div>
@@ -195,6 +273,16 @@ const nasFolderInput = ref(null)
 const nasUpProg = reactive({ cur: 0, tot: 0, pct: 0, name: '', eta: '--' })
 const tftScreen = ref('standby')
 const tftNonce = ref(Date.now())
+const tftBusy = ref(false)
+const tftService = ref({ active: false, state: '' })
+const tftCtrl = reactive({
+  screen: 'standby',
+  theme: 'dark',
+  standby_style: 0,
+  brightness: null,
+  idle_standby_secs: 30,
+  idle_sleep_secs: 300,
+})
 
 const tftScreens = computed(() => [
   { id: 'standby', label: t('待機看板') },
@@ -207,17 +295,91 @@ const tftScreens = computed(() => [
   { id: 'settings', label: t('螢幕設定') }
 ])
 
+const brightnessOpts = computed(() => [
+  { val: null, label: t('✨ 自動調光') },
+  { val: 0, label: t('🌑 息屏 0%') },
+  { val: 15, label: t('🌙 微亮 15%') },
+  { val: 50, label: t('🌤️ 舒適 50%') },
+  { val: 100, label: t('☀️ 全亮 100%') },
+])
+
+const standbyStyleOpts = computed(() => [
+  { val: 0, label: t('綜合看板') },
+  { val: 1, label: t('翻頁大鐘') },
+  { val: 2, label: t('量化行情') },
+  { val: 3, label: t('功耗波形') },
+])
+
 const tftPreviewUrl = computed(() => {
-  const tok = encodeURIComponent(getAuthToken() || '')
-  return `/api/tft/preview.png?screen=${tftScreen.value}&token=${tok}&_t=${tftNonce.value}`
+  return `/api/tft/preview.png?screen=${tftScreen.value}&theme=${tftCtrl.theme}&style=${tftCtrl.standby_style}&_t=${tftNonce.value}`
 })
 
-function selectTftScreen(id) {
+async function loadTftControl() {
+  try {
+    const res = await apiFetch('/api/tft/control')
+    if (res.service) tftService.value = res.service
+    if (res.control) {
+      tftCtrl.screen = res.control.screen || 'standby'
+      tftCtrl.theme = res.control.theme || 'dark'
+      tftCtrl.standby_style = Number(res.control.standby_style || 0)
+      tftCtrl.brightness = res.control.brightness === undefined ? null : res.control.brightness
+      tftCtrl.idle_standby_secs = Number(res.control.idle_standby_secs ?? 30)
+      tftCtrl.idle_sleep_secs = Number(res.control.idle_sleep_secs ?? 300)
+      tftScreen.value = tftCtrl.screen
+    }
+  } catch {}
+}
+
+async function applyTftControl(patch) {
+  tftBusy.value = true
+  try {
+    const res = await apiFetch('/api/tft/control', { method: 'POST', body: patch })
+    if (res.service) tftService.value = res.service
+    if (res.control) {
+      tftCtrl.screen = res.control.screen || tftCtrl.screen
+      tftCtrl.theme = res.control.theme || tftCtrl.theme
+      tftCtrl.standby_style = Number(res.control.standby_style || 0)
+      tftCtrl.brightness = res.control.brightness === undefined ? null : res.control.brightness
+      tftCtrl.idle_sleep_secs = Number(res.control.idle_sleep_secs ?? 300)
+      tftScreen.value = tftCtrl.screen
+    }
+    tftNonce.value = Date.now()
+    emit('toast', t('✓ 已即時同步設定至 2.8 吋實體螢幕'))
+  } catch (e) {
+    emit('toast', e.message || t('螢幕設定失敗'), 'error')
+  } finally {
+    tftBusy.value = false
+  }
+}
+
+function selectTftScreen(id, syncHardware = false) {
   tftScreen.value = id
   tftNonce.value = Date.now()
+  if (syncHardware) {
+    applyTftControl({ screen: id })
+  }
 }
+
+async function wakeTftNow() {
+  await applyTftControl({ brightness: tftCtrl.brightness === 0 ? 100 : tftCtrl.brightness, screen: tftScreen.value })
+}
+
+async function restartTftDriver() {
+  tftBusy.value = true
+  try {
+    const res = await apiFetch('/api/tft/restart', { method: 'POST', body: {} })
+    if (res.service) tftService.value = res.service
+    emit('toast', res.message || t('已重啟 2.8 吋實體螢幕驅動'), res.ok ? 'info' : 'error')
+  } catch (e) {
+    emit('toast', e.message || t('重啟失敗'), 'error')
+  } finally {
+    tftBusy.value = false
+  }
+}
+
 function refreshTft() {
   tftNonce.value = Date.now()
+  loadTftControl()
 }
 
 async function loadLan(refresh = false) {
@@ -394,8 +556,9 @@ async function logoutAllDevices() {
 }
 
 onMounted(() => {
-  loadLan(false)
-  loadUps()
-  loadNasFiles('')
+  if (props.section === 'all' || props.section === 'tft_ops') loadTftControl()
+  if (props.section === 'all' || props.section === 'lan') loadLan(false)
+  if (props.section === 'all' || props.section === 'ups') loadUps()
+  if (props.section === 'all' || props.section === 'nas_files') loadNasFiles('')
 })
 </script>

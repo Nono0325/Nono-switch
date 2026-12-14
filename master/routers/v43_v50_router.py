@@ -172,6 +172,42 @@ def create_v43_v50_router(listener, extract_ip_fn: Callable[[Request], str]) -> 
             pass
         return _weather_cache["text"]
 
+    def _get_tft_ctrl() -> dict:
+        defaults = {
+            "screen": "standby",
+            "theme": "dark",
+            "standby_style": 0,
+            "brightness": None,  # None = auto, or 0/15/50/100
+            "idle_standby_secs": 30,
+            "idle_sleep_secs": 300,  # 0 = 永不自動息屏 (常亮)
+            "seq": 0,
+            "updated_at": 0.0,
+        }
+        raw = listener.db.get_meta("tft_remote_ctrl", "")
+        if raw:
+            try:
+                import json
+                parsed = json.loads(raw)
+                if isinstance(parsed, dict):
+                    defaults.update(parsed)
+            except Exception:
+                pass
+        return defaults
+
+    def _check_tft_service_active() -> dict:
+        import platform, subprocess
+        if platform.system().lower() == "windows":
+            return {"active": False, "state": "dev-windows"}
+        try:
+            r = subprocess.run(
+                ["systemctl", "is-active", "rack-tft.service"],
+                capture_output=True, text=True, timeout=3,
+            )
+            st = (r.stdout or r.stderr or "").strip() or "unknown"
+            return {"active": st == "active", "state": st}
+        except Exception as e:
+            return {"active": False, "state": str(e)[:60]}
+
     async def _build_tft_state() -> dict:
         snap = await listener.get_latest_snapshot()
         return {
@@ -184,11 +220,70 @@ def create_v43_v50_router(listener, extract_ip_fn: Callable[[Request], str]) -> 
             "alerts_recent": listener.alerts.list_events(limit=5),
             "weather_text": _get_live_weather_text(),
             "version": listener.ota.get_local_version(),
+            "remote_ctrl": _get_tft_ctrl(),
         }
 
     @router.get("/api/tft/state")
     async def get_tft_state_payload():
         return await _build_tft_state()
+
+    @router.get("/api/tft/control")
+    def get_tft_control():
+        return {
+            "control": _get_tft_ctrl(),
+            "service": _check_tft_service_active(),
+        }
+
+    @router.post("/api/tft/control")
+    def update_tft_control(payload: dict):
+        import json
+        payload = payload or {}
+        ctrl = _get_tft_ctrl()
+        valid_screens = {"standby", "overview", "nodes", "quant", "quick", "quick2", "qr", "settings", "calibrate"}
+        if "screen" in payload and str(payload["screen"]) in valid_screens:
+            ctrl["screen"] = str(payload["screen"])
+        if "theme" in payload and str(payload["theme"]) in ("dark", "light"):
+            ctrl["theme"] = str(payload["theme"])
+        if "standby_style" in payload:
+            ctrl["standby_style"] = max(0, min(3, int(payload["standby_style"] or 0)))
+        if "brightness" in payload:
+            b = payload["brightness"]
+            if b is None or str(b).strip().lower() == "auto" or b == "":
+                ctrl["brightness"] = None
+            else:
+                ctrl["brightness"] = max(0, min(100, int(b)))
+        if "idle_standby_secs" in payload:
+            ctrl["idle_standby_secs"] = max(10, min(600, int(payload["idle_standby_secs"] or 30)))
+        if "idle_sleep_secs" in payload:
+            ctrl["idle_sleep_secs"] = max(0, min(3600, int(payload["idle_sleep_secs"] or 0)))
+        ctrl["seq"] = int(ctrl.get("seq") or 0) + 1
+        ctrl["updated_at"] = time.time()
+        listener.db.set_meta("tft_remote_ctrl", json.dumps(ctrl, ensure_ascii=False))
+        return {
+            "status": "applied",
+            "control": ctrl,
+            "service": _check_tft_service_active(),
+        }
+
+    @router.post("/api/tft/restart")
+    def restart_tft_service():
+        import platform, subprocess
+        if platform.system().lower() == "windows":
+            return {"ok": False, "message": "Windows 開發環境不支援重啟 Pi 4 systemd 服務"}
+        try:
+            r = subprocess.run(
+                ["sudo", "-n", "systemctl", "restart", "rack-tft.service"],
+                capture_output=True, text=True, timeout=15,
+            )
+            if r.returncode != 0:
+                r = subprocess.run(
+                    ["systemctl", "restart", "rack-tft.service"],
+                    capture_output=True, text=True, timeout=15,
+                )
+            svc = _check_tft_service_active()
+            return {"ok": svc["active"], "service": svc, "message": "已重新啟動 2.8 吋實體螢幕驅動服務" if svc["active"] else (r.stderr or "重啟失敗")}
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"重啟失敗: {e}")
 
     @router.get("/api/tft/preview.png")
     async def render_tft_preview_png(screen: str = Query("standby"), theme: str = Query("dark"), style: int = Query(0)):
