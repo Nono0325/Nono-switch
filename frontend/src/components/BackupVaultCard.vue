@@ -39,6 +39,32 @@
       </div>
     </div>
 
+    <!-- S6: Pi 4 Master -> Kali Pi 4 中控熱備援同步 -->
+    <div class="rm-inset border border-sky-500/30 rounded-xl p-4 space-y-2.5 text-xs">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div class="font-semibold text-sky-400">{{ $t('🛡️ Kali Pi 4 (8GB) 中控熱備援同步 (Failover)') }}</div>
+          <div class="text-[11px] rm-text-muted mt-0.5">
+            {{ $t('每日熱備份主控資料庫與一鍵接管腳本至 Kali ({ip}:{dir})，Pi 4 Master 故障時 3 分鐘內接管全機櫃', { ip: failover.target_ip || '192.168.50.239', dir: failover.remote_dir || '/opt/rack-failover' }) }}
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button @click="syncFailover" :disabled="failoverBusy"
+            class="px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-semibold">
+            {{ failoverBusy ? $t('熱同步中...') : $t('🔄 立即同步至 Kali 熱備援') }}
+          </button>
+          <button @click="copyTakeoverCmd"
+            class="px-2.5 py-1.5 rounded-lg rm-btn-ghost border border-rack-border font-mono">
+            {{ $t('📋 複製故障接管指令') }}
+          </button>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-3 text-[11px] font-mono rm-text-secondary">
+        <span>{{ $t('狀態：') }}{{ failover.last_status === 'ok' ? $t('✅ 已同步 ({kb} KB)', { kb: failover.db_size_kb || 0 }) : (failover.last_error || $t('尚未執行首次同步')) }}</span>
+        <span v-if="failover.last_sync_ts">· {{ formatTime(failover.last_sync_ts) }}</span>
+      </div>
+    </div>
+
     <div v-if="(overview.local_backups || []).length" class="space-y-2">
       <div class="text-[11px] font-medium rm-text-muted">{{ $t('可下載加密備份檔 (.tar.gz)') }}</div>
       <div class="divide-y divide-rack-border border border-rack-border rounded-lg overflow-hidden">
@@ -73,6 +99,8 @@ import { useI18n } from '../i18n'
 const { t, locale } = useI18n()
 const emit = defineEmits(['toast'])
 const overview = ref({ config: {}, local_backups: [], history: [] })
+const failover = ref({})
+const failoverBusy = ref(false)
 const busy = ref(false)
 
 const cfg = computed(() => overview.value.config || {})
@@ -167,5 +195,36 @@ async function uploadAndRestore(ev) {
   }
 }
 
-onMounted(load)
+async function loadFailover() {
+  try {
+    failover.value = await apiFetch('/api/failover/status')
+  } catch {}
+}
+
+async function syncFailover() {
+  failoverBusy.value = true
+  try {
+    const res = await apiFetch('/api/failover/sync', { method: 'POST', body: {} })
+    failover.value = res
+    emit('toast', res.message || t('已完成 Kali 熱備援同步'))
+  } catch (e) {
+    emit('toast', e.message || t('熱備援同步失敗'), 'error')
+  } finally {
+    failoverBusy.value = false
+  }
+}
+
+async function copyTakeoverCmd() {
+  try {
+    await navigator.clipboard.writeText(failover.value.takeover_cmd || 'sudo bash /opt/rack-failover/failover-takeover.sh')
+    emit('toast', t('已複製 Kali 中控故障接管指令'))
+  } catch {
+    emit('toast', t('複製失敗，請手動複製'), 'error')
+  }
+}
+
+onMounted(() => {
+  load()
+  loadFailover()
+})
 </script>

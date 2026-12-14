@@ -43,7 +43,7 @@ class UptimeMonitorService:
 
         return [
             {"id": "ollama", "name": "Ollama GPU 推論", "host": xavier_ip, "node_id": "jetson_agx", "url": f"http://{xavier_ip}:11435/api/tags"},
-            {"id": "open_webui", "name": "Open WebUI", "host": nano_ip, "node_id": "jetson_nano", "url": f"http://{nano_ip}:3000/"},
+            {"id": "open_webui", "name": "Open WebUI", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:3000/"},
             {"id": "openclaw", "name": "OpenClaw 代理", "host": nano_ip, "node_id": "jetson_nano", "url": f"http://{nano_ip}:18789/"},
             {"id": "home_assistant", "name": "Home Assistant", "host": ha_ip, "node_id": "rpi_4g_ha", "url": f"http://{ha_ip}:8123/"},
             {"id": "matter_hub", "name": "Google Home Matter", "host": ha_ip, "node_id": "rpi_4g_ha", "url": f"http://{ha_ip}:8482/api/matter/bridges"},

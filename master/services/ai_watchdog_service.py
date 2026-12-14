@@ -55,7 +55,7 @@ WHITELIST_ACTIONS = {
 # 核心服務 -> 預設白名單修復對應 (node_id, action, action_target, probe_url_template)
 SERVICE_REMEDIATION_MAP: Dict[str, Dict[str, str]] = {
     "ollama": {"node_id": "jetson_agx", "action": "restart_service", "target": "ollama"},
-    "open_webui": {"node_id": "jetson_nano", "action": "restart_container", "target": "open-webui"},
+    "open_webui": {"node_id": "kali_pi4_8g", "action": "restart_container", "target": "open-webui"},
     "openclaw": {"node_id": "jetson_nano", "action": "restart_container", "target": "openclaw"},
     "home_assistant": {"node_id": "rpi_4g_ha", "action": "restart_container", "target": "homeassistant"},
     "matter_hub": {"node_id": "rpi_4g_ha", "action": "restart_container", "target": "matter-hub"},

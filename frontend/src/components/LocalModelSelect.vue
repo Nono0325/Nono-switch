@@ -9,6 +9,12 @@
       <option v-if="allowAuto" value="">
         {{ $t('⚡ 自動最佳 (優先 RTX 4070 → AGX)') }}
       </option>
+      <option v-if="allowAuto" value="auto:fast">
+        {{ $t('🚀 自動極速 (優先輕量熱載入 · 3秒秒回)') }}
+      </option>
+      <option v-if="allowAuto" value="auto:deep">
+        {{ $t('🧠 自動深度 (優先 RTX 4070 14B · 離線自動喚醒)') }}
+      </option>
       <optgroup v-for="grp in groupedModels" :key="grp.node_id"
         :label="`${grp.role === 'elastic_pc' ? '🖥️' : '🚀'} ${grp.node_name} (${grp.models.length})`">
         <option v-for="m in grp.models" :key="m.value" :value="valueMode === 'name' ? m.name : m.value">
@@ -98,7 +104,7 @@ const groupedModels = computed(() => {
 const totalModels = computed(() => (discovered.value?.models || []).length)
 
 const hasCurrentValue = computed(() => {
-  if (!props.modelValue) return true
+  if (!props.modelValue || ['auto', 'auto:fast', 'auto:deep'].includes(props.modelValue)) return true
   const models = discovered.value?.models || []
   return models.some(m => (props.valueMode === 'name' ? m.name : m.value) === props.modelValue)
 })

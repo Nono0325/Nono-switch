@@ -256,6 +256,13 @@
         </div>
 
         <div class="space-y-2">
+          <div v-if="!(alerts.channels || []).length"
+            class="p-3 rounded-xl bg-indigo-950/35 border border-indigo-500/35 text-[11px] text-indigo-200 leading-relaxed space-y-1">
+            <div class="font-bold text-indigo-300">{{ $t('💡 尚未綁定手機推播通道 — 30 秒快速啟用指南') }}</div>
+            <div>{{ $t('• Discord（最簡單）：進入任意伺服器頻道設定 → 整合 → Webhook → 複製網址貼到上方即可接收異常與 AI 修復戰報。') }}</div>
+            <div>{{ $t('• Telegram：私訊 @BotFather 建立 Bot 取得 Token，並透過 @userinfobot 取得 Chat ID。') }}</div>
+            <div>{{ $t('• 2.8 吋實體螢幕同步聯動：發生嚴重異常時，機櫃正面 2.8 吋螢幕亦會自動亮起紅框彈窗，支援現場點擊「AI 修復」。') }}</div>
+          </div>
           <div v-for="c in alerts.channels || []" :key="c.id" class="flex items-center justify-between p-2.5 rounded-xl bg-slate-900 border border-slate-800 text-xs">
             <div>
               <span class="font-semibold text-white">{{ c.name }}</span>

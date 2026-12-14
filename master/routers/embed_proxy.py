@@ -291,22 +291,27 @@ def create_embed_proxy_router(listener) -> APIRouter:
     def _resolve_target(app_id: str) -> Tuple[str, int]:
         nano = listener.db.get_device("jetson_nano", include_secrets=False) or {}
         nano_ip = nano.get("ip") or "192.168.50.229"
+        kali = listener.db.get_device("kali_pi4_8g", include_secrets=False) or {}
+        kali_ip = kali.get("ip") or "192.168.50.239"
         if app_id == "openclaw":
             return nano_ip, 18789
         if app_id == "openwebui":
-            return nano_ip, 3000
+            return kali_ip, 3000
         raise HTTPException(status_code=404, detail=f"不支援的工作台內嵌應用: {app_id}")
 
     @router.get("/api/workspace/embed-config")
     def get_embed_config():
         nano = listener.db.get_device("jetson_nano", include_secrets=False) or {}
         nano_ip = nano.get("ip") or "192.168.50.229"
+        kali = listener.db.get_device("kali_pi4_8g", include_secrets=False) or {}
+        kali_ip = kali.get("ip") or "192.168.50.239"
         return {
             "nano_ip": nano_ip,
+            "kali_ip": kali_ip,
             "openwebui": {
-                "name": "Open WebUI",
-                "host": f"{nano_ip}:3000",
-                "direct_url": f"http://{nano_ip}:3000/",
+                "name": "Open WebUI (Kali 8GB)",
+                "host": f"{kali_ip}:3000",
+                "direct_url": f"http://{kali_ip}:3000/",
                 "proxy_url": "/embed/openwebui/",
                 "prefer_proxy": False,
             },

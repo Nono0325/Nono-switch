@@ -104,6 +104,13 @@
         </div>
       </div>
 
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs pb-1">
+        <label class="inline-flex items-center gap-2 cursor-pointer text-slate-300">
+          <input type="checkbox" v-model="autoWolOnDeep" @change="saveModelPolicy" class="accent-sky-400" />
+          <span>{{ $t('🧠 S5 智慧分流：選「自動深度」且 RTX 4070 休眠時自動發送 WoL 喚醒（同時由 AGX 無縫墊檔）') }}</span>
+        </label>
+      </div>
+
       <div class="flex flex-col sm:flex-row gap-2">
         <LocalModelSelect v-model="chatModel" />
         <input v-model="chatPrompt" @keyup.enter="runQuickChat" class="flex-1 bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-sm outline-none focus:border-sky-500" :placeholder="$t('輸入問題直接測試邊緣大模型推論...')" />
@@ -152,6 +159,7 @@ const chatModel = ref('')
 const chatPrompt = ref(t('請用繁體中文簡短自我介紹'))
 const chatReply = ref('')
 const chatLoading = ref(false)
+const autoWolOnDeep = ref(true)
 
 const deployableNodes = computed(() =>
   Object.values(props.nodes || {}).filter(n => !['switch', 'router'].includes(n.type))
@@ -228,8 +236,25 @@ function onAutoRefresh() {
   loadMarketplace()
 }
 
+async function loadModelPolicy() {
+  try {
+    const p = await apiFetch('/api/local-models/policy')
+    if (p && p.auto_wol_on_deep !== undefined) autoWolOnDeep.value = Boolean(p.auto_wol_on_deep)
+  } catch {}
+}
+
+async function saveModelPolicy() {
+  try {
+    await apiFetch('/api/local-models/policy', { method: 'PUT', body: { auto_wol_on_deep: autoWolOnDeep.value } })
+    emit('toast', t('已更新智慧 AI 雙機分流與自動喚醒策略'))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
 onMounted(() => {
   loadMarketplace()
+  loadModelPolicy()
   window.addEventListener('rm:auto-refresh', onAutoRefresh)
 })
 

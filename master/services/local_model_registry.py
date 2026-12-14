@@ -38,6 +38,56 @@ class LocalModelRegistry:
         self.listener = listener
         self._cache: Optional[Dict[str, Any]] = None
         self._cache_ts: float = 0.0
+        self._last_wol_ts: float = 0.0
+        self._load_policy()
+
+    def _load_policy(self):
+        defaults = {
+            "auto_wol_on_deep": True,
+            "fast_model": "",
+            "deep_model": "",
+        }
+        rec = self.db.get_service_config("local_model_policy", include_secrets=False) or {}
+        stored = rec.get("config") if isinstance(rec.get("config"), dict) else rec
+        merged = dict(defaults)
+        if isinstance(stored, dict):
+            for k in defaults:
+                if k in stored:
+                    merged[k] = stored[k]
+        self.policy = merged
+
+    def get_policy(self) -> Dict[str, Any]:
+        return dict(self.policy)
+
+    def update_policy(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        if "auto_wol_on_deep" in payload:
+            self.policy["auto_wol_on_deep"] = bool(payload["auto_wol_on_deep"])
+        if "fast_model" in payload and payload["fast_model"] is not None:
+            self.policy["fast_model"] = str(payload["fast_model"]).strip()[:120]
+        if "deep_model" in payload and payload["deep_model"] is not None:
+            self.policy["deep_model"] = str(payload["deep_model"]).strip()[:120]
+        self.db.set_service_config("local_model_policy", True, self.policy, {})
+        return self.get_policy()
+
+    def _maybe_wol_elastic_pc(self) -> bool:
+        """深度模式若 RTX 4070 休眠中且策略允許，在背景發送 WoL 喚醒封包（5 分鐘冷卻防重複）"""
+        if not self.policy.get("auto_wol_on_deep"):
+            return False
+        now = time.time()
+        if (now - self._last_wol_ts) < 300.0:
+            return False
+        try:
+            from services.ai_watchdog_service import send_wol_magic_packet
+            for d in (self.db.list_devices(include_secrets=False) or []):
+                if d.get("ephemeral") or d.get("type") in ("x86_minipc", "pc_compute"):
+                    mac = (d.get("mac") or "").strip()
+                    if mac and send_wol_magic_packet(mac):
+                        self._last_wol_ts = now
+                        logger.info(f"[LocalModels] 深度模式自動發送 WoL 喚醒彈性算力節點 {d.get('name')} ({mac})")
+                        return True
+        except Exception:
+            pass
+        return False
 
     def _collect_candidate_hosts(self) -> List[Dict[str, Any]]:
         """彙整全機櫃所有可能提供 Ollama API 的節點（依優先權排序）"""
@@ -218,6 +268,7 @@ class LocalModelRegistry:
             "total_nodes": len(nodes_out),
             "total_models": len(models_out),
             "default_best": default_best["value"] if default_best else "",
+            "policy": self.get_policy(),
             "nodes": nodes_out,
             "models": models_out,
         }
@@ -258,7 +309,32 @@ class LocalModelRegistry:
         if raw.lower().startswith("xavier:"):
             raw = f"jetson_agx::{raw.split(':', 1)[1]}"
 
-        if raw and raw.lower() != "auto":
+        # S5: 智慧任務分流模式 (auto:fast 極速常駐 AGX / auto:deep 深度優先 RTX 4070 + 可選自動 WoL)
+        if raw.lower() == "auto:fast":
+            if self.policy.get("fast_model"):
+                return await self.resolve_model(self.policy["fast_model"], prefer_coding=prefer_coding)
+            usable = [m for m in models if "embed" not in m["name"].lower() and not m.get("yielding")]
+            if usable:
+                # 優先挑選體積最小、回應最快的常駐模型（如 gemma3:4b / qwen2.5:7b）
+                fast_sorted = sorted(usable, key=lambda x: (0 if x["loaded"] else 1, x["size_gb"] or 99.0))
+                pick = fast_sorted[0]
+                return pick["ollama_url"], pick["name"], pick["node_name"]
+
+        if raw.lower() == "auto:deep":
+            if self.policy.get("deep_model"):
+                return await self.resolve_model(self.policy["deep_model"], prefer_coding=prefer_coding)
+            usable = [m for m in models if "embed" not in m["name"].lower() and not m.get("yielding")]
+            pc_models = [m for m in usable if m.get("role") == "elastic_pc"]
+            if pc_models:
+                pick = sorted(pc_models, key=lambda x: (-x["size_gb"], x["name"]))[0]
+                return pick["ollama_url"], pick["name"], pick["node_name"]
+            # RTX 4070 目前未上線：背景發送 WoL 喚醒並無縫以 AGX 最大模型立即完成本次請求
+            self._maybe_wol_elastic_pc()
+            if usable:
+                pick = sorted(usable, key=lambda x: (-x["size_gb"], x["name"]))[0]
+                return pick["ollama_url"], pick["name"], pick["node_name"]
+
+        if raw and raw.lower() not in ("auto", "auto:fast", "auto:deep"):
             if "::" in raw:
                 target_node, target_model = raw.split("::", 1)
                 exact = next(

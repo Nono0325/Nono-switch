@@ -64,6 +64,7 @@ class RackTouchApp:
         self.pending_confirm_msg = ""
         self.cal_points: List[tuple] = []
         self._seen_alert_id: Optional[int] = None
+        self._seen_watchdog_id: Optional[str] = None
 
         self.last_touch_ts = time.time()
         self.toast = ""
@@ -272,7 +273,19 @@ class RackTouchApp:
 
         # 安全非破壞性快控動作
         try:
-            if act == "alert_ack":
+            if act == "alert_ai_heal":
+                wd = self.state.get("watchdog_open")
+                if wd and wd.get("id"):
+                    self._api("POST", f"/api/ai-watchdog/incidents/{wd['id']}/heal", {})
+                    self.set_toast("已執行 AI 白名單修復")
+                else:
+                    self._api("POST", "/api/ai-watchdog/audit", {})
+                    self.set_toast("已啟動 AI 全機櫃健檢")
+                self.screen = "overview"
+            elif act == "alert_ack":
+                wd = self.state.get("watchdog_open")
+                if wd and wd.get("id"):
+                    self._api("POST", f"/api/ai-watchdog/incidents/{wd['id']}/resolve", {})
                 self._api("POST", "/api/alerts/acknowledge", {})
                 self.screen = "overview"
                 self.set_toast("告警已標記為已讀")
@@ -300,7 +313,7 @@ class RackTouchApp:
                 self._api("POST", "/api/docker/jetson_nano/openclaw/restart", {})
                 self.set_toast("已重啟 OpenClaw 容器")
             elif act == "act_restart_webui":
-                self._api("POST", "/api/docker/jetson_nano/open-webui/restart", {})
+                self._api("POST", "/api/docker/kali_pi4_8g/open-webui/restart", {})
                 self.set_toast("已重啟 Open WebUI 容器")
             elif act == "act_scan_lan":
                 self._api("GET", "/api/lan/devices?refresh=true")
@@ -413,7 +426,13 @@ class RackTouchApp:
 
                 if (now - last_refresh) >= 2.0:
                     self.refresh_state(drv=drv)
-                    # P0-2: 新未讀關鍵告警自動亮屏彈窗
+                    # P0-2 / S3: 新未讀關鍵告警或 AI Watchdog 未解決異常自動亮屏彈窗
+                    wd_open = self.state.get("watchdog_open")
+                    if wd_open and wd_open.get("id") != self._seen_watchdog_id:
+                        self._seen_watchdog_id = wd_open.get("id")
+                        self.screen = "alert_banner"
+                        self.last_touch_ts = now
+                        drv.set_backlight(90)
                     al = next((a for a in (self.state.get("alerts_recent") or []) if not a.get("acknowledged")), None)
                     if al and al.get("id") != self._seen_alert_id:
                         self._seen_alert_id = al.get("id")

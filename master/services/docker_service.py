@@ -254,3 +254,168 @@ class ClusterDockerService:
             "image": image,
             "message": f"已完成拉取最新映像檔 {image}",
         }
+
+    # ------------------------------------------------------------------
+    #  S4: 跨機容器安全升級與自動回滾 (Safe Upgrade + Auto-Rollback)
+    # ------------------------------------------------------------------
+    def _build_docker_run_args(self, cname: str, img: str, insp: Dict[str, Any]) -> str:
+        """從 docker inspect JSON 安全重組 docker run 參數（使用 shlex.quote 防注入）"""
+        import shlex
+        cfg = insp.get("Config") or {}
+        hc = insp.get("HostConfig") or {}
+        parts = ["run", "-d", "--name", shlex.quote(cname)]
+
+        rp = (hc.get("RestartPolicy") or {}).get("Name") or "unless-stopped"
+        if rp and rp != "no":
+            parts.extend(["--restart", shlex.quote(rp)])
+
+        net_mode = hc.get("NetworkMode") or ""
+        if net_mode and net_mode not in ("default", "bridge"):
+            parts.extend(["--network", shlex.quote(net_mode)])
+
+        if hc.get("Privileged"):
+            parts.append("--privileged")
+
+        # Port bindings (non-host network)
+        if net_mode != "host":
+            for cport, bindings in (hc.get("PortBindings") or {}).items():
+                for b in (bindings or []):
+                    hp = b.get("HostPort") or ""
+                    hip = b.get("HostIp") or ""
+                    if hp:
+                        spec = f"{hip}:{hp}:{cport}" if hip and hip != "0.0.0.0" else f"{hp}:{cport}"
+                        parts.extend(["-p", shlex.quote(spec)])
+
+        # Mounts (bind & volume)
+        for m in (insp.get("Mounts") or []):
+            mtype = m.get("Type")
+            dst = m.get("Destination") or ""
+            if not dst:
+                continue
+            ro = ":ro" if not m.get("RW", True) else ""
+            if mtype == "bind" and m.get("Source"):
+                parts.extend(["-v", shlex.quote(f"{m['Source']}:{dst}{ro}")])
+            elif mtype == "volume" and m.get("Name"):
+                parts.extend(["-v", shlex.quote(f"{m['Name']}:{dst}{ro}")])
+
+        # Env vars (跳過純容器預設 PATH)
+        for ev in (cfg.get("Env") or []):
+            if ev.startswith("PATH="):
+                continue
+            parts.extend(["-e", shlex.quote(ev)])
+
+        parts.append(shlex.quote(img))
+
+        # 保留自訂 Cmd（如 rustdesk hbbs -k _）
+        for arg in (cfg.get("Cmd") or []):
+            parts.append(shlex.quote(str(arg)))
+        return " ".join(parts)
+
+    def safe_upgrade_container(self, device_id: str, container_name: str) -> Dict[str, Any]:
+        """先打 rack-rollback 快照標籤 -> 拉取新版 -> 驗證健康；若啟動失敗自動回滾！"""
+        cname = validate_container_name(container_name)
+        dev = self.db.get_device(device_id, include_secrets=True)
+        if not dev:
+            raise KeyError(f"找不到節點：{device_id}")
+
+        rc, raw_insp, err = self._exec_docker(dev, f"inspect {cname}", timeout=15)
+        if rc != 0 or not raw_insp.strip():
+            raise RuntimeError(f"無法讀取容器組態：{(err or raw_insp).strip()[:160]}")
+        insp = json.loads(raw_insp)[0]
+        image = str((insp.get("Config") or {}).get("Image") or "").strip()
+        old_img_id = str(insp.get("Image") or "").strip()
+        if not re.match(r"^[a-zA-Z0-9._/:@-]{2,180}$", image):
+            raise ValueError(f"映像檔名稱不合法：{image}")
+
+        # 1. 建立本地安全回滾標籤 rack-rollback:<cname>
+        rollback_tag = f"rack-rollback:{cname.lower()}"
+        self._exec_docker(dev, f"tag {old_img_id} {rollback_tag}", timeout=15)
+
+        # 2. 拉取最新映像檔並比對 Digest / Image ID
+        rc_p, out_p, err_p = self._exec_docker(dev, f"pull {image}", timeout=180)
+        if rc_p != 0:
+            raise RuntimeError(f"拉取新映像檔失敗：{(err_p or out_p).strip()[:200]}")
+
+        rc_id, new_img_id, _ = self._exec_docker(dev, f"image inspect --format '{{{{.Id}}}}' {image}", timeout=10)
+        new_img_id = new_img_id.strip()
+        if new_img_id and new_img_id == old_img_id:
+            return {
+                "status": "up_to_date",
+                "upgraded": False,
+                "rolled_back": False,
+                "rollback_tag": rollback_tag,
+                "message": f"容器 {cname} ({image}) 已是最新版本，無需重建！",
+            }
+
+        # 3. 停用舊容器並更名為安全備份容器 -> 以新版映像重建
+        bak_name = f"{cname}-rmbak"
+        self._exec_docker(dev, f"rm -f {bak_name}", timeout=10)
+        self._exec_docker(dev, f"stop {cname}", timeout=25)
+        rc_rn, _, err_rn = self._exec_docker(dev, f"rename {cname} {bak_name}", timeout=10)
+        if rc_rn != 0:
+            self._exec_docker(dev, f"start {cname}", timeout=20)
+            raise RuntimeError(f"備份舊容器失敗，已恢復原容器：{err_rn[:150]}")
+
+        run_args = self._build_docker_run_args(cname, image, insp)
+        rc_run, out_run, err_run = self._exec_docker(dev, run_args, timeout=45)
+
+        # 4. 等待 6 秒驗證新容器是否穩定運行；失敗則自動秒級回滾！
+        healthy = False
+        if rc_run == 0:
+            time.sleep(6.0)
+            rc_st, st_out, _ = self._exec_docker(dev, f"inspect --format '{{{{.State.Running}}}}' {cname}", timeout=10)
+            healthy = (rc_st == 0 and st_out.strip().lower() == "true")
+
+        if not healthy:
+            self._exec_docker(dev, f"rm -f {cname}", timeout=15)
+            self._exec_docker(dev, f"rename {bak_name} {cname}", timeout=10)
+            self._exec_docker(dev, f"start {cname}", timeout=25)
+            self._cache = None
+            return {
+                "status": "rolled_back",
+                "upgraded": False,
+                "rolled_back": True,
+                "rollback_tag": rollback_tag,
+                "message": f"⚠️ 新版 {cname} 啟動異常，已自動秒級回滾至原版容器！({(err_run or out_run).strip()[:120]})",
+            }
+
+        self._exec_docker(dev, f"rm -f {bak_name}", timeout=15)
+        self._cache = None
+        return {
+            "status": "upgraded",
+            "upgraded": True,
+            "rolled_back": False,
+            "rollback_tag": rollback_tag,
+            "message": f"✅ 容器 {cname} 已平滑升級至最新 {image} 並驗證運行正常（已保留回滾快照 {rollback_tag}）",
+        }
+
+    def rollback_container(self, device_id: str, container_name: str) -> Dict[str, Any]:
+        """一鍵手動回滾容器至上次升級前保留的 rack-rollback:<name> 映像檔"""
+        cname = validate_container_name(container_name)
+        dev = self.db.get_device(device_id, include_secrets=True)
+        if not dev:
+            raise KeyError(f"找不到節點：{device_id}")
+
+        rollback_tag = f"rack-rollback:{cname.lower()}"
+        rc_chk, _, _ = self._exec_docker(dev, f"image inspect {rollback_tag}", timeout=10)
+        if rc_chk != 0:
+            raise RuntimeError(f"找不到 {cname} 的回滾映像快照 ({rollback_tag})，請先執行過一次安全升級")
+
+        rc, raw_insp, err = self._exec_docker(dev, f"inspect {cname}", timeout=15)
+        if rc != 0:
+            raise RuntimeError(f"讀取容器組態失敗：{err[:140]}")
+        insp = json.loads(raw_insp)[0]
+
+        self._exec_docker(dev, f"stop {cname}", timeout=25)
+        self._exec_docker(dev, f"rm -f {cname}", timeout=15)
+        run_args = self._build_docker_run_args(cname, rollback_tag, insp)
+        rc_run, out_run, err_run = self._exec_docker(dev, run_args, timeout=45)
+        self._cache = None
+        if rc_run != 0:
+            raise RuntimeError(f"回滾啟動失敗：{(err_run or out_run).strip()[:180]}")
+        return {
+            "status": "rolled_back",
+            "device_id": device_id,
+            "container": cname,
+            "message": f"↩️ 已將容器 {cname} 成功回滾至快照 {rollback_tag} 並啟動！",
+        }

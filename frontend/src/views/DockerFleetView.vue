@@ -62,13 +62,18 @@
         </div>
 
         <div class="pt-3 border-t border-rack-border flex flex-wrap items-center justify-between gap-2">
-          <div class="flex items-center gap-1.5">
-            <button @click="openLogs(c)" class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost transition">
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button @click="openLogs(c)" class="px-2.5 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost transition">
               {{ $t('檢視日誌 (tail 80)') }}
             </button>
-            <button @click="pullImage(c)" :disabled="busyKey === c.device_id + c.name"
-              class="px-2.5 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost disabled:opacity-50 transition">
-              {{ $t('拉取映像檔') }}
+            <button @click="safeUpgrade(c)" :disabled="busyKey === c.device_id + c.name"
+              class="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-600/20 hover:bg-sky-600/35 text-sky-300 border border-sky-500/35 disabled:opacity-50 transition"
+              :title="$t('先打回滾標籤，拉取新版重建並驗證存活；失敗自動還原原版')">
+              {{ busyKey === c.device_id + c.name ? $t('處理中...') : $t('🛡️ 安全升級') }}
+            </button>
+            <button @click="rollbackContainer(c)" :disabled="busyKey === c.device_id + c.name"
+              class="px-2.5 py-1.5 rounded-lg text-xs font-medium border border-amber-500/35 text-amber-300 hover:bg-amber-500/15 disabled:opacity-50 transition">
+              {{ $t('↩️ 回滾舊版') }}
             </button>
           </div>
           <div class="flex items-center gap-1.5">
@@ -136,6 +141,34 @@ async function doAction(c, action) {
   try {
     const res = await apiFetch(`/api/docker/${encodeURIComponent(c.device_id)}/${encodeURIComponent(c.name)}/${action}`, { method: 'POST' })
     emit('toast', res.message || t('已執行 {action}', { action }))
+    await loadFleet(true)
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    busyKey.value = ''
+  }
+}
+
+async function safeUpgrade(c) {
+  if (!window.confirm(t('確定為 {name} 執行安全升級？（系統會先建立回滾快照，若新版啟動失敗將自動還原）', { name: c.name }))) return
+  busyKey.value = c.device_id + c.name
+  try {
+    const res = await apiFetch(`/api/docker/${encodeURIComponent(c.device_id)}/${encodeURIComponent(c.name)}/safe-upgrade`, { method: 'POST' })
+    emit('toast', res.message || t('安全升級流程完成'), res.rolled_back ? 'error' : 'info')
+    await loadFleet(true)
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    busyKey.value = ''
+  }
+}
+
+async function rollbackContainer(c) {
+  if (!window.confirm(t('確定將容器 {name} 回滾至上次升級前的快照版本？', { name: c.name }))) return
+  busyKey.value = c.device_id + c.name
+  try {
+    const res = await apiFetch(`/api/docker/${encodeURIComponent(c.device_id)}/${encodeURIComponent(c.name)}/rollback`, { method: 'POST' })
+    emit('toast', res.message || t('已回滾至舊版容器'))
     await loadFleet(true)
   } catch (e) {
     emit('toast', e.message, 'error')

@@ -163,6 +163,7 @@ def _extract_metrics(state: Dict[str, Any]) -> Dict[str, Any]:
         "pc_node": pc_node,
         "active_task": active_task,
         "unread_alert": unread_alert,
+        "watchdog_open": state.get("watchdog_open"),
         "power_wave": state.get("power_wave") or [68, 72, 71, 75, 74, 77, 73, 74, 76, watts or 74],
         "weather_text": state.get("weather_text") or "台北 26°C 晴",
         "toast": state.get("toast") or "",
@@ -188,8 +189,9 @@ def get_hit_regions(screen: str) -> List[Tuple[str, Tuple[int, int, int, int]]]:
 
     if screen == "alert_banner":
         return [
-            ("alert_ack", (18, 168, 152, 216)),
-            ("alert_silence", (168, 168, 302, 216)),
+            ("alert_ai_heal", (12, 168, 118, 216)),
+            ("alert_ack", (124, 168, 212, 216)),
+            ("alert_silence", (218, 168, 308, 216)),
         ]
 
     if screen == "calibrate":
@@ -476,19 +478,31 @@ def render_screen(
         return img
 
     if screen == "alert_banner":
-        al = m["unread_alert"] or {"title": "機櫃系統告警", "message": "請檢視系統狀態並確認是否需處置", "severity": "warning"}
+        wd = m.get("watchdog_open")
+        if wd:
+            al = {
+                "title": f"AI守護: {wd.get('target_name', '服務異常')}",
+                "message": f"{wd.get('error_detail', '')} ({wd.get('recommended_action', 'alert_only')})",
+                "severity": wd.get("severity") or "critical",
+            }
+        else:
+            al = m["unread_alert"] or {"title": "機櫃系統告警", "message": "請檢視系統狀態並確認是否需處置", "severity": "warning"}
         sev_col = pal["rose"] if al.get("severity") == "critical" else pal["amber"]
         d.rounded_rectangle([10, 14, 310, 226], radius=10, fill=pal["surface"], outline=sev_col, width=3)
-        d.text((24, 28), "[!] 機櫃即時告警通知", fill=sev_col, font=_get_font(16))
-        d.text((24, 62), str(al.get("title", ""))[:24], fill=pal["text"], font=_get_font(14))
+        d.text((24, 28), "[!] 機櫃 AI 異常告警通知" if wd else "[!] 機櫃即時告警通知", fill=sev_col, font=_get_font(15))
+        d.text((24, 60), str(al.get("title", ""))[:24], fill=pal["text"], font=_get_font(14))
         msg = str(al.get("message", ""))
-        d.text((24, 92), msg[:26], fill=pal["sub"], font=_get_font(12))
+        d.text((24, 90), msg[:26], fill=pal["sub"], font=_get_font(12))
         if len(msg) > 26:
-            d.text((24, 114), msg[26:52], fill=pal["sub"], font=_get_font(12))
-        d.rounded_rectangle([18, 168, 152, 216], radius=8, fill=pal["green"])
-        d.text((48, 184), "已讀消音", fill="#ffffff", font=_get_font(14))
-        d.rounded_rectangle([168, 168, 302, 216], radius=8, fill=pal["surface2"], outline=pal["border"])
-        d.text((194, 184), "靜音 1 小時", fill=pal["text"], font=_get_font(14))
+            d.text((24, 112), msg[26:52], fill=pal["sub"], font=_get_font(12))
+        if wd:
+            d.text((24, 138), "點下方 [AI 修復] 立即執行安全白名單修復", fill=pal["accent"], font=_get_font(11))
+        d.rounded_rectangle([12, 168, 118, 216], radius=8, fill=pal["indigo"])
+        d.text((26, 184), "AI 修復", fill="#ffffff", font=_get_font(14))
+        d.rounded_rectangle([124, 168, 212, 216], radius=8, fill=pal["green"])
+        d.text((146, 184), "已讀", fill="#ffffff", font=_get_font(14))
+        d.rounded_rectangle([218, 168, 308, 216], radius=8, fill=pal["surface2"], outline=pal["border"])
+        d.text((232, 184), "靜音1h", fill=pal["text"], font=_get_font(13))
         return img
 
     if screen == "calibrate":
@@ -558,7 +572,7 @@ def render_screen(
         _draw_top_bar(d, pal, m)
         targets = [
             ("Rack Master 主控台", "http://192.168.50.105:8080"),
-            ("Open WebUI AI 對話", "http://192.168.50.229:3000"),
+            ("Open WebUI AI 對話", "http://192.168.50.239:3000"),
         ]
         label, url = targets[m["qr_target"] % len(targets)]
         _draw_qr_matrix(d, url, 18, 40, box_px=124)

@@ -16,6 +16,31 @@ def create_ai_watchdog_router(listener, extract_ip_fn: Callable[[Request], str])
     async def discover_local_models(force: bool = Query(False)):
         return await listener.local_models.discover_models(force=force)
 
+    @router.get("/api/local-models/policy")
+    def get_local_model_policy():
+        return listener.local_models.get_policy()
+
+    @router.put("/api/local-models/policy")
+    def update_local_model_policy(payload: dict):
+        return listener.local_models.update_policy(payload or {})
+
+    # ------------------------------------------------------------------
+    #  S6: Pi 4 Master -> Kali Pi 4 熱備援同步 API
+    # ------------------------------------------------------------------
+    @router.get("/api/failover/status")
+    def get_failover_status():
+        return listener.failover_sync.get_status()
+
+    @router.post("/api/failover/sync")
+    async def trigger_failover_sync(payload: dict = None):
+        payload = payload or {}
+        try:
+            return await listener.failover_sync.sync_now(
+                target_node_id=str(payload.get("target_node_id") or "kali_pi4_8g")
+            )
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=f"熱備援同步失敗: {e}")
+
     @router.post("/api/local-models/chat")
     async def quick_chat_local_model(payload: dict):
         payload = payload or {}

@@ -124,6 +124,7 @@ class AIMarketplaceService:
         nodes = nodes or {}
         xavier_ip = self._find_node_ip(nodes, "jetson_agx", "192.168.50.253")
         nano_ip = self._find_node_ip(nodes, "jetson_nano", "192.168.50.229")
+        kali_ip = self._find_node_ip(nodes, "kali_pi4_8g", "192.168.50.239")
 
         # 1. Probe Ollama
         ollama_info = {"online": False, "models": [], "running": [], "host": f"http://{xavier_ip}:11435", "node_id": "jetson_agx"}
@@ -142,9 +143,9 @@ class AIMarketplaceService:
         except Exception as e:
             ollama_info["error"] = str(e)
 
-        # 2. Probe Open WebUI
-        webui_url = f"http://{nano_ip}:3000"
-        webui_info = {"online": self._probe_http(f"{webui_url}/"), "url": webui_url, "node_id": "jetson_nano"}
+        # 2. Probe Open WebUI (migrated to Kali Pi 4 8GB)
+        webui_url = f"http://{kali_ip}:3000"
+        webui_info = {"online": self._probe_http(f"{webui_url}/"), "url": webui_url, "node_id": "kali_pi4_8g"}
 
         # 3. Probe OpenClaw (Zero-prompt bare URL supported!)
         openclaw_url = f"http://{nano_ip}:18789"

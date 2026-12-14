@@ -25,6 +25,34 @@ def create_v43_v50_router(listener, extract_ip_fn: Callable[[Request], str]) -> 
     # ------------------------------------------------------------------
     # 1. v4.3 Docker 容器拉取最新映像檔
     # ------------------------------------------------------------------
+    @router.post("/api/docker/{device_id}/{container_name}/safe-upgrade")
+    async def safe_upgrade_docker_container(device_id: str, container_name: str, request: Request):
+        _require_admin(request)
+        loop = asyncio.get_running_loop()
+        try:
+            res = await loop.run_in_executor(None, listener.docker_fleet.safe_upgrade_container, device_id, container_name)
+            listener.audit_2fa.record(
+                "docker_safe_upgrade", _actor(request), extract_ip_fn(request),
+                f"{device_id}/{container_name}", res.get("status", "ok")
+            )
+            return res
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.post("/api/docker/{device_id}/{container_name}/rollback")
+    async def rollback_docker_container(device_id: str, container_name: str, request: Request):
+        _require_admin(request)
+        loop = asyncio.get_running_loop()
+        try:
+            res = await loop.run_in_executor(None, listener.docker_fleet.rollback_container, device_id, container_name)
+            listener.audit_2fa.record(
+                "docker_rollback", _actor(request), extract_ip_fn(request),
+                f"{device_id}/{container_name}", "rolled_back"
+            )
+            return res
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     @router.post("/api/docker/{device_id}/{container_name}/pull")
     async def pull_docker_image(device_id: str, container_name: str, request: Request):
         loop = asyncio.get_running_loop()
@@ -211,6 +239,12 @@ def create_v43_v50_router(listener, extract_ip_fn: Callable[[Request], str]) -> 
 
     async def _build_tft_state() -> dict:
         snap = await listener.get_latest_snapshot()
+        wd_open = None
+        try:
+            incs = listener.ai_watchdog.list_incidents(limit=5)
+            wd_open = next((i for i in incs if i.get("status") == "open"), None)
+        except Exception:
+            pass
         return {
             "snapshot": snap,
             "ups": listener.ups.get_status(force_refresh=False),
@@ -219,6 +253,7 @@ def create_v43_v50_router(listener, extract_ip_fn: Callable[[Request], str]) -> 
             "compute_pool": listener.compute_pool.get_pool_overview(snapshot=snap),
             "compute_queue": listener.compute_queue.get_status(),
             "alerts_recent": listener.alerts.list_events(limit=5),
+            "watchdog_open": wd_open,
             "weather_text": _get_live_weather_text(),
             "version": listener.ota.get_local_version(),
             "remote_ctrl": _get_tft_ctrl(),

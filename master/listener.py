@@ -34,6 +34,7 @@ from services.news_service import NewsService
 from services.github_trending_service import GithubTrendingService
 from services.local_model_registry import LocalModelRegistry
 from services.ai_watchdog_service import AIWatchdogService
+from services.failover_sync_service import FailoverSyncService
 from services.compute_queue import XavierComputeQueue
 from services.workload_tracker import ClusterWorkloadTracker
 from services.telemetry_history import TelemetryHistoryService
@@ -156,6 +157,7 @@ class RackListener:
             audit_service=self.audit_2fa,
         )
         self.uptime.on_service_down = self.ai_watchdog.handle_service_down
+        self.failover_sync = FailoverSyncService(self.db, repo_root=REPO_ROOT)
 
         self._running = False
         self._tasks = []
@@ -288,6 +290,10 @@ class RackListener:
                     await self.ai_watchdog.check_offline_nodes(snapshot)
                 except Exception as wde:
                     logger.debug(f"AI Watchdog 節點離線巡檢略過: {wde}")
+                try:
+                    await self.failover_sync.check_schedule()
+                except Exception as foe:
+                    logger.debug(f"Failover 熱備援排程略過: {foe}")
                 try:
                     self.v80_infra.evaluate_thermal_guard(snapshot)
                 except Exception as te:
