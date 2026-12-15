@@ -144,7 +144,7 @@ class TestV10Upgrades(unittest.TestCase):
         })
         kali_ids = [p["id"] for p in summary["by_node"]["kali_pi4_8g"]]
         nano_ids = [p["id"] for p in summary["by_node"]["jetson_nano"]]
-        self.assertEqual(len(kali_ids), 7)
+        self.assertEqual(len(kali_ids), 8)
         self.assertIn("kali_openwebui", kali_ids)
         self.assertIn("kali_adguard", kali_ids)
         self.assertIn("kali_uptime_kuma", kali_ids)

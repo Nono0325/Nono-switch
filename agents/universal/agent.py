@@ -14,6 +14,7 @@ import time
 import hmac
 import stat
 import glob
+import hashlib
 import socket
 import shutil
 import platform
@@ -38,7 +39,18 @@ try:
 except ImportError:
     HAS_FASTAPI = False
 
-AGENT_VERSION = "5.1.0"
+AGENT_VERSION = "5.2.0"
+
+
+def _compute_self_sha256() -> str:
+    try:
+        with open(os.path.abspath(__file__), "rb") as _f:
+            return hashlib.sha256(_f.read()).hexdigest()[:16]
+    except Exception:
+        return ""
+
+
+_AGENT_SHA256 = _compute_self_sha256()
 HOSTNAME = socket.gethostname()
 PORT = int(os.environ.get("AGENT_PORT", 9100))
 BEACON_PORT = int(os.environ.get("BEACON_PORT", 9102))
@@ -712,6 +724,7 @@ def get_status():
         "hostname": HOSTNAME,
         "type": DEVICE_TYPE,
         "agent_version": AGENT_VERSION,
+        "agent_sha256": _AGENT_SHA256,
         "paired": bool(_PAIRED_AGENT_TOKEN),
         "ephemeral_hint": (sys.platform == "win32"),
         "mac": get_primary_mac(),
@@ -761,6 +774,67 @@ def trigger_power(cmd_name: str):
     return {"status": cmd_name}
 
 
+def perform_self_update(download_url: str, expected_sha256: str, agent_token: str = "") -> dict:
+    """安全 HTTP Pull-OTA 自更新：校驗 SHA256 + Python 語法編譯檢查 + 備份 .bak + 優雅重啟"""
+    url = str(download_url or "").strip()
+    exp = str(expected_sha256 or "").strip().lower()
+    if not url.startswith(("http://", "https://")):
+        raise ValueError("無效的下載網址")
+    if len(exp) != 64 or any(c not in "0123456789abcdef" for c in exp):
+        raise ValueError("無效的 SHA256 校驗碼")
+
+    req = urllib.request.Request(url, headers={
+        "User-Agent": f"RackMaster-UniversalAgent/{AGENT_VERSION}",
+        "X-Rack-Agent-Token": agent_token or _PAIRED_AGENT_TOKEN,
+    })
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        raw = resp.read()
+    actual = hashlib.sha256(raw).hexdigest().lower()
+    if actual != exp:
+        raise ValueError(f"SHA256 校驗不符 (expected={exp[:12]}, actual={actual[:12]})")
+
+    # 預編譯檢查語法，避免寫入壞檔導致 Agent 無法啟動
+    compile(raw.decode("utf-8"), "agent.py", "exec")
+
+    self_path = os.path.abspath(__file__)
+    bak_path = self_path + ".bak"
+    tmp_path = self_path + ".new"
+    try:
+        shutil.copy2(self_path, bak_path)
+    except Exception:
+        pass
+    with open(tmp_path, "wb") as f:
+        f.write(raw)
+    os.replace(tmp_path, self_path)
+
+    def _delayed_restart():
+        time.sleep(1.2)
+        try:
+            if sys.platform == "win32":
+                subprocess.Popen(
+                    [sys.executable, self_path],
+                    cwd=os.path.dirname(self_path),
+                    creationflags=getattr(subprocess, "DETACHED_PROCESS", 0) | _SUBPROC_FLAGS,
+                    close_fds=True,
+                )
+                os._exit(0)
+            else:
+                os.execv(sys.executable, [sys.executable, self_path])
+        except Exception:
+            try:
+                if os.path.exists(bak_path):
+                    os.replace(bak_path, self_path)
+            except Exception:
+                pass
+
+    threading.Thread(target=_delayed_restart, daemon=True).start()
+    return {
+        "status": "restarting",
+        "sha256": actual[:16],
+        "backup": os.path.basename(bak_path),
+    }
+
+
 if HAS_FASTAPI:
     app = FastAPI(title="Rack Master Universal Agent v2.0")
 
@@ -774,7 +848,13 @@ if HAS_FASTAPI:
 
     @app.get("/api/version")
     def api_version():
-        return {"agent_version": AGENT_VERSION, "id": DEVICE_ID, "type": DEVICE_TYPE, "paired": bool(_PAIRED_AGENT_TOKEN)}
+        return {
+            "agent_version": AGENT_VERSION,
+            "agent_sha256": _AGENT_SHA256,
+            "id": DEVICE_ID,
+            "type": DEVICE_TYPE,
+            "paired": bool(_PAIRED_AGENT_TOKEN),
+        }
 
     @app.get("/api/nas/storage")
     def api_storage():
@@ -839,6 +919,19 @@ if HAS_FASTAPI:
         _require_token(request)
         return start_ollama_install()
 
+    @app.post("/api/self_update")
+    async def api_self_update(request: Request):
+        _require_token(request)
+        body = await request.json()
+        try:
+            return perform_self_update(
+                body.get("download_url", ""),
+                body.get("sha256", ""),
+                agent_token=request.headers.get("X-Rack-Agent-Token", ""),
+            )
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
 
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
@@ -859,7 +952,13 @@ class UniversalHTTPHandler(http.server.BaseHTTPRequestHandler):
         if path == "/api/status":
             self.send_json(get_status())
         elif path == "/api/version":
-            self.send_json({"agent_version": AGENT_VERSION, "id": DEVICE_ID, "type": DEVICE_TYPE, "paired": bool(_PAIRED_AGENT_TOKEN)})
+            self.send_json({
+                "agent_version": AGENT_VERSION,
+                "agent_sha256": _AGENT_SHA256,
+                "id": DEVICE_ID,
+                "type": DEVICE_TYPE,
+                "paired": bool(_PAIRED_AGENT_TOKEN),
+            })
         elif path == "/api/nas/storage":
             self.send_json(scan_storage_devices())
         elif path == "/api/compute/status":
@@ -905,6 +1004,15 @@ class UniversalHTTPHandler(http.server.BaseHTTPRequestHandler):
                 self.send_json({"detail": str(e)}, 400)
         elif path == "/api/compute/ollama/install":
             self.send_json(start_ollama_install())
+        elif path == "/api/self_update":
+            try:
+                self.send_json(perform_self_update(
+                    payload.get("download_url", ""),
+                    payload.get("sha256", ""),
+                    agent_token=hdr_tok,
+                ))
+            except Exception as e:
+                self.send_json({"detail": str(e)}, 400)
         else:
             self.send_json({"error": "Not Found"}, 404)
 

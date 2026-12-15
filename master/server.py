@@ -189,6 +189,7 @@ def _check_rbac_permission(role: str, method: str, path: str) -> Optional[str]:
             "/api/racks",
             "/api/pairing/",
             "/api/ota/upgrade",
+            "/api/ota/policy",
             "/api/system/update",
             "/api/alerts/channels",
             "/api/alerts/rules",
@@ -297,6 +298,8 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         if (path.startswith("/api/") or path.startswith("/embed/")) and path not in PUBLIC_API_PATHS and not path.startswith("/api/ollama-pool/"):
             # 僅當尚未完成首次開機設定時，開放 setup 掃描與完成端點
             if path in ("/api/setup/scan-lan", "/api/setup/complete") and not listener.db.is_setup_completed():
+                pass
+            elif path.startswith("/api/ota/bundle/") and request.method == "GET" and listener.ota.verify_agent_token_any(request.headers.get("X-Rack-Agent-Token", "")):
                 pass
             else:
                 claims = _verify_request_jwt(request, listener.db)
@@ -936,18 +939,51 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         data["pro_unlocked"] = listener.get_license_status()["features"]["batch_ota_rollback"]
         return data
 
+    @app.get("/api/ota/policy")
+    def get_ota_policy():
+        return listener.ota.get_policy()
+
+    @app.post("/api/ota/policy")
+    async def update_ota_policy(payload: dict = None):
+        return listener.ota.update_policy(payload or {})
+
+    @app.get("/api/ota/bundle/{dev_type}")
+    def download_ota_bundle(dev_type: str):
+        bundle = listener.ota.resolve_agent_bundle(dev_type)
+        with open(bundle["path"], "rb") as f:
+            raw = f.read()
+        return Response(
+            content=raw,
+            media_type="text/x-python; charset=utf-8",
+            headers={
+                "X-Bundle-Version": bundle["version"],
+                "X-Bundle-SHA256": bundle["sha256"],
+            },
+        )
+
     @app.post("/api/ota/upgrade")
     async def trigger_ota_upgrade(payload: dict = None):
         payload = payload or {}
         target_ids = payload.get("target_ids")
         dry_run = bool(payload.get("dry_run", False))
+        canary = bool(payload.get("canary", True))
+        snap = await listener.get_latest_snapshot()
+        live_nodes = snap.get("nodes") or {}
         lic = listener.get_license_status()
         if (not target_ids or len(target_ids) > 1) and not lic["features"]["batch_ota_rollback"]:
             raise HTTPException(status_code=403, detail="全機櫃一鍵批量 OTA 升級與自動回滾為 Pro 專業版專屬功能")
         if target_ids and len(target_ids) == 1:
-            res = await listener.ota.upgrade_single_node(target_ids[0], dry_run=dry_run)
+            res = await listener.ota.upgrade_single_node(target_ids[0], dry_run=dry_run, live_nodes=live_nodes)
             return {"status": "completed", "results": [res]}
-        return await listener.ota.batch_upgrade(target_ids=target_ids, dry_run=dry_run)
+        return await listener.ota.batch_upgrade(
+            target_ids=target_ids,
+            dry_run=dry_run,
+            canary=canary,
+            live_nodes=live_nodes,
+            compute_queue=listener.compute_queue,
+            quant=listener.quant,
+            respect_busy=bool(payload.get("respect_busy", False)),
+        )
 
     # ==========================================================================
     # 8. 受保護的即時 WebSocket 串流與加密憑證庫 Web SSH 橋接

@@ -25,6 +25,7 @@ class UptimeMonitorService:
         self._last_check_ts: float = 0.0
         self._last_prune_ts: float = 0.0
         self._consec_fails: Dict[str, int] = {}
+        self._last_results: Dict[str, Dict[str, Any]] = {}
         self._checking = False
         self.on_service_down = None  # async callback(target_dict, check_result, consec_fails)
 
@@ -104,6 +105,7 @@ class UptimeMonitorService:
             # 連續 2 次失敗觸發告警 (防單次網路抖動誤報)
             for r in results:
                 sid = r["service_id"]
+                self._last_results[sid] = r
                 if r["up"]:
                     self._consec_fails[sid] = 0
                 else:

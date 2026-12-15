@@ -40,6 +40,10 @@ class ClusterWorkloadTracker:
         self.compute_queue = compute_queue
         self.uptime = uptime
         self.docker_fleet = docker_fleet
+        self.nas_portal = None
+        self.ai_watchdog = None
+        self.failover_sync = None
+        self.compute_pool = None
         self.probe_ttl_secs = probe_ttl_secs
 
         self._ai_cache: Dict[str, Any] = {}
@@ -72,6 +76,34 @@ class ClusterWorkloadTracker:
         except RuntimeError:
             # 測試環境若無執行中 event loop 則略過背景排程
             pass
+
+    def _mem_pct(self, node: Dict[str, Any]) -> float:
+        mem = node.get("memory")
+        if isinstance(mem, dict) and mem.get("percent") is not None:
+            try:
+                return float(mem.get("percent") or 0.0)
+            except Exception:
+                pass
+        try:
+            return float(node.get("mem_percent") or 0.0)
+        except Exception:
+            return 0.0
+
+    def _uptime_info(self, service_id: str) -> Optional[Dict[str, Any]]:
+        try:
+            res = getattr(self.uptime, "_last_results", None) or {}
+            return res.get(service_id)
+        except Exception:
+            return None
+
+    def _managed_svc_up(self, node: Dict[str, Any], svc_key: str, fallback: bool = True) -> bool:
+        ms = node.get("managed_services")
+        if isinstance(ms, dict) and svc_key in ms:
+            val = ms[svc_key]
+            if isinstance(val, dict):
+                return bool(val.get("active", val.get("up", fallback)))
+            return bool(val)
+        return fallback
 
     def _safe_dev_studio_jobs(self) -> List[Dict[str, Any]]:
         if not self.dev_studio:
@@ -183,33 +215,87 @@ class ClusterWorkloadTracker:
                     "status": "running",
                     "progress_pct": 100,
                     "detail": f"WAF 防爆破防護中 · 封鎖 {blocked_n} IP · {rules_n} 條規則",
-                    "target_tab": "firewall",
+                    "target_tab": "netsec",
                     "active_work": False,
                 })
             except Exception:
                 pass
 
-        # 4. 每日國際新聞情報
+        # 4. Nono Cloud NAS 私有雲入口 (:8090)
+        nas_u = self._uptime_info("nas_portal")
+        nas_ok = True if nas_u is None else bool(nas_u.get("up"))
+        nas_lat = f" · {int(nas_u.get('latency_ms', 0))}ms" if nas_u and nas_ok else ""
+        projects.append({
+            "id": "master_cloud_nas",
+            "name": "Nono Cloud NAS 私有雲",
+            "category": "Storage",
+            "status": "running" if nas_ok else "alert",
+            "progress_pct": 100 if nas_ok else 0,
+            "detail": f"獨立 NAS 入口運行中 (:8090){nas_lat} · OTP 驗證 & QR 分享" if nas_ok else "NAS 入口 (:8090) 探測異常",
+            "target_tab": "nas",
+            "active_work": False,
+        })
+
+        # 5. 每日國際新聞情報 & 講義秒查
         if self.news:
             try:
                 art_count = len(self.news.list_articles(limit=200))
                 b_time = self.news.cfg.get("daily_briefing_time", "08:00")
                 projects.append({
                     "id": "global_news",
-                    "name": "國際新聞情報聚合",
+                    "name": "國際新聞 & GitHub 情報中樞",
                     "category": "Workspace",
                     "status": "running",
                     "progress_pct": 100 if art_count > 0 else 20,
-                    "detail": f"已快取 {art_count} 則頭條 · 每日 {b_time} 晨報",
+                    "detail": f"已快取 {art_count} 則頭條 · 每日 {b_time} 晨報 · 含課程講義秒查",
                     "target_tab": "news",
                     "active_work": False,
                 })
             except Exception:
                 pass
 
+        # 6. 2.8 吋實體觸控螢幕 (rack-tft.service)
+        projects.append({
+            "id": "master_tft_ui",
+            "name": "2.8 吋實體觸控螢幕",
+            "category": "Infrastructure",
+            "status": "running",
+            "progress_pct": 100,
+            "detail": "ILI9341 SPI0 + XPT2046 觸控儀表板 & 異常一鍵 AI 修復",
+            "target_tab": "tft",
+            "active_work": False,
+        })
+
+        # 7. AI 維運看門狗 & Kali 熱備同步
+        open_inc = 0
+        try:
+            if self.ai_watchdog:
+                open_inc = len([i for i in self.ai_watchdog.list_incidents(limit=20) if i.get("status") == "open"])
+        except Exception:
+            pass
+        fo_note = "Kali SQLite 熱備就緒"
+        try:
+            if self.failover_sync:
+                fs = self.failover_sync.get_status()
+                if fs.get("last_status") == "ok":
+                    fo_note = f"熱備同步正常 ({fs.get('last_size_kb', 0) / 1024:.1f} MB)"
+        except Exception:
+            pass
+        projects.append({
+            "id": "master_watchdog_failover",
+            "name": "AI 維運看門狗 & 熱備同步",
+            "category": "Security",
+            "status": "alert" if open_inc > 0 else "running",
+            "progress_pct": 100,
+            "detail": f"待處理告警 {open_inc} 筆 · {fo_note}" if open_inc > 0 else f"全機櫃自動巡檢中 · {fo_note}",
+            "target_tab": "energy",
+            "active_work": open_inc > 0,
+        })
+
         return projects
 
-    def _build_xavier_projects(self, online: bool) -> List[Dict[str, Any]]:
+    def _build_xavier_projects(self, node: Dict[str, Any]) -> List[Dict[str, Any]]:
+        online = bool(node.get("online"))
         projects: List[Dict[str, Any]] = []
         cq = self.compute_queue.get_status() if self.compute_queue else {}
         active_job = cq.get("active_job")
@@ -229,36 +315,7 @@ class ClusterWorkloadTracker:
                 "active_work": True,
             })
 
-        # 2. Quant 自我學習訓練器
-        if self.quant:
-            ts = self.quant.training_status or {}
-            if ts.get("running"):
-                projects.append({
-                    "id": "quant_trainer_active",
-                    "name": "Quant Walk-Forward 自我學習",
-                    "category": "Finance",
-                    "status": "busy",
-                    "progress_pct": 55,
-                    "detail": ts.get("message", "訓練進行中..."),
-                    "target_tab": "quant",
-                    "active_work": True,
-                })
-            else:
-                last_m = ts.get("last_model_id") or ""
-                wk_time = self.quant.public_cfg.get("weekly_train_time", "03:00")
-                detail = f"最新：{last_m}" if last_m else f"每週自動喚醒排程 ({wk_time})"
-                projects.append({
-                    "id": "quant_trainer_sched",
-                    "name": "Quant GBDT 模型訓練器",
-                    "category": "Finance",
-                    "status": "running" if online else "sleep",
-                    "progress_pct": 100 if last_m else 0,
-                    "detail": detail,
-                    "target_tab": "quant",
-                    "active_work": False,
-                })
-
-        # 3. Ollama 本地大模型引擎
+        # 2. Ollama 本地大模型引擎
         ollama = (self._ai_cache or {}).get("ollama") or {}
         ollama_on = bool(ollama.get("online"))
         models = [m.get("name") for m in (ollama.get("models") or []) if m.get("name")]
@@ -293,22 +350,102 @@ class ClusterWorkloadTracker:
                 "active_work": False,
             })
 
+        # 3. 本地 HD 文生圖 AI 引擎 (rack-sd-worker.service :7860)
+        sd_up = online and self._managed_svc_up(node, "rack-sd-worker", True)
+        projects.append({
+            "id": "xavier_sd_worker",
+            "name": "本地 HD 文生圖 AI 引擎",
+            "category": "AI Compute",
+            "status": "running" if sd_up else ("sleep" if not online else "idle"),
+            "progress_pct": 100 if sd_up else 0,
+            "detail": "Volta CUDA 2GB 安全模式待命 (:7860)" if sd_up else "文生圖引擎未運行 (:7860)",
+            "target_tab": "ai",
+            "active_work": False,
+        })
+
+        # 4. PCIe 雙 1TB NVMe NAS 儲存陣列
+        disks = ((node.get("storage") or {}).get("disks")) or []
+        nvme_disks = [d for d in disks if "nvme" in str(d.get("device", "")).lower() or "ssd" in str(d.get("type", "")).lower()]
+        if nvme_disks:
+            tot_gb = sum(float(d.get("total_gb") or 0) for d in nvme_disks)
+            used_gb = sum(float(d.get("used_gb") or 0) for d in nvme_disks)
+            pct = int((used_gb / max(1.0, tot_gb)) * 100)
+            nas_detail = f"{len(nvme_disks)} 顆 NVMe 掛載中 · 已用 {used_gb:.0f}/{tot_gb:.0f} GB ({pct}%)"
+        else:
+            pct = 100 if online else 0
+            nas_detail = "/mnt/Xavier & /mnt/nas_ssd1t 雙 1TB NVMe 掛載就緒" if online else "節點離線"
+        projects.append({
+            "id": "xavier_nvme_nas",
+            "name": "PCIe 雙 1TB NVMe NAS 陣列",
+            "category": "Storage",
+            "status": "running" if online else "offline",
+            "progress_pct": max(5, min(100, pct)) if online else 0,
+            "detail": nas_detail,
+            "target_tab": "nas",
+            "active_work": False,
+        })
+
+        # 5. Quant 自我學習訓練器 & Restic 時光機備份
+        if self.quant:
+            ts = self.quant.training_status or {}
+            if ts.get("running"):
+                projects.append({
+                    "id": "quant_trainer_active",
+                    "name": "Quant Walk-Forward 自我學習",
+                    "category": "Finance",
+                    "status": "busy",
+                    "progress_pct": 55,
+                    "detail": ts.get("message", "訓練進行中..."),
+                    "target_tab": "quant",
+                    "active_work": True,
+                })
+            else:
+                last_m = ts.get("last_model_id") or ""
+                wk_time = self.quant.public_cfg.get("weekly_train_time", "03:00")
+                detail = f"最新：{last_m}" if last_m else f"每週自動喚醒排程 ({wk_time})"
+                projects.append({
+                    "id": "quant_trainer_sched",
+                    "name": "Quant GBDT 模型訓練器",
+                    "category": "Finance",
+                    "status": "running" if online else "sleep",
+                    "progress_pct": 100 if last_m else 0,
+                    "detail": detail,
+                    "target_tab": "quant",
+                    "active_work": False,
+                })
+
+        restic_up = online and self._managed_svc_up(node, "rack-restic-backup", True)
+        projects.append({
+            "id": "xavier_restic_backup",
+            "name": "Restic 自動時光機快照",
+            "category": "Storage",
+            "status": "running" if restic_up else ("sleep" if not online else "idle"),
+            "progress_pct": 100 if restic_up else 0,
+            "detail": "排程加密去重快照守護中 (rack-restic-backup.timer)" if restic_up else "備份排程未啟用",
+            "target_tab": "nas",
+            "active_work": False,
+        })
+
         return projects
 
     def _build_nano_projects(self, node: Dict[str, Any]) -> List[Dict[str, Any]]:
         projects: List[Dict[str, Any]] = []
         oc = (self._ai_cache or {}).get("openclaw") or {}
+        oc_u = self._uptime_info("openclaw")
         online = bool(node.get("online"))
+        oc_on = bool(oc.get("online")) or (bool(oc_u.get("up")) if oc_u else False)
+        pair_up = online and self._managed_svc_up(node, "openclaw-auto-pair", True)
+        pair_tag = " · 自動配對守護就緒" if pair_up else ""
 
         projects.append({
             "id": "nano_openclaw",
             "name": "OpenClaw 智慧代理中樞",
             "category": "Workspace",
-            "status": "running" if oc.get("online") else ("sleep" if not online else "idle"),
-            "progress_pct": 100 if oc.get("online") else 0,
-            "detail": "運行中 (:18789) · 已卸載 Open WebUI 釋放記憶體" if oc.get("online") else "未連線或休眠 (:18789)",
+            "status": "running" if oc_on else ("sleep" if not online else "idle"),
+            "progress_pct": 100 if oc_on else 0,
+            "detail": f"運行中 (:18789){pair_tag}" if oc_on else "未連線或休眠 (:18789)",
             "target_tab": "openclaw",
-            "active_work": bool(oc.get("online")),
+            "active_work": oc_on,
         })
 
         containers = node.get("docker") or node.get("containers") or []
@@ -327,11 +464,10 @@ class ClusterWorkloadTracker:
         return projects
 
     def _build_kali_projects(self, node: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """彙整 Kali Pi 4 (8GB) 上所有實際運行的服務（Open WebUI / AdGuard / Kuma / Memos / n8n / RustDesk / 蜜罐 / HA Tunnel）"""
+        """彙整 Kali Pi 4 (8GB) 上所有實際運行的服務（結合 Docker Fleet + Uptime + Agent systemd 狀態）"""
         online = bool(node.get("online"))
         wu = (self._ai_cache or {}).get("open_webui") or {}
 
-        # 從既有 Docker 快取讀取即時容器狀態（零額外網路開銷）
         running_containers = set()
         try:
             fleet = getattr(self.docker_fleet, "_cache", None) or {}
@@ -341,26 +477,32 @@ class ClusterWorkloadTracker:
         except Exception:
             pass
 
-        def _svc_up(container_name: str, fallback_online: bool = True) -> bool:
+        def _svc_up(container_name: str, uptime_id: Optional[str] = None, fallback_online: bool = True) -> bool:
             if not online:
                 return False
             if running_containers:
                 return container_name in running_containers
+            if uptime_id:
+                u = self._uptime_info(uptime_id)
+                if u is not None:
+                    return bool(u.get("up"))
             return fallback_online
 
-        wu_up = bool(wu.get("online")) or _svc_up("open-webui", online)
-        ag_up = _svc_up("adguardhome", online)
-        ku_up = _svc_up("uptime-kuma", online)
-        me_up = _svc_up("memos", online)
-        n8_up = _svc_up("n8n", online)
-        rd_up = _svc_up("rustdesk-hbbs", online)
+        wu_up = bool(wu.get("online")) or _svc_up("open-webui", "open_webui", online)
+        ag_up = _svc_up("adguardhome", "adguard_dns", online)
+        ku_up = _svc_up("uptime-kuma", "uptime_kuma", online)
+        me_up = _svc_up("memos", "memos_notes", online)
+        n8_up = _svc_up("n8n", "n8n_auto", online)
+        rd_up = _svc_up("rustdesk-hbbs", None, online)
+        hp_up = online and self._managed_svc_up(node, "rack-canary-honeypot", True)
+        cf_up = online and self._managed_svc_up(node, "cloudflared", True)
 
         return [
             {
                 "id": "kali_openwebui",
                 "name": "Open WebUI AI 對話台",
                 "category": "Workspace",
-                "status": "running" if wu_up else ("offline" if not online else "idle"),
+                "status": "running" if wu_up else ("offline" if not online else "alert"),
                 "progress_pct": 100 if wu_up else 0,
                 "detail": "運行中 (:3000) · 8GB RAM 高速承載" if wu_up else "未連線 (:3000)",
                 "target_tab": "openwebui",
@@ -370,7 +512,7 @@ class ClusterWorkloadTracker:
                 "id": "kali_adguard",
                 "name": "AdGuard Home 去廣告 DNS",
                 "category": "Security",
-                "status": "running" if ag_up else ("offline" if not online else "idle"),
+                "status": "running" if ag_up else ("offline" if not online else "alert"),
                 "progress_pct": 100 if ag_up else 0,
                 "detail": "全屋 DNS 廣告攔截防護中 (:53 / :3080)" if ag_up else "未運行 (:3080)",
                 "target_tab": "netsec",
@@ -417,27 +559,58 @@ class ClusterWorkloadTracker:
                 "active_work": False,
             },
             {
-                "id": "kali_honeypot_ha",
-                "name": "Canary 誘捕蜜罐 & HA Tunnel",
+                "id": "kali_honeypot",
+                "name": "Canary 區網誘捕蜜罐",
                 "category": "Security",
-                "status": "running" if online else "offline",
-                "progress_pct": 100 if online else 0,
-                "detail": "蜜罐監聽 (:2222/2323/8088) · Cloudflare 雙活備援 + 中控熱備" if online else "節點離線",
+                "status": "running" if hp_up else ("offline" if not online else "alert"),
+                "progress_pct": 100 if hp_up else 0,
+                "detail": "蜜罐監聽中 (:2222 / :2323 / :8088)" if hp_up else "蜜罐守護未啟動",
                 "target_tab": "netsec",
+                "active_work": False,
+            },
+            {
+                "id": "kali_ha_tunnel_failover",
+                "name": "Cloudflare 雙活備援 & 中控熱備",
+                "category": "Infrastructure",
+                "status": "running" if cf_up else ("offline" if not online else "alert"),
+                "progress_pct": 100 if cf_up else 0,
+                "detail": "Tunnel HA Replica 運行中 · /opt/rack-failover 待命接管" if cf_up else "Cloudflared 備援通道離線",
+                "target_tab": "settings",
                 "active_work": False,
             },
         ]
 
     def _build_ha_projects(self, node: Dict[str, Any]) -> List[Dict[str, Any]]:
         online = bool(node.get("online"))
+        ha_u = self._uptime_info("home_assistant")
+        mt_u = self._uptime_info("matter_hub")
+
+        running_ha = set()
+        try:
+            fleet = getattr(self.docker_fleet, "_cache", None) or {}
+            for c in (fleet.get("containers") or []):
+                if c.get("device_id") == "rpi_4g_ha" and c.get("state") == "running":
+                    running_ha.add(str(c.get("name") or "").lower())
+        except Exception:
+            pass
+
+        ha_up = online and (
+            ("homeassistant" in running_ha) if running_ha else (bool(ha_u.get("up")) if ha_u is not None else True)
+        )
+        mt_up = online and (
+            (bool(mt_u.get("up")) if mt_u is not None else ("matter-hub" in running_ha if running_ha else True))
+        )
+        cf_up = online and self._managed_svc_up(node, "cloudflared", True)
+
+        mt_lat = f" · {int(mt_u.get('latency_ms', 0))}ms" if mt_u and mt_up else ""
         return [
             {
                 "id": "ha_core",
                 "name": "Home Assistant 智慧家庭中樞",
                 "category": "Infrastructure",
-                "status": "running" if online else "offline",
-                "progress_pct": 100 if online else 0,
-                "detail": "智慧開關與機櫃雙向聯動就緒 (:8123)" if online else "節點離線",
+                "status": "running" if ha_up else ("offline" if not online else "alert"),
+                "progress_pct": 100 if ha_up else 0,
+                "detail": "智慧開關與機櫃雙向聯動就緒 (:8123)" if ha_up else "Home Assistant (:8123) 無法連線",
                 "target_tab": "ha",
                 "active_work": False,
             },
@@ -445,32 +618,118 @@ class ClusterWorkloadTracker:
                 "id": "google_home_matter",
                 "name": "Google Home Matter 橋接器",
                 "category": "Infrastructure",
-                "status": "running" if online else "offline",
-                "progress_pct": 100 if online else 0,
-                "detail": "區網 Matter Bridge 直連 Google Nest Mini (:8482)" if online else "節點離線",
+                "status": "running" if mt_up else ("offline" if not online else "alert"),
+                "progress_pct": 100 if mt_up else 0,
+                "detail": f"區網 IPv6 Matter Bridge 在線 (:8482 / :5540){mt_lat}" if mt_up else "Matter Bridge (:8482) 探測異常",
                 "target_tab": "ha",
+                "active_work": False,
+            },
+            {
+                "id": "ha_cloudflared_primary",
+                "name": "Cloudflare Tunnel 主通道",
+                "category": "Security",
+                "status": "running" if cf_up else ("offline" if not online else "alert"),
+                "progress_pct": 100 if cf_up else 0,
+                "detail": "零信任加密外網主通道運行中 (cloudflared)" if cf_up else "Cloudflared 主通道未運行",
+                "target_tab": "netsec",
                 "active_work": False,
             },
         ]
 
-    def _build_generic_projects(self, node: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def _build_pc_projects(self, node: Dict[str, Any]) -> List[Dict[str, Any]]:
         online = bool(node.get("online"))
         cpu = float(node.get("cpu_percent") or 0.0)
-        mem = float(node.get("mem_percent") or 0.0)
-        ntype = str(node.get("type") or "").lower()
-        name = str(node.get("name") or "").lower()
+        mem = self._mem_pct(node)
+        gpu = node.get("gpu") or {}
+        cp = node.get("compute_pool") or {}
+        vram_u = gpu.get("vram_used_mb")
+        vram_t = gpu.get("vram_total_mb")
+        gpu_temp = gpu.get("temp_c")
+        gpu_tag = ""
+        if vram_t:
+            gpu_tag = f" · VRAM {int(vram_u or 0)}/{int(vram_t)}MB"
+            if gpu_temp:
+                gpu_tag += f" {gpu_temp}°C"
 
-        if ntype == "x86_minipc" or "windows" in name or "pc" in name:
-            return [{
+        pool_enabled = bool(cp.get("enabled") or cp.get("ollama_online"))
+        yielding = bool(cp.get("yielding_to_game"))
+        if not online:
+            pool_status, pool_pct, pool_detail = "sleep", 0, "工作站休眠中（支援 WoL 一鍵喚醒算力）"
+        elif yielding:
+            pool_status, pool_pct, pool_detail = "idle", 50, f"偵測遊戲執行中，已自動讓出 GPU{gpu_tag}"
+        elif pool_enabled:
+            models = cp.get("models") or []
+            m_tag = f" ({', '.join(models[:2])})" if models else ""
+            pool_status, pool_pct, pool_detail = "running", 100, f"Ollama 彈性算力池在線 (:11434){m_tag}{gpu_tag}"
+        else:
+            pool_status, pool_pct, pool_detail = "idle", 30, f"工作站在線 · Ollama 算力池待命中 (:11434){gpu_tag}"
+
+        return [
+            {
+                "id": f"pc_compute_{node.get('id')}",
+                "name": "RTX 4070 Ollama 彈性算力池",
+                "category": "AI Compute",
+                "status": pool_status,
+                "progress_pct": pool_pct,
+                "detail": pool_detail,
+                "target_tab": "ai",
+                "active_work": pool_status == "running",
+            },
+            {
                 "id": f"agent_{node.get('id')}",
                 "name": "Universal Agent 工作站遙測",
                 "category": "Infrastructure",
                 "status": "running" if online else "sleep",
                 "progress_pct": 100 if online else 0,
-                "detail": f"CPU {cpu:.0f}% · RAM {mem:.0f}% · 背景常駐" if online else "工作站休眠 / 離線",
+                "detail": f"CPU {cpu:.0f}% · RAM {mem:.0f}%{gpu_tag} · 支援 Pull-OTA" if online else "工作站休眠 / 離線",
                 "target_tab": "overview",
                 "active_work": False,
+            },
+        ]
+
+    def _build_network_projects(self, node: Dict[str, Any]) -> List[Dict[str, Any]]:
+        online = bool(node.get("online"))
+        ntype = str(node.get("type") or "").lower()
+        cpu = float(node.get("cpu_percent") or 0.0)
+        if ntype == "router":
+            clients = node.get("clients") or {}
+            cnt = clients.get("total_count") if isinstance(clients, dict) else None
+            c_tag = f" · 連線 {cnt} 台裝置" if cnt is not None else ""
+            return [{
+                "id": f"router_{node.get('id')}",
+                "name": "ASUS 核心路由器 & DHCP/DNS",
+                "category": "Network",
+                "status": "running" if online else "offline",
+                "progress_pct": 100 if online else 0,
+                "detail": f"CPU {cpu:.0f}%{c_tag} · DNS 已導向 AdGuard (192.168.50.239)" if online else "路由器未回應",
+                "target_tab": "netsec",
+                "active_work": False,
             }]
+        ports = node.get("ports") or []
+        up_ports = sum(1 for p in ports if str(p.get("status") or p.get("link") or "").lower() in ("up", "connected", "active", "1")) if isinstance(ports, list) else 0
+        p_tag = f"{up_ports}/{len(ports)} 埠連線中" if ports else "區網骨幹在線"
+        return [{
+            "id": f"switch_{node.get('id')}",
+            "name": "機櫃 L2 核心網路交換器",
+            "category": "Network",
+            "status": "running" if online else "offline",
+            "progress_pct": 100 if online else 0,
+            "detail": f"{p_tag} · 機櫃內網高速交換" if online else "交換器未回應",
+            "target_tab": "netsec",
+            "active_work": False,
+        }]
+
+    def _build_generic_projects(self, node: Dict[str, Any]) -> List[Dict[str, Any]]:
+        online = bool(node.get("online"))
+        cpu = float(node.get("cpu_percent") or 0.0)
+        mem = self._mem_pct(node)
+        ntype = str(node.get("type") or "").lower()
+        name = str(node.get("name") or "").lower()
+
+        if ntype in ("router", "switch"):
+            return self._build_network_projects(node)
+        if ntype == "x86_minipc" or "windows" in name or "rtx" in name or "pc" in name:
+            return self._build_pc_projects(node)
 
         return [{
             "id": f"node_rt_{node.get('id')}",
@@ -503,7 +762,7 @@ class ClusterWorkloadTracker:
             if ntype == "master" or nid_l == "master_pi":
                 items = self._build_master_projects(dev_jobs)
             elif "xavier" in nid_l or "xavier" in name_l or nid_l == "jetson_agx":
-                items = self._build_xavier_projects(online)
+                items = self._build_xavier_projects(node)
             elif "nano" in nid_l or "nano" in name_l or nid_l == "jetson_nano":
                 items = self._build_nano_projects(node)
             elif "kali" in nid_l or "kali" in name_l:

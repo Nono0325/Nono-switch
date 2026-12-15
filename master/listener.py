@@ -96,7 +96,7 @@ class RackListener:
         self.alerts = AlertService(self.db, ha_service=self.ha)
         self.v80_infra = V80InfraService(self.db, ha_service=self.ha, alert_service=self.alerts)
         self.courses = CourseHubService(self.db, compute_pool=getattr(self, "compute_pool", None))
-        self.ota = OTAManager(self.db, repo_root=REPO_ROOT)
+        self.ota = OTAManager(self.db, repo_root=REPO_ROOT, alert_service=self.alerts)
         self.compute_queue = XavierComputeQueue(node_id="jetson_agx")
         self.quant = QuantTradingEngine(
             self.db,
@@ -160,6 +160,10 @@ class RackListener:
         )
         self.uptime.on_service_down = self.ai_watchdog.handle_service_down
         self.failover_sync = FailoverSyncService(self.db, repo_root=REPO_ROOT)
+        self.workloads.nas_portal = self.nas_portal
+        self.workloads.ai_watchdog = self.ai_watchdog
+        self.workloads.failover_sync = self.failover_sync
+        self.workloads.compute_pool = self.compute_pool
 
         self._running = False
         self._tasks = []
@@ -297,6 +301,10 @@ class RackListener:
                 except Exception as foe:
                     logger.debug(f"Failover 熱備援排程略過: {foe}")
                 try:
+                    await self.ota.check_auto_schedule(snapshot, compute_queue=self.compute_queue, quant=self.quant)
+                except Exception as otae:
+                    logger.debug(f"Auto-OTA 自動排程巡檢略過: {otae}")
+                try:
                     self.v80_infra.evaluate_thermal_guard(snapshot)
                 except Exception as te:
                     logger.debug(f"主動溫控巡檢略過: {te}")
@@ -310,13 +318,14 @@ class RackListener:
 
     async def _build_enriched_snapshot(self) -> Dict[str, Any]:
         snapshot = await self.collector.collect_all()
-        # 注入各交換機端口自訂接入裝置名稱 (switch_port_labels:{id})
+        # 注入各交換機端口自訂接入裝置名稱 + 節點 OTA 版本比對狀態
         for nid, nd in (snapshot.get("nodes") or {}).items():
             if nd.get("type") == "switch" and isinstance(nd.get("ports"), list):
                 labels = self.get_switch_port_labels(nid)
                 nd["port_labels"] = labels
                 for p in nd["ports"]:
                     p["label"] = labels.get(str(p.get("port")), "")
+        self.ota.annotate_nodes_snapshot(snapshot.get("nodes"))
         snapshot["night_mode"] = self.night_mode.get_status(snapshot.get("nodes"))
         snapshot["pending_devices"] = await self.registry.list_pending()
         snapshot["racks"] = self.db.list_racks()

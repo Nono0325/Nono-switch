@@ -216,10 +216,24 @@
                 </div>
               </div>
 
-              <span class="px-2.5 py-1 rounded-md border border-rack-border text-[11px] font-medium shrink-0"
-                :class="node.online ? 'rm-text' : 'rm-text-muted'">
-                {{ node.online ? (node.compute_pool?.compute_pool_active ? $t('算力已併入') : $t('在線')) : (node.ephemeral ? $t('休眠待命') : $t('離線')) }}
-              </span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button v-if="node.ota?.needs_upgrade && node.online" type="button"
+                  @click.stop="upgradeNodeFromCard(node)"
+                  :disabled="upgradingNodeId === node.id"
+                  :title="node.ota?.reason || $t('點擊立即安全升級此節點 Agent')"
+                  class="px-2 py-1 rounded-md border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-[10px] font-mono font-semibold transition disabled:opacity-50">
+                  {{ upgradingNodeId === node.id ? $t('升級中...') : `↑ v${node.ota.current_version}→${node.ota.target_version}` }}
+                </button>
+                <span v-else-if="node.ota?.current_version"
+                  :title="node.ota?.commit ? `commit ${node.ota.commit}` : (node.ota?.reason || '')"
+                  class="px-2 py-1 rounded-md border border-rack-border text-[10px] font-mono rm-text-muted">
+                  v{{ node.ota.current_version }}
+                </span>
+                <span class="px-2.5 py-1 rounded-md border border-rack-border text-[11px] font-medium shrink-0"
+                  :class="node.online ? 'rm-text' : 'rm-text-muted'">
+                  {{ node.online ? (node.compute_pool?.compute_pool_active ? $t('算力已併入') : $t('在線')) : (node.ephemeral ? $t('休眠待命') : $t('離線')) }}
+                </span>
+              </div>
             </div>
 
             <div class="grid gap-2.5" :class="node.gpu_util !== undefined ? 'grid-cols-4' : 'grid-cols-3'">
@@ -772,6 +786,33 @@ function isPortUp(p) {
 
 const editingPort = ref(null)
 const portSaving = ref(false)
+const upgradingNodeId = ref('')
+
+async function upgradeNodeFromCard(node) {
+  if (!node?.id || upgradingNodeId.value) return
+  upgradingNodeId.value = node.id
+  try {
+    const res = await apiFetch('/api/ota/upgrade', {
+      method: 'POST',
+      body: { target_ids: [node.id] },
+    })
+    const first = (res.results || [])[0] || {}
+    if (first.status === 'success') {
+      emit('toast', `${node.name} 已升級至 v${first.version || node.ota?.target_version} 並通過健康檢查`)
+    } else if (first.status === 'needs_bootstrap') {
+      emit('toast', first.detail || `${node.name} 需先於該 PC 更新一次新版 Agent`, 'error')
+    } else if (first.status === 'rolled_back') {
+      emit('toast', `${node.name} 健康檢查逾時，已自動還原舊版 Agent`, 'error')
+    } else {
+      emit('toast', `${node.name} 升級失敗：${first.error || first.detail || first.status}`, 'error')
+    }
+    emit('refresh')
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    upgradingNodeId.value = ''
+  }
+}
 const portQuickChips = computed(() => {
   const names = Object.values(props.nodes || {})
     .filter(n => n.type !== 'switch')

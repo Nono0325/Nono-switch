@@ -33,6 +33,7 @@ except ImportError:
 
 import hmac
 import stat
+import hashlib
 
 _AGENT_DIR = os.path.dirname(os.path.abspath(__file__))
 for _cand_dir in (_AGENT_DIR, os.path.dirname(_AGENT_DIR)):
@@ -43,7 +44,65 @@ try:
 except Exception:
     _storage_ops = None
 
-AGENT_VERSION = "2.1.0"
+AGENT_VERSION = "2.2.0"
+
+
+def _file_sha256_short(path):
+    try:
+        with open(path, "rb") as _f:
+            return hashlib.sha256(_f.read()).hexdigest()[:16]
+    except Exception:
+        return ""
+
+
+_AGENT_SHA256 = _file_sha256_short(os.path.abspath(__file__))
+_STORAGE_SHA256 = _file_sha256_short(os.path.join(_AGENT_DIR, "storage_ops.py")) or _file_sha256_short(
+    os.path.join(os.path.dirname(_AGENT_DIR), "storage_ops.py")
+)
+_MANAGED_SVC_CACHE = {"ts": 0.0, "data": {}}
+_MANAGED_SVC_UNITS = (
+    ("ollama", "ollama.service"),
+    ("rack-sd-worker", "rack-sd-worker.service"),
+    ("rack-restic-backup", "rack-restic-backup.timer"),
+    ("openclaw-auto-pair", "openclaw-auto-pair.service"),
+    ("docker", "docker.service"),
+)
+
+
+def _get_managed_services():
+    now = time.time()
+    if (now - _MANAGED_SVC_CACHE["ts"]) < 15.0 and _MANAGED_SVC_CACHE["data"]:
+        return _MANAGED_SVC_CACHE["data"]
+    if sys.platform == "win32":
+        return {}
+    out = {}
+    for key, unit in _MANAGED_SVC_UNITS:
+        try:
+            p = subprocess.run(
+                ["systemctl", "is-active", unit],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                universal_newlines=True,
+                timeout=1.5,
+            )
+            state = (p.stdout or "").strip()
+            if state in ("active", "activating", "reloading"):
+                out[key] = True
+            elif state in ("inactive", "failed", "deactivating"):
+                chk = subprocess.run(
+                    ["systemctl", "show", "-p", "LoadState", "--value", unit],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    universal_newlines=True,
+                    timeout=1.5,
+                )
+                if (chk.stdout or "").strip() == "loaded":
+                    out[key] = False
+        except Exception:
+            pass
+    _MANAGED_SVC_CACHE["ts"] = now
+    _MANAGED_SVC_CACHE["data"] = out
+    return out
 TOKEN_FILE = os.environ.get("AGENT_TOKEN_FILE", os.path.expanduser("~/.rack-agent-token"))
 
 def _load_agent_token():
@@ -798,6 +857,9 @@ def get_status():
         "hostname": HOSTNAME,
         "type": "jetson",
         "agent_version": AGENT_VERSION,
+        "agent_sha256": _AGENT_SHA256,
+        "storage_ops_sha256": _STORAGE_SHA256,
+        "managed_services": _get_managed_services(),
         "paired": bool(_PAIRED_AGENT_TOKEN),
         "online": True,
         "capabilities": ["gpu", "power_modes", "pcie_nas", "smart"],
@@ -901,7 +963,13 @@ if HAS_FASTAPI:
 
     @app.get("/api/version")
     def api_get_version():
-        return {"agent_version": AGENT_VERSION, "id": DEVICE_ID, "paired": bool(_PAIRED_AGENT_TOKEN)}
+        return {
+            "agent_version": AGENT_VERSION,
+            "agent_sha256": _AGENT_SHA256,
+            "storage_ops_sha256": _STORAGE_SHA256,
+            "id": DEVICE_ID,
+            "paired": bool(_PAIRED_AGENT_TOKEN),
+        }
 
     @app.post("/api/pair")
     async def api_pair_agent(request: Request):
