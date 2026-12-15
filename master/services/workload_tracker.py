@@ -27,6 +27,8 @@ class ClusterWorkloadTracker:
         news=None,
         ha=None,
         compute_queue=None,
+        uptime=None,
+        docker_fleet=None,
         probe_ttl_secs: float = 15.0,
     ):
         self.ai_marketplace = ai_marketplace
@@ -36,6 +38,8 @@ class ClusterWorkloadTracker:
         self.news = news
         self.ha = ha
         self.compute_queue = compute_queue
+        self.uptime = uptime
+        self.docker_fleet = docker_fleet
         self.probe_ttl_secs = probe_ttl_secs
 
         self._ai_cache: Dict[str, Any] = {}
@@ -294,7 +298,6 @@ class ClusterWorkloadTracker:
     def _build_nano_projects(self, node: Dict[str, Any]) -> List[Dict[str, Any]]:
         projects: List[Dict[str, Any]] = []
         oc = (self._ai_cache or {}).get("openclaw") or {}
-        wu = (self._ai_cache or {}).get("open_webui") or {}
         online = bool(node.get("online"))
 
         projects.append({
@@ -303,19 +306,9 @@ class ClusterWorkloadTracker:
             "category": "Workspace",
             "status": "running" if oc.get("online") else ("sleep" if not online else "idle"),
             "progress_pct": 100 if oc.get("online") else 0,
-            "detail": "運行中 (:18789)" if oc.get("online") else "未連線或休眠 (:18789)",
-            "target_tab": "ai",
+            "detail": "運行中 (:18789) · 已卸載 Open WebUI 釋放記憶體" if oc.get("online") else "未連線或休眠 (:18789)",
+            "target_tab": "openclaw",
             "active_work": bool(oc.get("online")),
-        })
-        projects.append({
-            "id": "nano_webui",
-            "name": "Open WebUI 對話台",
-            "category": "Workspace",
-            "status": "running" if wu.get("online") else ("sleep" if not online else "idle"),
-            "progress_pct": 100 if wu.get("online") else 0,
-            "detail": "運行中 (:3000)" if wu.get("online") else "未連線或休眠 (:3000)",
-            "target_tab": "ai",
-            "active_work": False,
         })
 
         containers = node.get("docker") or node.get("containers") or []
@@ -328,10 +321,112 @@ class ClusterWorkloadTracker:
                 "status": "running",
                 "progress_pct": int((up_cnt / max(1, len(containers))) * 100),
                 "detail": f"{up_cnt}/{len(containers)} 容器運行中",
-                "target_tab": "ai",
+                "target_tab": "docker",
                 "active_work": False,
             })
         return projects
+
+    def _build_kali_projects(self, node: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """彙整 Kali Pi 4 (8GB) 上所有實際運行的服務（Open WebUI / AdGuard / Kuma / Memos / n8n / RustDesk / 蜜罐 / HA Tunnel）"""
+        online = bool(node.get("online"))
+        wu = (self._ai_cache or {}).get("open_webui") or {}
+
+        # 從既有 Docker 快取讀取即時容器狀態（零額外網路開銷）
+        running_containers = set()
+        try:
+            fleet = getattr(self.docker_fleet, "_cache", None) or {}
+            for c in (fleet.get("containers") or []):
+                if c.get("device_id") == "kali_pi4_8g" and c.get("state") == "running":
+                    running_containers.add(str(c.get("name") or "").lower())
+        except Exception:
+            pass
+
+        def _svc_up(container_name: str, fallback_online: bool = True) -> bool:
+            if not online:
+                return False
+            if running_containers:
+                return container_name in running_containers
+            return fallback_online
+
+        wu_up = bool(wu.get("online")) or _svc_up("open-webui", online)
+        ag_up = _svc_up("adguardhome", online)
+        ku_up = _svc_up("uptime-kuma", online)
+        me_up = _svc_up("memos", online)
+        n8_up = _svc_up("n8n", online)
+        rd_up = _svc_up("rustdesk-hbbs", online)
+
+        return [
+            {
+                "id": "kali_openwebui",
+                "name": "Open WebUI AI 對話台",
+                "category": "Workspace",
+                "status": "running" if wu_up else ("offline" if not online else "idle"),
+                "progress_pct": 100 if wu_up else 0,
+                "detail": "運行中 (:3000) · 8GB RAM 高速承載" if wu_up else "未連線 (:3000)",
+                "target_tab": "openwebui",
+                "active_work": wu_up,
+            },
+            {
+                "id": "kali_adguard",
+                "name": "AdGuard Home 去廣告 DNS",
+                "category": "Security",
+                "status": "running" if ag_up else ("offline" if not online else "idle"),
+                "progress_pct": 100 if ag_up else 0,
+                "detail": "全屋 DNS 廣告攔截防護中 (:53 / :3080)" if ag_up else "未運行 (:3080)",
+                "target_tab": "netsec",
+                "active_work": False,
+            },
+            {
+                "id": "kali_uptime_kuma",
+                "name": "Uptime Kuma 狀態看板",
+                "category": "Infrastructure",
+                "status": "running" if ku_up else ("offline" if not online else "idle"),
+                "progress_pct": 100 if ku_up else 0,
+                "detail": "status.nono.me.uk 服務監控中 (:3001)" if ku_up else "未運行 (:3001)",
+                "target_tab": "docker",
+                "active_work": False,
+            },
+            {
+                "id": "kali_memos",
+                "name": "Memos 私有雲端筆記",
+                "category": "Workspace",
+                "status": "running" if me_up else ("offline" if not online else "idle"),
+                "progress_pct": 100 if me_up else 0,
+                "detail": "notes.nono.me.uk 運行中 (:5230)" if me_up else "未運行 (:5230)",
+                "target_tab": "docker",
+                "active_work": False,
+            },
+            {
+                "id": "kali_n8n",
+                "name": "n8n 自動化流程引擎",
+                "category": "Workspace",
+                "status": "running" if n8_up else ("offline" if not online else "idle"),
+                "progress_pct": 100 if n8_up else 0,
+                "detail": "n8n.nono.me.uk 排程工作流就緒 (:5678)" if n8_up else "未運行 (:5678)",
+                "target_tab": "docker",
+                "active_work": False,
+            },
+            {
+                "id": "kali_rustdesk",
+                "name": "RustDesk 私有遠端中繼",
+                "category": "Infrastructure",
+                "status": "running" if rd_up else ("offline" if not online else "idle"),
+                "progress_pct": 100 if rd_up else 0,
+                "detail": "加密中繼 hbbs/hbbr 待命中 (:21115-21119)" if rd_up else "未運行",
+                "target_tab": "docker",
+                "active_work": False,
+            },
+            {
+                "id": "kali_honeypot_ha",
+                "name": "Canary 誘捕蜜罐 & HA Tunnel",
+                "category": "Security",
+                "status": "running" if online else "offline",
+                "progress_pct": 100 if online else 0,
+                "detail": "蜜罐監聽 (:2222/2323/8088) · Cloudflare 雙活備援 + 中控熱備" if online else "節點離線",
+                "target_tab": "netsec",
+                "active_work": False,
+            },
+        ]
 
     def _build_ha_projects(self, node: Dict[str, Any]) -> List[Dict[str, Any]]:
         online = bool(node.get("online"))
@@ -411,6 +506,8 @@ class ClusterWorkloadTracker:
                 items = self._build_xavier_projects(online)
             elif "nano" in nid_l or "nano" in name_l or nid_l == "jetson_nano":
                 items = self._build_nano_projects(node)
+            elif "kali" in nid_l or "kali" in name_l:
+                items = self._build_kali_projects(node)
             elif "ha" in nid_l or "home assistant" in name_l:
                 items = self._build_ha_projects(node)
             else:

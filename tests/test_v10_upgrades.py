@@ -17,6 +17,7 @@ from core.database import DatabaseManager
 from services.docker_service import ClusterDockerService
 from services.local_model_registry import LocalModelRegistry
 from services.failover_sync_service import FailoverSyncService
+from services.workload_tracker import ClusterWorkloadTracker
 from tft_ui.renderer import render_screen_png_bytes, hit_test
 
 
@@ -120,6 +121,35 @@ class TestV10Upgrades(unittest.TestCase):
         self.assertGreater(kb, 0.0)
         st = fo.get_status()
         self.assertIn("failover-takeover.sh", st["takeover_cmd"])
+
+    def test_05_kali_and_nano_workloads_accuracy(self):
+        class _FakeDocker:
+            _cache = {
+                "containers": [
+                    {"device_id": "kali_pi4_8g", "name": "open-webui", "state": "running"},
+                    {"device_id": "kali_pi4_8g", "name": "adguardhome", "state": "running"},
+                    {"device_id": "kali_pi4_8g", "name": "uptime-kuma", "state": "running"},
+                    {"device_id": "kali_pi4_8g", "name": "memos", "state": "running"},
+                    {"device_id": "kali_pi4_8g", "name": "n8n", "state": "running"},
+                    {"device_id": "kali_pi4_8g", "name": "rustdesk-hbbs", "state": "running"},
+                ]
+            }
+
+        wt = ClusterWorkloadTracker(docker_fleet=_FakeDocker())
+        wt._ai_cache = {"open_webui": {"online": True}, "openclaw": {"online": True}}
+        wt._ai_cache_ts = 9999999999.0
+        summary = wt.build_summary({
+            "kali_pi4_8g": {"id": "kali_pi4_8g", "name": "Kali Linux (Pi 4 8GB)", "online": True},
+            "jetson_nano": {"id": "jetson_nano", "name": "Jetson Nano", "online": True},
+        })
+        kali_ids = [p["id"] for p in summary["by_node"]["kali_pi4_8g"]]
+        nano_ids = [p["id"] for p in summary["by_node"]["jetson_nano"]]
+        self.assertEqual(len(kali_ids), 7)
+        self.assertIn("kali_openwebui", kali_ids)
+        self.assertIn("kali_adguard", kali_ids)
+        self.assertIn("kali_uptime_kuma", kali_ids)
+        self.assertIn("nano_openclaw", nano_ids)
+        self.assertNotIn("nano_openwebui", nano_ids)
 
 
 if __name__ == "__main__":

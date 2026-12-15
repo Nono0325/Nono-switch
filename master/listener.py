@@ -122,6 +122,8 @@ class RackListener:
         self.uptime = UptimeMonitorService(self.db, alert_service=self.alerts)
         self.backup = DisasterBackupService(self.db, alert_service=self.alerts)
         self.docker_fleet = ClusterDockerService(self.db)
+        self.workloads.docker_fleet = self.docker_fleet
+        self.workloads.uptime = self.uptime
         self.audit_2fa = AuditAnd2FAService(self.db)
         self.lan_scanner = LanScannerService(self.db, alert_service=self.alerts)
         self.ups = UpsService(self.db, alert_service=self.alerts)
