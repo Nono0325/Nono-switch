@@ -346,11 +346,10 @@ class CourseHubService:
             logger.debug(f"ensure_courses_nas_share skipped: {e}")
 
     def _open_agx_sftp(self):
-        import paramiko
+        from core.ssh_security import create_hardened_ssh_client
 
         agx = self._find_agx_node()
-        c = paramiko.SSHClient()
-        c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        c = create_hardened_ssh_client(db=self.db)
         c.connect(
             agx["ip"],
             port=agx["port"],

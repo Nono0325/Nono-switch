@@ -267,19 +267,18 @@ class NightModeService:
         if not ip or not user or not password:
             return False
         try:
-            import paramiko
-            ssh = paramiko.SSHClient()
-            ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            ssh.connect(ip, username=user, password=password, timeout=4.0)
-            sys_action = "suspend" if mode == "suspend" else "poweroff"
-            cmd = (
-                f"echo '{password}' | sudo -S ethtool -s eth0 wol g 2>/dev/null || true; "
-                f"nohup sh -c \"sleep 0.5 && echo '{password}' | sudo -S systemctl {sys_action}\" >/dev/null 2>&1 &"
-            )
-            stdin, stdout, _ = ssh.exec_command(cmd)
-            stdin.close()
-            _ = stdout.channel.recv_exit_status()
-            ssh.close()
+            from core.ssh_security import connect_ssh, exec_sudo
+            ssh = connect_ssh(ip, username=user, password=password, timeout=4.0)
+            try:
+                sys_action = "suspend" if mode == "suspend" else "poweroff"
+                exec_sudo(
+                    ssh,
+                    f"ethtool -s eth0 wol g 2>/dev/null || true; nohup sh -c 'sleep 0.5 && systemctl {sys_action}' >/dev/null 2>&1 &",
+                    password=password,
+                    timeout=8.0,
+                )
+            finally:
+                ssh.close()
             return True
         except Exception as e:
             logger.warning(f"[NightMode] SSH 備援休眠失敗 ({ip}): {e}")

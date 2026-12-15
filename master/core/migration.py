@@ -18,7 +18,7 @@ def bootstrap_or_migrate(db: DatabaseManager, config_path: str) -> Dict[str, Any
     啟動時自動判斷：
     1. 若 SQLite 已完成初始化 (setup_completed=true)，直接從加密 SQLite 組裝執行期設定。
     2. 若偵測到舊版 config.yaml 含有既有設備 (如現有機櫃 192.168.50.105)，自動無感遷移至加密 SQLite：
-       - 建立預設管理員 Nono / 50915133
+       - 從 config.yaml 或環境變數建立初始管理員帳號
        - 簽發預設 Pro 旗艦永久授權碼
        - 加密匯入所有設備 SSH 帳密、GPIO 腳位、路由器/交換機/HA Token 與夜間模式設定
     3. 若為全新空白安裝，保持 setup_completed=false，引導進入「首次開機設定精靈 (Onboarding Wizard)」。
@@ -49,20 +49,25 @@ def bootstrap_or_migrate(db: DatabaseManager, config_path: str) -> Dict[str, Any
 
 
 def _migrate_legacy_yaml_to_db(db: DatabaseManager, cfg: Dict[str, Any]):
-    # 1. 建立預設管理員 (依約定: Nono / 50915133)
+    # 1. 建立初始管理員（僅從 config.yaml 或環境變數讀取，無硬編碼明文密碼）
     if db.count_users() == 0:
-        admin_user = cfg.get("router", {}).get("username") or "Nono"
-        admin_pass = str(cfg.get("master", {}).get("ssh_pass") or "50915133")
-        db.upsert_user(admin_user, admin_pass, role="admin")
+        admin_user = cfg.get("router", {}).get("username") or os.environ.get("RACKMASTER_INIT_ADMIN", "admin")
+        admin_pass = str(
+            cfg.get("master", {}).get("ssh_pass")
+            or os.environ.get("RACKMASTER_INIT_PASS", "")
+        )
+        if admin_pass:
+            db.upsert_user(admin_user, admin_pass, role="admin")
 
-    # 2. 自動啟用 Pro 旗艦版永久授權
+    # 2. 若環境變數指定授權金鑰則自動套用（無則預設 Community 版，避免硬編碼商業金鑰）
     if not db.get_meta("license_key"):
-        pro_key = LicenseManager.generate_pro_license(holder="Nono Rack Master Cluster", plan="flagship_lifetime")
-        db.set_meta("license_key", pro_key)
+        env_lic = os.environ.get("RACKMASTER_LICENSE_KEY", "").strip()
+        if env_lic:
+            db.set_meta("license_key", env_lic)
 
     db.set_meta("electricity_rate_twd", "3.5")
     db.set_meta("currency", "TWD")
-    db.set_meta("rack_name", "Nono 邊緣 AI 旗艦機櫃")
+    db.set_meta("rack_name", cfg.get("rack_name") or "Rack Master 智慧機櫃")
 
     # 3. 匯入 GPIO 與已知 MAC
     gpio_pins = cfg.get("gpio", {}).get("pins", {}) or {}

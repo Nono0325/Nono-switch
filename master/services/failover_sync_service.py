@@ -160,20 +160,19 @@ class FailoverSyncService:
                 db_snap = os.path.join(tmpdir, "rackmaster.db")
                 db_kb = self._create_hot_sqlite_copy(db_snap)
 
-                import paramiko
+                from core.ssh_security import connect_ssh, exec_sudo
 
-                ssh = paramiko.SSHClient()
-                ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-                ssh.connect(ip, username=user, password=pwd, timeout=12)
+                ssh = connect_ssh(ip, username=user, password=pwd, db=self.db, timeout=12)
                 try:
-                    # 確保遠端目錄存在並開放寫入權限給當前 SSH 使用者
-                    prep = (
-                        f"echo '{pwd}' | sudo -S sh -c "
-                        f"'mkdir -p {self.REMOTE_DIR} && chown -R {user}:{user} {self.REMOTE_DIR}'"
+                    # 確保遠端目錄存在並開放寫入權限給當前 SSH 使用者（透過 stdin 安全 sudo）
+                    rc_p, _, err_p = exec_sudo(
+                        ssh,
+                        f"mkdir -p {self.REMOTE_DIR} && chown -R {user}:{user} {self.REMOTE_DIR}",
+                        password=pwd,
+                        timeout=15,
                     )
-                    _, out, err = ssh.exec_command(prep, timeout=15)
-                    if out.channel.recv_exit_status() != 0:
-                        raise RuntimeError(f"建立遠端目錄失敗: {err.read().decode('utf-8', 'ignore')[:160]}")
+                    if rc_p != 0:
+                        raise RuntimeError(f"建立遠端目錄失敗: {err_p[:160]}")
 
                     sftp = ssh.open_sftp()
                     sftp.put(db_snap, f"{self.REMOTE_DIR}/rackmaster.db.tmp")

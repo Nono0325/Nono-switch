@@ -21,8 +21,8 @@ class SSHWebBridge:
     ):
         await websocket.accept()
 
-        client = paramiko.SSHClient()
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        from core.ssh_security import create_hardened_ssh_client
+        client = create_hardened_ssh_client()
 
         try:
             # 建立 SSH 連線

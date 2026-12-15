@@ -18,8 +18,10 @@
       </div>
     </div>
 
-    <!-- 分頁 1：安全與權限 (2FA/稽核 + RBAC + 修改密碼) -->
+    <!-- 分頁 1：安全與權限 (資安加固 + 2FA/稽核 + RBAC + 修改密碼) -->
     <template v-if="sysTab === 'security'">
+      <SecurityHardeningCard @toast="(m, tp) => $emit('toast', m, tp)" />
+
       <SecurityAudit2FACard @toast="(m, tp) => $emit('toast', m, tp)" />
 
       <RbacUsersCard v-if="!currentUser || currentUser.role === 'admin'" :current-username="currentUser?.username || ''" @toast="(m, tp) => $emit('toast', m, tp)" />
@@ -41,6 +43,11 @@
       <V5OperationsSuiteCard section="tft_ops" @toast="(m, tp) => $emit('toast', m, tp)" />
 
       <SystemLogsCard @toast="(m, tp) => $emit('toast', m, tp)" />
+    </template>
+
+    <!-- 分頁 4：插件市集與模組管理 (新增 / 修改 / 停用 / 刪除) -->
+    <template v-if="sysTab === 'plugins'">
+      <PluginManagerCard @refresh="$emit('refresh')" @toast="(m, tp) => $emit('toast', m, tp)" />
     </template>
 
     <!-- 分頁 3：節點、授權與 OTA -->
@@ -295,12 +302,15 @@ import SecurityAudit2FACard from '../components/SecurityAudit2FACard.vue'
 import RbacUsersCard from '../components/RbacUsersCard.vue'
 import SystemLogsCard from '../components/SystemLogsCard.vue'
 import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
+import PluginManagerCard from '../components/PluginManagerCard.vue'
+import SecurityHardeningCard from '../components/SecurityHardeningCard.vue'
 
 const { t, locale, locales, setLocale } = useI18n()
 const sysTab = ref('ops')
 const sysTabs = computed(() => [
   { id: 'ops', label: t('災備、2.8 吋螢幕與日誌') },
   { id: 'security', label: t('安全、2FA 與權限') },
+  { id: 'plugins', label: t('🧩 插件市集與模組') },
   { id: 'nodes', label: t('節點、授權與批量 OTA') },
 ])
 

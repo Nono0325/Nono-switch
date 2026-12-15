@@ -303,6 +303,28 @@
           @toast="showToast"
         />
 
+        <!-- 使用者自訂插件工作台 -->
+        <div v-else-if="activeCustomPlugin" class="rm-card p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold rm-text">{{ activeCustomPlugin.icon }} {{ activeCustomPlugin.label }}</h2>
+              <p class="text-xs rm-text-muted mt-0.5">{{ activeCustomPlugin.description }}</p>
+            </div>
+            <a v-if="activeCustomPlugin.embed_url" :href="activeCustomPlugin.embed_url" target="_blank" rel="noopener"
+              class="px-3 py-1.5 rounded-lg rm-btn-primary text-xs font-semibold">
+              {{ $t('↗ 新分頁開啟') }}
+            </a>
+          </div>
+          <iframe v-if="activeCustomPlugin.embed_url && activeCustomPlugin.open_mode !== 'new_tab'"
+            :src="activeCustomPlugin.embed_url"
+            class="w-full h-[72vh] rounded-xl border border-rack-border bg-black"
+            referrerpolicy="no-referrer"
+          ></iframe>
+          <div v-else class="rm-inset p-6 rounded-xl text-center text-xs rm-text-muted space-y-2">
+            <p>{{ activeCustomPlugin.embed_url ? $t('此插件設定為獨立分頁開啟，請點擊右上角按鈕前往。') : $t('尚未設定此自訂插件的嵌入網址，請至「系統設定 → 插件市集與模組」點擊修改。') }}</p>
+          </div>
+        </div>
+
         <!-- 工作台同源內嵌 Open WebUI / OpenClaw（保活 v-show，切換分頁不中斷 AI 對話與連線） -->
         <EmbeddedWorkspaceView
           v-if="mountedEmbeds.openwebui"
@@ -566,9 +588,10 @@ const navGroups = computed(() => {
     ? `+${pendingCnt}`
     : (permNodes.length ? `${permOnline}/${permNodes.length}${ephOnline ? '⚡' : ''}` : '')
 
-  return [
+  const rawGroups = [
     {
       id: 'home',
+      pluginGroup: 'home',
       label: t('總覽'),
       items: [
         { id: 'rack', icon: '🏠', label: t('總覽與快捷啟動'), badge: nodeBadge, dot: pendingCnt > 0 ? 'bg-emerald-500 led-pulse' : '' }
@@ -576,6 +599,7 @@ const navGroups = computed(() => {
     },
     {
       id: 'ai_study',
+      pluginGroup: 'ai',
       label: t('AI 與學習'),
       items: [
         { id: 'courses', icon: '🎓', label: t('課程講義秒查') },
@@ -587,6 +611,7 @@ const navGroups = computed(() => {
     },
     {
       id: 'storage_cloud',
+      pluginGroup: 'infra',
       label: t('儲存與雲端'),
       items: [
         { id: 'nas', icon: '💾', label: t('NAS 與時光機') },
@@ -595,6 +620,7 @@ const navGroups = computed(() => {
     },
     {
       id: 'net_energy',
+      pluginGroup: 'ops',
       label: t('網路與能源'),
       items: [
         { id: 'netsec', icon: '🛡️', label: t('網安、AdGuard 與蜜罐') },
@@ -604,6 +630,7 @@ const navGroups = computed(() => {
     },
     {
       id: 'finance_info',
+      pluginGroup: 'extras',
       label: t('金融與資訊'),
       items: [
         { id: 'quant', icon: '📈', label: t('OKX 量化模擬'), dot: ksActive ? 'bg-rose-500 led-pulse' : 'bg-emerald-500' },
@@ -613,6 +640,7 @@ const navGroups = computed(() => {
     },
     {
       id: 'sys_lab',
+      pluginGroup: 'system',
       label: t('系統與研究'),
       items: [
         { id: 'privacy_ai', icon: '🧪', label: t('隱私 AI 實驗室') },
@@ -621,6 +649,39 @@ const navGroups = computed(() => {
       ]
     }
   ]
+
+  const pNav = snapshot.value.plugins_nav
+  if (!pNav || !Array.isArray(pNav.enabled_tabs)) {
+    return rawGroups
+  }
+  const enabledSet = new Set(pNav.enabled_tabs)
+  const overrides = pNav.tab_overrides || {}
+  const customList = Array.isArray(pNav.custom_nav) ? pNav.custom_nav : []
+
+  return rawGroups
+    .map(grp => {
+      const kept = grp.items
+        .filter(item => enabledSet.has(item.id) || item.id === 'rack' || item.id === 'settings')
+        .map(item => {
+          const ov = overrides[item.id]
+          if (!ov) return item
+          return {
+            ...item,
+            icon: ov.icon || item.icon,
+            label: ov.name ? td(ov.name) : item.label,
+          }
+        })
+      const customs = customList
+        .filter(c => (c.group || 'extras') === grp.pluginGroup)
+        .map(c => ({ id: c.id, icon: c.icon || '🧩', label: c.label }))
+      return { ...grp, items: [...kept, ...customs] }
+    })
+    .filter(grp => grp.items.length > 0)
+})
+
+const activeCustomPlugin = computed(() => {
+  const list = snapshot.value.plugins_nav?.custom_nav || []
+  return list.find(c => c.id === currentTab.value) || null
 })
 
 const activeNavMeta = computed(() => {

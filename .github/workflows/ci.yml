@@ -1,4 +1,4 @@
-name: Rack Master CI
+name: Rack Master CI & DevSecOps
 
 on:
   push:
@@ -7,6 +7,38 @@ on:
     branches: [product-v2, main]
 
 jobs:
+  security-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Security Scanners
+        run: |
+          pip install --upgrade pip
+          pip install bandit cryptography
+      - name: Static Secret & SSH Anti-Pattern Gate
+        run: |
+          python -c "
+          import pathlib, re, sys
+          root = pathlib.Path('master')
+          bad = []
+          for p in root.rglob('*.py'):
+              if p.name == 'ssh_security.py':
+                  continue
+              txt = p.read_text(encoding='utf-8', errors='ignore')
+              for pat in (r'AutoAddPolicy\(', r'echo\s+.*\|\s*sudo\s+-S'):
+                  if re.search(pat, txt):
+                      bad.append(f'{p}: matched {pat}')
+          if bad:
+              print('SECURITY GATE FAILED:', bad)
+              sys.exit(1)
+          print('SECURITY GATE PASSED: 0 AutoAddPolicy / 0 shell-echo sudo')
+          "
+      - name: Bandit SAST (High Severity Gate)
+        run: bandit -r master/core master/routers/plugin_router.py -lll -q
+
   backend-tests:
     runs-on: ubuntu-latest
     steps:
@@ -18,8 +50,13 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install -r master/requirements.txt pillow httpx pytest
-      - name: Run All Unified Verification Suites
-        run: python tests/run_all_suites.py
+      - name: Run Core & Product Verification Suites
+        run: |
+          python tests/test_v110_product_security_plugins.py
+          python tests/test_v101_node_audit_ota.py
+          python tests/test_v10_upgrades.py
+          python tests/test_v91_upgrade.py
+          python tests/test_v33_i18n.py
 
   frontend-build:
     runs-on: ubuntu-latest

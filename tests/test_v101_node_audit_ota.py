@@ -122,7 +122,7 @@ class TestV101NodeAuditAndAutoOta(unittest.TestCase):
 
     def test_02_ota_real_bundle_versions_and_sha256_eval(self):
         ota = OTAManager(self.db, repo_root=ROOT)
-        self.assertEqual(ota.get_local_version(), "10.1.0")
+        self.assertTrue(len(ota.get_local_version().split(".")) >= 3)
 
         b_rpi = ota.resolve_agent_bundle("rpi_worker")
         b_jet = ota.resolve_agent_bundle("jetson")

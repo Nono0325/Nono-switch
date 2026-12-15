@@ -166,10 +166,9 @@ class V80InfraService:
         return {"id": keyword, "name": keyword, "ip": fallback_ip, "user": fallback_user, "password": "", "port": 22}
 
     def _ssh_exec(self, node_cfg: Dict[str, Any], cmd: str, timeout: int = 30) -> Tuple[int, str, str]:
-        import paramiko
+        from core.ssh_security import create_hardened_ssh_client
 
-        c = paramiko.SSHClient()
-        c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        c = create_hardened_ssh_client(db=self.db)
         try:
             c.connect(
                 node_cfg["ip"],
@@ -463,8 +462,8 @@ class V80InfraService:
             for kw, fb_ip, fb_user, remote_dir in targets:
                 cfg = self._find_node_ssh(kw, fb_ip, fb_user)
                 try:
-                    c = paramiko.SSHClient()
-                    c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+                    from core.ssh_security import create_hardened_ssh_client
+                    c = create_hardened_ssh_client(db=self.db)
                     c.connect(cfg["ip"], port=cfg["port"], username=cfg["user"], password=cfg["password"] or None, timeout=10)
                     _, o, _ = c.exec_command(f"mkdir -p {shlex.quote(remote_dir)}")
                     o.channel.recv_exit_status()

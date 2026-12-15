@@ -1359,8 +1359,8 @@ class QuantTradingEngine:
             return out
 
     def _execute_remote_xavier_trainer(self, dev: Dict[str, Any], local_trainer_dir: str, symbols_csv: str, lookback_bars: int) -> Dict[str, Any]:
-        ssh = paramiko.SSHClient()
-        ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        from core.ssh_security import create_hardened_ssh_client
+        ssh = create_hardened_ssh_client(db=self.db)
         ssh.connect(dev["ip"], username=dev.get("ssh_user", "mark"), password=dev.get("ssh_pass", ""), timeout=10)
         try:
             remote_dir = "/tmp/rack-quant-trainer"

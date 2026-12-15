@@ -34,7 +34,10 @@ from routers.nas_portal_router import create_nas_admin_router, create_nas_portal
 from routers.v80_router import create_v80_router
 from routers.github_trending_router import create_github_trending_router
 from routers.ai_watchdog_router import create_ai_watchdog_router
+from routers.plugin_router import create_plugin_router
 from core.licensing import LicenseManager
+from core.runtime_config import get_cors_origins
+from core.ssh_security import list_pinned_hosts, reset_host_fingerprint
 from services.ssh_bridge import SSHWebBridge
 from services.homeassistant_service import HomeAssistantService
 from services.pihole_service import PiHoleService
@@ -190,6 +193,8 @@ def _check_rbac_permission(role: str, method: str, path: str) -> Optional[str]:
             "/api/pairing/",
             "/api/ota/upgrade",
             "/api/ota/policy",
+            "/api/security/",
+            "/api/plugins",
             "/api/system/update",
             "/api/alerts/channels",
             "/api/alerts/rules",
@@ -216,21 +221,19 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 
     _enable_docs = os.environ.get("RACKMASTER_ENABLE_DOCS", "").strip().lower() in ("1", "true", "yes")
     app = FastAPI(
-        title="Rack Master v6.0 | Decentralized Privacy-Aware DRL Edge AI Platform",
-        description="去中心化兩平面隱私授權、mDNS 能力註冊表、SLA 動作遮罩 Dueling DDQN 調度與雙層 LDP 語義草圖協同平台",
-        version="6.1.0",
+        title="Rack Master v11.0 | Modular Edge AI, NAS & Rack OS",
+        description="模組化微核心邊緣 AI、私有雲 NAS 與企業級資安機櫃作業系統",
+        version=listener.ota.get_local_version(),
         lifespan=lifespan,
         docs_url="/docs" if _enable_docs else None,
         redoc_url="/redoc" if _enable_docs else None,
         openapi_url="/openapi.json" if _enable_docs else None,
     )
 
-    _extra_origins = [
-        o.strip() for o in os.environ.get("RACKMASTER_CORS_ORIGINS", "").split(",") if o.strip()
-    ]
+    _cors_origins = get_cors_origins(listener.db)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["https://rack.nono.me.uk", "https://nas.nono.me.uk"] + _extra_origins,
+        allow_origins=_cors_origins,
         allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})(:\d+)?$",
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
@@ -339,6 +342,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 
     # 掛載模組化領域路由 (v3 Ops / Embed Proxy / Quant / Dev Studio / Firewall & News / System Admin & RBAC)
     app.include_router(create_v3_ops_router(listener, _extract_client_ip))
+    app.include_router(create_plugin_router(listener))
     app.include_router(create_embed_proxy_router(listener))
     app.include_router(create_quant_router(listener))
     app.include_router(create_devstudio_router(listener))
@@ -931,6 +935,29 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         listener.alerts.acknowledge_all()
         return {"status": "acknowledged"}
 
+    @app.get("/api/security/hardening-status")
+    def get_security_hardening_status():
+        lic = listener.get_license_status()
+        return {
+            "ed25519_license_supported": bool(lic.get("ed25519_supported")),
+            "license_signature_scheme": lic.get("signature_scheme", "none"),
+            "strict_ed25519_mode": bool(lic.get("strict_ed25519")),
+            "ota_ed25519_pubkey": listener.ota.signer.public_key_b64,
+            "ssh_tofu_enabled": True,
+            "ssh_pinned_hosts": list_pinned_hosts(listener.db),
+            "safe_stdin_sudo": True,
+            "owasp_headers_enabled": True,
+            "cors_origins": get_cors_origins(listener.db),
+        }
+
+    @app.post("/api/security/ssh-pins/reset")
+    async def reset_ssh_tofu_pin(payload: dict = None):
+        host = str((payload or {}).get("host") or "").strip()
+        if not host:
+            raise HTTPException(status_code=400, detail="請指定要重置指紋的主機 IP 或名稱")
+        removed = reset_host_fingerprint(listener.db, host)
+        return {"status": "ok", "host": host, "removed": removed}
+
     @app.get("/api/ota/overview")
     async def get_ota_overview():
         snap = await listener.get_latest_snapshot()
@@ -958,6 +985,8 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             headers={
                 "X-Bundle-Version": bundle["version"],
                 "X-Bundle-SHA256": bundle["sha256"],
+                "X-Bundle-Signature": bundle.get("ed25519_sig", ""),
+                "X-Bundle-PubKey": bundle.get("ed25519_pubkey", ""),
             },
         )
 

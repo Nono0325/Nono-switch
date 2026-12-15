@@ -51,8 +51,8 @@ class ClusterDockerService:
         if not ip or not pw:
             raise ValueError(f"節點 {dev.get('id')} 未設定 SSH 憑證")
 
-        ssh = paramiko.SSHClient()
-        ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        from core.ssh_security import create_hardened_ssh_client
+        ssh = create_hardened_ssh_client(db=self.db)
         try:
             ssh.connect(ip, username=user, password=pw, timeout=6)
             # 先嘗試直接執行 docker；若權限不足則透過 stdin 傳入 sudo 密碼執行

@@ -319,7 +319,11 @@ def create_embed_proxy_router(listener) -> APIRouter:
                 "name": "OpenClaw Agent",
                 "host": f"{nano_ip}:18789",
                 "direct_url": f"http://{nano_ip}:18789/",
-                "proxy_url": "/embed/openclaw/#token=50915133",
+                "proxy_url": (
+                    f"/embed/openclaw/#token={oc_tok}"
+                    if (oc_tok := __import__("core.runtime_config", fromlist=["get_openclaw_token"]).get_openclaw_token(listener.db))
+                    else "/embed/openclaw/"
+                ),
                 "prefer_proxy": True,
             },
         }

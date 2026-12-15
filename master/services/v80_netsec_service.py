@@ -317,8 +317,8 @@ class V80NetSecService:
             kali = next((d for d in devices if d.get("ip") == "192.168.50.239" or "kali" in str(d.get("name", "")).lower()), None)
             if not kali:
                 return ""
-            c = paramiko.SSHClient()
-            c.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            from core.ssh_security import create_hardened_ssh_client
+            c = create_hardened_ssh_client(db=self.db)
             c.connect(kali["ip"], username=kali.get("ssh_user") or "nono-pi4-8g", password=kali.get("ssh_pass") or None, timeout=6)
             _, o, _ = c.exec_command("cat /opt/rack-stack/rustdesk/id_ed25519.pub 2>/dev/null || true", timeout=5)
             pub = o.read().decode("utf-8", "replace").strip()

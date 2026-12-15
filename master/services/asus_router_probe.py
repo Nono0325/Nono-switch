@@ -16,7 +16,7 @@ logger = logging.getLogger("RackMaster.AsusRouter")
 class AsusRouterProbe:
     """ASUS 路由器 (AsusWRT / RT-AC1200 V2 等) 狀態監控與採集服務"""
 
-    def __init__(self, ip: str = "192.168.50.1", username: str = "Nono", password: str = "50915133"):
+    def __init__(self, ip: str = "192.168.1.1", username: str = "admin", password: str = ""):
         self.ip = ip
         self.username = username
         self.password = password

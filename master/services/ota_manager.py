@@ -26,6 +26,8 @@ except ImportError:
 
 import httpx
 from core.database import DatabaseManager
+from core.licensing import OTASigningAuthority
+from core.ssh_security import connect_ssh, exec_sudo
 
 logger = logging.getLogger("RackMaster.OTA")
 
@@ -73,6 +75,7 @@ class OTAManager:
         self.db = db
         self.repo_root = repo_root
         self.alerts = alert_service
+        self.signer = OTASigningAuthority(getattr(db, "data_dir", os.path.join(repo_root, "master", "data")))
         self._release_cache: Optional[Dict[str, Any]] = None
         self._release_cache_ts: float = 0.0
         self._release_fetching: bool = False
@@ -153,6 +156,8 @@ class OTAManager:
             "path": full_path,
             "sha256": sha_full,
             "sha256_short": sha_full[:16],
+            "ed25519_sig": self.signer.sign_bytes(content),
+            "ed25519_pubkey": self.signer.public_key_b64,
             "size_bytes": len(content),
             "version": agent_ver,
             "storage_ops_path": storage_path if storage_sha else "",
@@ -513,9 +518,7 @@ class OTAManager:
         def _ssh_deploy() -> tuple:
             ssh_user = dev.get("ssh_user", "root")
             ssh_pass = dev.get("ssh_pass", "")
-            ssh = paramiko.SSHClient()
-            ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            ssh.connect(ip, username=ssh_user, password=ssh_pass, timeout=10)
+            ssh = connect_ssh(ip, username=ssh_user, password=ssh_pass, db=self.db, timeout=10)
             try:
                 # 定位遠端 Agent 安裝路徑
                 find_cmd = (
@@ -558,22 +561,28 @@ class OTAManager:
                         f"mv -f '{remote_dir}/storage_ops.py.new' '{remote_dir}/storage_ops.py' && "
                     )
 
-                # 遠端校驗 SHA256 + 語法編譯檢查後原子替換並重啟偵測到的服務
-                verify_and_restart = (
+                # 遠端校驗 SHA256 + 語法編譯檢查後原子替換（非特權）
+                verify_replace = (
                     f"ACTUAL=$(sha256sum '{remote_dir}/agent.py.new' | awk '{{print $1}}'); "
                     f"if [ \"$ACTUAL\" != \"{bundle['sha256']}\" ]; then rm -f '{remote_dir}/agent.py.new'; exit 42; fi; "
                     f"python3 -m py_compile '{remote_dir}/agent.py.new' && "
                     f"{storage_verify}"
-                    f"mv -f '{remote_dir}/agent.py.new' '{remote_dir}/agent.py' && "
-                    f"echo '{ssh_pass}' | sudo -S sh -c "
-                    f"'cp -f /home/{ssh_user}/.rack-agent-token /root/.rack-agent-token 2>/dev/null || true; "
-                    f"chmod 600 /root/.rack-agent-token 2>/dev/null || true; "
-                    f"systemctl restart {svc_name}'"
+                    f"mv -f '{remote_dir}/agent.py.new' '{remote_dir}/agent.py'"
                 )
-                _, _, stderr = ssh.exec_command(verify_and_restart)
-                rc = stderr.channel.recv_exit_status()
-                if rc != 0:
-                    raise RuntimeError(f"遠端校驗或重啟 {svc_name} 失敗 (rc={rc}): {stderr.read().decode('utf-8', errors='replace')[:200]}")
+                _, _, stderr_v = ssh.exec_command(verify_replace)
+                rc_v = stderr_v.channel.recv_exit_status()
+                if rc_v != 0:
+                    raise RuntimeError(f"遠端校驗失敗 (rc={rc_v}): {stderr_v.read().decode('utf-8', errors='replace')[:200]}")
+
+                # 透過 stdin 安全 sudo 同步 token 並重啟服務（密碼不進入命令列）
+                sudo_cmd = (
+                    f"cp -f /home/{ssh_user}/.rack-agent-token /root/.rack-agent-token 2>/dev/null || true; "
+                    f"chmod 600 /root/.rack-agent-token 2>/dev/null || true; "
+                    f"systemctl restart {svc_name}"
+                )
+                rc_s, _, err_s = exec_sudo(ssh, sudo_cmd, password=ssh_pass, timeout=20)
+                if rc_s != 0:
+                    raise RuntimeError(f"遠端重啟 {svc_name} 失敗 (rc={rc_s}): {err_s[:200]}")
                 return remote_dir, svc_name
             finally:
                 ssh.close()
@@ -614,16 +623,16 @@ class OTAManager:
 
         # 自動回滾 agent.py.bak & storage_ops.py.bak
         def _ssh_rollback():
-            ssh = paramiko.SSHClient()
-            ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            ssh.connect(ip, username=dev.get("ssh_user", "root"), password=dev.get("ssh_pass", ""), timeout=10)
-            rb_cmd = (
-                f"([ -f '{remote_dir}/agent.py.bak' ] && mv -f '{remote_dir}/agent.py.bak' '{remote_dir}/agent.py' || true); "
-                f"([ -f '{remote_dir}/storage_ops.py.bak' ] && mv -f '{remote_dir}/storage_ops.py.bak' '{remote_dir}/storage_ops.py' || true); "
-                f"echo '{dev.get('ssh_pass', '')}' | sudo -S systemctl restart {svc_name}"
-            )
-            ssh.exec_command(rb_cmd)[1].channel.recv_exit_status()
-            ssh.close()
+            ssh = connect_ssh(ip, username=dev.get("ssh_user", "root"), password=dev.get("ssh_pass", ""), db=self.db, timeout=10)
+            try:
+                rb_files = (
+                    f"([ -f '{remote_dir}/agent.py.bak' ] && mv -f '{remote_dir}/agent.py.bak' '{remote_dir}/agent.py' || true); "
+                    f"([ -f '{remote_dir}/storage_ops.py.bak' ] && mv -f '{remote_dir}/storage_ops.py.bak' '{remote_dir}/storage_ops.py' || true)"
+                )
+                ssh.exec_command(rb_files)[1].channel.recv_exit_status()
+                exec_sudo(ssh, f"systemctl restart {svc_name}", password=dev.get("ssh_pass", ""), timeout=20)
+            finally:
+                ssh.close()
 
         await loop.run_in_executor(None, _ssh_rollback)
         self._record_history(

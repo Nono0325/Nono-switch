@@ -231,17 +231,20 @@ class AIWatchdogService:
             return -1, f"節點 {node_id} 未設定完整 SSH 憑證"
 
         try:
-            import paramiko
+            from core.ssh_security import connect_ssh, exec_sudo
 
-            s = paramiko.SSHClient()
-            s.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-            s.connect(ip, username=user, password=pwd, timeout=8)
-            _, out, err = s.exec_command(cmd, timeout=timeout)
-            rc = out.channel.recv_exit_status()
-            o_txt = out.read().decode("utf-8", errors="ignore").strip()
-            e_txt = err.read().decode("utf-8", errors="ignore").strip()
-            s.close()
-            merged = "\n".join(x for x in (o_txt, e_txt) if x).strip()
+            s = connect_ssh(ip, username=user, password=pwd, db=self.db, timeout=8)
+            try:
+                if cmd.startswith("__SUDO__:"):
+                    rc, o_txt, e_txt = exec_sudo(s, cmd[len("__SUDO__:"):], password=pwd, timeout=timeout)
+                else:
+                    _, out, err = s.exec_command(cmd, timeout=timeout)
+                    rc = out.channel.recv_exit_status()
+                    o_txt = out.read().decode("utf-8", errors="ignore").strip()
+                    e_txt = err.read().decode("utf-8", errors="ignore").strip()
+            finally:
+                s.close()
+            merged = "\n".join(x for x in (o_txt.strip(), e_txt.strip()) if x).strip()
             return rc, merged[:2400]
         except Exception as e:
             return -1, f"SSH 連線失敗 ({ip}): {type(e).__name__}: {e}"
@@ -250,16 +253,15 @@ class AIWatchdogService:
         dev = self.db.get_device(node_id, include_secrets=True) if node_id else None
         if not dev:
             return "無法收集節點 SSH 診斷快照（目標非受控節點或無憑證）。"
-        pwd = (dev.get("ssh_pass") or "").replace("'", "")
         parts = [
             "echo '=== DISK & MEM ==='; df -h /; free -m",
-            f"echo '=== UFW ==='; echo '{pwd}' | sudo -S ufw status 2>/dev/null | head -n 15 || true",
+            "echo '=== UFW ==='; ufw status 2>/dev/null | head -n 15 || true",
         ]
         if action_hint == "restart_container" and container_or_svc in WHITELIST_CONTAINERS:
             parts.append(
                 f"echo '=== DOCKER {container_or_svc} ==='; "
-                f"echo '{pwd}' | sudo -S docker ps -a --filter name=^/{container_or_svc}$ --format '{{{{.Names}}}}|{{{{.Status}}}}' 2>/dev/null; "
-                f"echo '{pwd}' | sudo -S docker logs --tail 20 {container_or_svc} 2>&1 || true"
+                f"docker ps -a --filter name=^/{container_or_svc}$ --format '{{{{.Names}}}}|{{{{.Status}}}}' 2>/dev/null; "
+                f"docker logs --tail 20 {container_or_svc} 2>&1 || true"
             )
         elif action_hint == "restart_service" and container_or_svc in WHITELIST_SERVICES:
             parts.append(
@@ -268,7 +270,7 @@ class AIWatchdogService:
             )
         else:
             parts.append("echo '=== FAILED UNITS ==='; systemctl list-units --type=service --state=failed --no-pager 2>/dev/null | head -n 12")
-        rc, out = self._ssh_exec_node(node_id, "; ".join(parts), timeout=16)
+        rc, out = self._ssh_exec_node(node_id, "__SUDO__:" + "; ".join(parts), timeout=16)
         return out or f"(SSH rc={rc})"
 
     def _execute_whitelisted_action_sync(self, node_id: str, action: str, action_target: str) -> Tuple[bool, str]:
@@ -293,11 +295,10 @@ class AIWatchdogService:
             ok = send_wol_magic_packet(mac)
             return ok, f"已向 {dev.get('name', node_id)} ({mac}) 發送 Wake-on-LAN 喚醒封包" if ok else "WoL MAC 格式無效"
 
-        pwd = (dev.get("ssh_pass") or "").replace("'", "")
         if action == "restart_container":
             rc, out = self._ssh_exec_node(
                 node_id,
-                f"echo '{pwd}' | sudo -S docker restart {action_target}",
+                f"__SUDO__:docker restart {action_target}",
                 timeout=30,
             )
             return (rc == 0), (f"已重啟容器 {action_target}: {out}" if rc == 0 else f"重啟容器失敗 (rc={rc}): {out}")
@@ -305,7 +306,7 @@ class AIWatchdogService:
         if action == "restart_service":
             rc, out = self._ssh_exec_node(
                 node_id,
-                f"echo '{pwd}' | sudo -S systemctl restart {action_target} && systemctl is-active {action_target}",
+                f"__SUDO__:systemctl restart {action_target} && systemctl is-active {action_target}",
                 timeout=25,
             )
             return (rc == 0), (f"已重啟系統服務 {action_target}: {out}" if rc == 0 else f"重啟服務失敗 (rc={rc}): {out}")
@@ -313,7 +314,7 @@ class AIWatchdogService:
         if action == "vacuum_logs":
             rc, out = self._ssh_exec_node(
                 node_id,
-                f"echo '{pwd}' | sudo -S journalctl --vacuum-size=100M && df -h /",
+                "__SUDO__:journalctl --vacuum-size=100M && df -h /",
                 timeout=25,
             )
             return (rc == 0), (f"已安全清理系統日誌: {out}" if rc == 0 else f"清理日誌失敗 (rc={rc}): {out}")

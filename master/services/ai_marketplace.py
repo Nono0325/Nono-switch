@@ -212,7 +212,10 @@ class AIMarketplaceService:
                 (dep_id, app_id, target_id, status, url, json.dumps(cfg, ensure_ascii=False), updated_logs, time.time()),
             )
 
-    def build_install_script(self, app_id: str, target_ip: str, ollama_url: str, model_dir: str = "/opt/ollama-models", gateway_token: str = "50915133") -> str:
+    def build_install_script(self, app_id: str, target_ip: str, ollama_url: str, model_dir: str = "/opt/ollama-models", gateway_token: str = "") -> str:
+        if not gateway_token:
+            import secrets as _sec
+            gateway_token = os.environ.get("RACKMASTER_OPENCLAW_TOKEN", "") or _sec.token_urlsafe(16)
         if app_id == "ollama":
             return (
                 f"mkdir -p {model_dir} && "
@@ -276,16 +279,13 @@ class AIMarketplaceService:
             try:
                 loop = asyncio.get_running_loop()
                 def _run_ssh():
-                    ssh = paramiko.SSHClient()
-                    ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-                    ssh.connect(target_ip, username=dev.get("ssh_user", "root"), password=dev.get("ssh_pass", ""), timeout=12)
-                    wrapped = f"echo '{dev.get('ssh_pass', '')}' | sudo -S bash -c {json.dumps(script)}"
-                    _, stdout, stderr = ssh.exec_command(wrapped, timeout=600)
-                    out = stdout.read().decode("utf-8", errors="replace")
-                    err = stderr.read().decode("utf-8", errors="replace")
-                    rc = stdout.channel.recv_exit_status()
-                    ssh.close()
-                    return rc, out, err
+                    from core.ssh_security import connect_ssh, exec_sudo
+                    ssh = connect_ssh(target_ip, username=dev.get("ssh_user", "root"), password=dev.get("ssh_pass", ""), db=self.db, timeout=12)
+                    try:
+                        rc, out, err = exec_sudo(ssh, script, password=dev.get("ssh_pass", ""), timeout=600)
+                        return rc, out, err
+                    finally:
+                        ssh.close()
 
                 rc, out, err = await loop.run_in_executor(None, _run_ssh)
                 if out.strip():

@@ -35,9 +35,9 @@ class MetricsCollector:
         self.gpio_pins = config.get("gpio", {}).get("pins", {})
 
         sw_cfg = dict(config.get("switch") or {})
-        self.cm754_ip = sw_cfg.get("ip", "192.168.50.8")
-        self.cm754_username = sw_cfg.get("username", "Nono_Switch")
-        self.cm754_password = sw_cfg.get("password", "50915133")
+        self.cm754_ip = sw_cfg.get("ip", "")
+        self.cm754_username = sw_cfg.get("username", "admin")
+        self.cm754_password = sw_cfg.get("password", "")
         sw_driver_id = sw_cfg.get("driver", "cm754")
         self.switch_driver = PluginRegistry.create_driver(sw_driver_id, {
             "id": sw_cfg.get("id", "cm754"),
@@ -49,9 +49,9 @@ class MetricsCollector:
         })
 
         rt_cfg = dict(config.get("router") or {})
-        self.router_ip = rt_cfg.get("ip", "192.168.50.1")
-        self.router_username = rt_cfg.get("username", "Nono")
-        self.router_password = rt_cfg.get("password", "50915133")
+        self.router_ip = rt_cfg.get("ip", "")
+        self.router_username = rt_cfg.get("username", "admin")
+        self.router_password = rt_cfg.get("password", "")
         rt_driver_id = rt_cfg.get("driver", "asus_router")
         self.router_driver = PluginRegistry.create_driver(rt_driver_id, {
             "id": rt_cfg.get("id", "asus_router"),

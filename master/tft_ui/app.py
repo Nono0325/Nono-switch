@@ -39,14 +39,23 @@ class RackTouchApp:
     def __init__(
         self,
         api_base: str = "http://127.0.0.1:8080",
-        username: str = "Nono",
-        password: str = "50915133",
+        username: str = "",
+        password: str = "",
         theme: str = "dark",
         pin_code: str = "",
         idle_standby_secs: float = 30.0,
         idle_sleep_secs: float = 300.0,
     ):
         self.api_base = api_base.rstrip("/")
+        if not username or not password:
+            try:
+                from core.runtime_config import get_tft_credentials
+                cfg_u, cfg_p = get_tft_credentials()
+                username = username or cfg_u
+                password = password or cfg_p
+            except Exception:
+                username = username or os.environ.get("RACKMASTER_TFT_USER", "admin")
+                password = password or os.environ.get("RACKMASTER_TFT_PASS", "")
         self.username = username
         self.password = password
         self.theme = theme

@@ -227,8 +227,8 @@ class DisasterBackupService:
         if not dev or not dev.get("ip") or not dev.get("ssh_pass"):
             return False, f"找不到遠端節點 {node_id} SSH 憑證"
 
-        ssh = paramiko.SSHClient()
-        ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+        from core.ssh_security import create_hardened_ssh_client
+        ssh = create_hardened_ssh_client(db=self.db)
         try:
             ssh.connect(
                 dev["ip"],

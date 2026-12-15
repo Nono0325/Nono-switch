@@ -1,10 +1,29 @@
 services:
   rack-master:
     build: .
+    image: ghcr.io/nono0325/rack-master:latest
     container_name: rack-master
     restart: unless-stopped
     network_mode: host
     volumes:
       - ./rackmaster-data:/app/master/data
     environment:
-      - TZ=Asia/Taipei
+      - TZ=${TZ:-Asia/Taipei}
+      # 可選：外部主金鑰注入（強烈建議生產環境設定 32+ 字元隨機金鑰）
+      - RACKMASTER_MASTER_KEY=${RACKMASTER_MASTER_KEY:-}
+      # 可選：自訂允許的外部網域 (逗號分隔，如 https://rack.example.com)
+      - RACKMASTER_CORS_ORIGINS=${RACKMASTER_CORS_ORIGINS:-}
+      # 商業嚴格模式：設為 1 時僅接受 Ed25519 非對稱離線授權碼 (RMPRO2-)
+      - RACKMASTER_STRICT_ED25519=${RACKMASTER_STRICT_ED25519:-0}
+      # 可選：自訂 Ed25519 授權驗證公鑰
+      - RACKMASTER_LICENSE_PUBKEY=${RACKMASTER_LICENSE_PUBKEY:-}
+    healthcheck:
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/setup/status', timeout=3)\""]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
