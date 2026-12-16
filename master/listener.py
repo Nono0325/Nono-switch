@@ -169,7 +169,7 @@ class RackListener:
             local_models=self.local_models,
             alert_service=self.alerts,
             courses_service=self.courses,
-            data_dir=DATA_DIR,
+            data_dir=self.db.data_dir,
         )
         self.workloads.nas_portal = self.nas_portal
         self.workloads.ai_watchdog = self.ai_watchdog
