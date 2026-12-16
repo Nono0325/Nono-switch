@@ -38,6 +38,7 @@ from services.ai_watchdog_service import AIWatchdogService
 from services.failover_sync_service import FailoverSyncService
 from services.plugin_manager import PluginManager
 from services.plugin_apps_service import PluginAppsService
+from services.cs_grad_service import CSGradAdmissionService
 from services.compute_queue import XavierComputeQueue
 from services.workload_tracker import ClusterWorkloadTracker
 from services.telemetry_history import TelemetryHistoryService
@@ -170,6 +171,12 @@ class RackListener:
             local_models=self.local_models,
             alert_service=self.alerts,
             courses_service=self.courses,
+            data_dir=self.db.data_dir,
+        )
+        self.cs_grad = CSGradAdmissionService(
+            self.db,
+            local_models=self.local_models,
+            alert_service=self.alerts,
             data_dir=self.db.data_dir,
         )
         self.workloads.nas_portal = self.nas_portal
@@ -337,6 +344,10 @@ class RackListener:
                     self.plugin_apps.check_subscription_reminders()
                 except Exception as sube:
                     logger.debug(f"訂閱與保固提醒巡檢略過: {sube}")
+                try:
+                    self.cs_grad.check_deadline_reminders()
+                except Exception as csge:
+                    logger.debug(f"資工二階報名截止提醒略過: {csge}")
                 if (time.time() - self._last_db_prune_ts) > 21600.0:
                     self._last_db_prune_ts = time.time()
                     try:

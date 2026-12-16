@@ -341,6 +341,22 @@ OFFICIAL_CATALOG: List[Dict[str, Any]] = [
         "source": "official",
         "config": {},
     },
+    # --- v11.2 原生插件 (P11 資工碩班二階報名雷達 & AI 書審顧問) ---
+    {
+        "id": "addon_cs_grad_hub",
+        "tab_id": "cs_grad",
+        "name": "資工碩班書審雷達",
+        "icon": "🎓",
+        "group": "ai",
+        "version": "1.0.0",
+        "description": "P11 原生插件：全台 20+ 所資工所二階報名搜尋雷達、書審 7 大分類整理、多校一鍵 PDF 合併打包，以及本地 Ollama AI 審查委員 6 維度建議與二階口試模擬",
+        "tier": "community",
+        "core": False,
+        "removable": True,
+        "enabled": True,
+        "source": "official",
+        "config": {"default_model": "auto:deep", "remind_days": [7, 3, 1]},
+    },
 ]
 
 # Plugin SDK v2：一鍵容器化插件目錄 (P5–P10)，支援安裝前資源防呆、SSH TOFU 部署與安全卸載

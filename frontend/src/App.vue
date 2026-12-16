@@ -309,6 +309,11 @@
           @toast="showToast"
         />
 
+        <!-- v11.2 原生插件 P11 (台灣資工碩班二階報名雷達 & AI 書審顧問) -->
+        <CSGradAssistantView v-else-if="currentTab === 'cs_grad'"
+          @toast="showToast"
+        />
+
         <!-- 使用者自訂插件工作台 -->
         <div v-else-if="activeCustomPlugin" class="rm-card p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -429,6 +434,7 @@ const TAB_LOADERS = {
   subscriptions: () => import('./views/PluginAppsView.vue'),
   web_clipper: () => import('./views/PluginAppsView.vue'),
   net_diag: () => import('./views/PluginAppsView.vue'),
+  cs_grad: () => import('./views/CSGradAssistantView.vue'),
   openwebui: () => import('./views/EmbeddedWorkspaceView.vue'),
   openclaw: () => import('./views/EmbeddedWorkspaceView.vue')
 }
@@ -455,6 +461,7 @@ const IntegrationsView = defineAsyncComponent(TAB_LOADERS.nas)
 const SettingsOtaView = defineAsyncComponent(TAB_LOADERS.settings)
 const V5OperationsSuiteCard = defineAsyncComponent(TAB_LOADERS.tft)
 const PluginAppsView = defineAsyncComponent(TAB_LOADERS.voice_notes)
+const CSGradAssistantView = defineAsyncComponent(TAB_LOADERS.cs_grad)
 const EmbeddedWorkspaceView = defineAsyncComponent(TAB_LOADERS.openwebui)
 
 const { t, td } = useI18n()
@@ -614,6 +621,7 @@ const navGroups = computed(() => {
       label: t('AI 與學習'),
       items: [
         { id: 'courses', icon: '🎓', label: t('課程講義秒查') },
+        { id: 'cs_grad', icon: '🎓', label: t('資工碩班書審雷達') },
         { id: 'voice_notes', icon: '🎙️', label: t('語音轉文字 AI 筆記') },
         { id: 'web_clipper', icon: '🔖', label: t('AI 網頁剪藏庫') },
         { id: 'openwebui', icon: '💬', label: t('Open WebUI 對話') },
@@ -724,6 +732,7 @@ function navigateToTab(target) {
     devstudio: 'devstudio',
     ai: 'ai',
     courses: 'courses',
+    cs_grad: 'cs_grad',
     news: 'news',
     docker: 'docker',
     energy: 'energy',
