@@ -59,6 +59,11 @@ export async function apiFetch(url, options = {}) {
   if (fetchOpts.body && typeof fetchOpts.body === 'object' && !(fetchOpts.body instanceof FormData)) {
     headers['Content-Type'] = 'application/json'
     fetchOpts.body = JSON.stringify(fetchOpts.body)
+  } else if (typeof fetchOpts.body === 'string' && !headers['Content-Type'] && !headers['content-type']) {
+    const trimmed = fetchOpts.body.trim()
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+      headers['Content-Type'] = 'application/json'
+    }
   }
   if (authToken) {
     headers['Authorization'] = `Bearer ${authToken}`
@@ -81,7 +86,17 @@ export async function apiFetch(url, options = {}) {
       ? await resp.json()
       : await resp.text()
     if (!resp.ok) {
-      throw new Error((data && data.detail) || `請求失敗 (${resp.status})`)
+      let errMsg = `請求失敗 (${resp.status})`
+      if (data && data.detail) {
+        if (typeof data.detail === 'string') {
+          errMsg = data.detail
+        } else if (Array.isArray(data.detail)) {
+          errMsg = data.detail.map((d) => (typeof d === 'string' ? d : (d?.msg || JSON.stringify(d)))).join('；')
+        } else if (typeof data.detail === 'object') {
+          errMsg = data.detail.message || JSON.stringify(data.detail)
+        }
+      }
+      throw new Error(errMsg)
     }
     if (isCacheableGet) {
       getCache.set(url, { ts: Date.now(), data })

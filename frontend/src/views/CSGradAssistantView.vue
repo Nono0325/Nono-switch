@@ -724,7 +724,7 @@ async function runRadarScan() {
   try {
     const res = await apiFetch('/api/cs-grad/programs/scan', {
       method: 'POST',
-      body: JSON.stringify({ use_ai: scanWithAi.value, model: selectedModel.value }),
+      body: { use_ai: scanWithAi.value, model: selectedModel.value },
     })
     programs.value = res.programs || programs.value
     bulletins.value = res.bulletins || []
@@ -744,7 +744,7 @@ async function parseBrochureUrl() {
   try {
     const res = await apiFetch('/api/cs-grad/programs/parse-url', {
       method: 'POST',
-      body: JSON.stringify({ url: brochureUrl.value.trim(), model: selectedModel.value }),
+      body: { url: brochureUrl.value.trim(), model: selectedModel.value },
     })
     const p = res.parsed || {}
     editForm.value = {
@@ -808,7 +808,7 @@ async function saveProgramForm() {
   try {
     await apiFetch('/api/cs-grad/programs', {
       method: 'POST',
-      body: JSON.stringify(editForm.value),
+      body: editForm.value,
     })
     resetEditForm()
     await fetchOverview()
@@ -822,7 +822,7 @@ async function toggleTrack(prog) {
   try {
     await apiFetch('/api/cs-grad/programs', {
       method: 'POST',
-      body: JSON.stringify({ id: prog.id, tracked: !prog.tracked }),
+      body: { id: prog.id, tracked: !prog.tracked },
     })
     await fetchOverview()
   } catch (e) {
@@ -880,7 +880,7 @@ async function changeDocCategory(doc, newCat) {
   try {
     await apiFetch(`/api/cs-grad/documents/${doc.id}`, {
       method: 'PATCH',
-      body: JSON.stringify({ category: newCat }),
+      body: { category: newCat },
     })
     await fetchOverview()
     if (selectedPackProgramId.value) await loadSchoolPack()
@@ -917,11 +917,11 @@ async function saveSchoolPack() {
   try {
     const data = await apiFetch(`/api/cs-grad/packs/${selectedPackProgramId.value}`, {
       method: 'PUT',
-      body: JSON.stringify({
+      body: {
         doc_ids: packDocIds.value,
         include_cover: packIncludeCover.value,
         recommendations: packRecommendations.value,
-      }),
+      },
     })
     activePack.value = data
   } catch (e) {
@@ -992,12 +992,12 @@ async function runAiReview() {
   try {
     const res = await apiFetch('/api/cs-grad/ai/review', {
       method: 'POST',
-      body: JSON.stringify({
+      body: {
         program_id: advisorProgramId.value,
         track_focus: advisorTrackFocus.value,
         extra_context: advisorExtraContext.value,
         model: selectedModel.value,
-      }),
+      },
     })
     latestReview.value = res.review
     emit('toast', t('本地 AI 審查委員診斷完成'), 'success')
@@ -1013,12 +1013,12 @@ async function runMockInterview() {
   try {
     const res = await apiFetch('/api/cs-grad/ai/mock-interview', {
       method: 'POST',
-      body: JSON.stringify({
+      body: {
         program_id: advisorProgramId.value,
         track_focus: advisorTrackFocus.value,
         extra_context: advisorExtraContext.value,
         model: selectedModel.value,
-      }),
+      },
     })
     latestInterview.value = res.interview
     emit('toast', t('二階口試 10 題深挖題庫生成完成'), 'success')

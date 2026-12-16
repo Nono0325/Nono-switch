@@ -57,14 +57,15 @@ class TestV112CSGradPlugin(unittest.TestCase):
         after_reinstall = {p["id"] for p in pm.list_plugins()["plugins"]}
         self.assertIn("addon_cs_grad_hub", after_reinstall)
 
-        # 內建 20 所台灣指標資工所
+        # 內建 21 所台灣指標資工所（含虎尾科大）
         progs = self.svc.list_programs()
-        self.assertGreaterEqual(len(progs), 20)
+        self.assertGreaterEqual(len(progs), 21)
         unis = {p["university"] for p in progs}
         self.assertIn("國立臺灣大學", unis)
         self.assertIn("國立清華大學", unis)
         self.assertIn("國立陽明交通大學", unis)
         self.assertIn("國立成功大學", unis)
+        self.assertIn("國立虎尾科技大學", unis)
 
     def test_02_ssrf_guard_and_roc_date_and_status_math(self):
         for bad_url in (
