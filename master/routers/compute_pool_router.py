@@ -171,7 +171,11 @@ def create_compute_pool_router(listener) -> APIRouter:
     #    Open WebUI / OpenClaw / Rack Master 指向此處即可自動享用 RTX 4070 加速，
     #    電腦離線時毫秒級自動回退 Jetson AGX Xavier！
     # ------------------------------------------------------------------
-    @router.api_route("/api/ollama-pool/{subpath:path}", methods=["GET", "POST", "DELETE", "HEAD"])
+    @router.api_route(
+        "/api/ollama-pool/{subpath:path}",
+        methods=["GET", "POST", "DELETE", "HEAD"],
+        include_in_schema=False,
+    )
     async def ollama_pool_proxy(subpath: str, request: Request):
         if not _is_lan_client(request):
             raise HTTPException(status_code=403, detail="Ollama Pool Proxy 僅限區網內部存取")

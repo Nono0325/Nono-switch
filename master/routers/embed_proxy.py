@@ -441,11 +441,19 @@ def create_embed_proxy_router(listener) -> APIRouter:
             media_type=ctype or None,
         )
 
-    @router.api_route("/embed/{app_id}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"])
+    @router.api_route(
+        "/embed/{app_id}",
+        methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"],
+        include_in_schema=False,
+    )
     async def proxy_root(app_id: str, request: Request):
         return await _proxy_http(app_id, "", request)
 
-    @router.api_route("/embed/{app_id}/{subpath:path}", methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"])
+    @router.api_route(
+        "/embed/{app_id}/{subpath:path}",
+        methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS", "HEAD"],
+        include_in_schema=False,
+    )
     async def proxy_subpath(app_id: str, subpath: str, request: Request):
         return await _proxy_http(app_id, subpath, request)
 

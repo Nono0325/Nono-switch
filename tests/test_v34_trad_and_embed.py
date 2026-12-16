@@ -113,8 +113,16 @@ class TestV34TradAndEmbed(unittest.TestCase):
                 r_cfg = client.get("/api/workspace/embed-config", headers=hdr)
                 self.assertEqual(r_cfg.status_code, 200)
                 cfg = r_cfg.json()
-                self.assertEqual(cfg["openclaw"]["proxy_url"], "/embed/openclaw/#token=50915133")
+                # v11.0 去硬編碼規範：未設定 openclaw_gateway_token 時不得洩漏任何預設密碼
+                self.assertEqual(cfg["openclaw"]["proxy_url"], "/embed/openclaw/")
                 self.assertEqual(cfg["openwebui"]["proxy_url"], "/embed/openwebui/")
+
+                # 設定加密之 openclaw_gateway_token 後應動態附加於 proxy_url
+                enc_tok = listener.db.security.encrypt_secret("test-openclaw-tok-2026")
+                listener.db.set_meta("openclaw_gateway_token", enc_tok)
+                r_cfg2 = client.get("/api/workspace/embed-config", headers=hdr)
+                self.assertEqual(r_cfg2.status_code, 200)
+                self.assertEqual(r_cfg2.json()["openclaw"]["proxy_url"], "/embed/openclaw/#token=test-openclaw-tok-2026")
 
                 r_shim = client.get("/embed/openclaw/__rm_embed_shim.js", headers=hdr)
                 self.assertEqual(r_shim.status_code, 200)

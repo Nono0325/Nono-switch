@@ -97,6 +97,7 @@ class TestMinimalistV3(unittest.TestCase):
             "master_pi": {"id": "master_pi", "name": "Raspberry Pi 4 Master", "type": "master", "online": True},
             "jetson_agx": {"id": "jetson_agx", "name": "Jetson AGX Xavier", "type": "jetson", "online": True},
             "jetson_nano": {"id": "jetson_nano", "name": "Jetson Nano", "type": "jetson", "online": True},
+            "kali_pi4_8g": {"id": "kali_pi4_8g", "name": "Kali Linux (Pi 4 8GB)", "type": "rpi_worker", "online": True},
             "pi4_ha": {"id": "pi4_ha", "name": "Pi 4 Home Assistant", "type": "rpi_worker", "online": True},
             "x86_minipc_nono": {"id": "x86_minipc_nono", "name": "Nono Windows PC", "type": "x86_minipc", "online": True, "cpu_percent": 12.0, "mem_percent": 42.0},
         }
@@ -107,6 +108,7 @@ class TestMinimalistV3(unittest.TestCase):
         self.assertIn("master_pi", summary["by_node"])
         self.assertIn("jetson_agx", summary["by_node"])
         self.assertIn("jetson_nano", summary["by_node"])
+        self.assertIn("kali_pi4_8g", summary["by_node"])
         self.assertIn("pi4_ha", summary["by_node"])
         self.assertIn("x86_minipc_nono", summary["by_node"])
 
@@ -117,11 +119,14 @@ class TestMinimalistV3(unittest.TestCase):
 
         xavier_ids = {p["id"] for p in summary["by_node"]["jetson_agx"]}
         self.assertIn("xavier_ollama", xavier_ids)
+        self.assertIn("xavier_nvme_nas", xavier_ids)
         self.assertIn("quant_trainer_sched", xavier_ids)
 
         nano_ids = {p["id"] for p in summary["by_node"]["jetson_nano"]}
         self.assertIn("nano_openclaw", nano_ids)
-        self.assertIn("nano_webui", nano_ids)
+
+        kali_ids = {p["id"] for p in summary["by_node"]["kali_pi4_8g"]}
+        self.assertIn("kali_openwebui", kali_ids)
 
     def test_03_workload_api_endpoints_authenticated(self):
         """驗證 /api/workloads 與 /api/compute-queue 均受 JWT 保護並正確回傳結構"""

@@ -50,13 +50,9 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install -r master/requirements.txt pillow httpx pytest
-      - name: Run Core & Product Verification Suites
+      - name: Run Full Project Verification Suite
         run: |
-          python tests/test_v110_product_security_plugins.py
-          python tests/test_v101_node_audit_ota.py
-          python tests/test_v10_upgrades.py
-          python tests/test_v91_upgrade.py
-          python tests/test_v33_i18n.py
+          python scripts/run_full_check.py --offline
 
   frontend-build:
     runs-on: ubuntu-latest

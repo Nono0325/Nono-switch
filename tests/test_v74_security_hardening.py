@@ -22,6 +22,7 @@ class TestV74SecurityHardening(unittest.TestCase):
         cls.listener = RackListener()
         cls.listener.db.upsert_user("admin_sec", "StrongPass!2026", role="admin")
         cls.listener.db.set_meta("setup_completed", "true")
+        cls.listener.db.set_meta("public_origin", "https://rack.nono.me.uk")
         cls.app = create_app(cls.listener)
         cls.nas_app = create_nas_portal_app(cls.listener)
         cls.client = TestClient(cls.app)
