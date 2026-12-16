@@ -2,6 +2,7 @@
 #  Rack Master v2.0 - 一鍵邊緣 AI 應用市集編排器 (1-Click Edge AI Marketplace)
 # ==============================================================================
 
+import os
 import json
 import time
 import asyncio

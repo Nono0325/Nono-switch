@@ -20,6 +20,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -195,6 +196,60 @@ def check_unit_tests() -> Tuple[bool, Dict[str, Any]]:
     return passed, summary
 
 
+STANDALONE_E2E_SUITES = [
+    "tests/test_product_v2.py",
+    "tests/test_quant_safety.py",
+    "tests/test_dev_studio.py",
+    "tests/test_firewall_and_news.py",
+    "tests/test_v40_suite.py",
+    "tests/test_v50_suite.py",
+    "tests/test_v51_elastic_compute.py",
+    "tests/test_v60_research_suite.py",
+    "tests/test_v62_creative_studio.py",
+    "tests/test_v70_nas_portal.py",
+]
+
+
+def check_standalone_e2e_suites() -> Tuple[bool, Dict[str, Any]]:
+    _section(f"5b. Standalone End-to-End Verification Suites ({len(STANDALONE_E2E_SUITES)} suites)")
+    results = []
+    failed = []
+    t0 = time.perf_counter()
+    for rel in STANDALONE_E2E_SUITES:
+        fpath = ROOT_DIR / rel
+        if not fpath.exists():
+            failed.append({"suite": rel, "error": "missing"})
+            continue
+        ts = time.perf_counter()
+        proc = subprocess.run(
+            [sys.executable, str(fpath)],
+            cwd=str(ROOT_DIR),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        dt = round(time.perf_counter() - ts, 2)
+        ok = proc.returncode == 0
+        results.append({"suite": rel, "passed": ok, "elapsed_sec": dt})
+        badge = "PASS" if ok else "FAIL"
+        print(f"  [{badge}] {rel:<40} ({dt:>5.2f}s)")
+        if not ok:
+            tail = "\n".join((proc.stdout or "").splitlines()[-15:])
+            failed.append({"suite": rel, "rc": proc.returncode, "tail": tail})
+            print(f"    --- tail ---\n{tail}\n    ------------")
+    passed = len(failed) == 0
+    total_sec = round(time.perf_counter() - t0, 2)
+    print(f"  Result: {'PASS' if passed else 'FAIL'} ({len(results) - len(failed)}/{len(results)} passed in {total_sec}s)")
+    return passed, {
+        "suites_run": len(results),
+        "suites_passed": len(results) - len(failed),
+        "failed": failed,
+        "elapsed_sec": total_sec,
+    }
+
+
 def _http_req(url: str, method: str = "GET", token: str = "", data: Any = None, headers: Dict[str, str] = None, timeout: int = 15):
     hdr = dict(headers or {})
     if token:
@@ -345,7 +400,10 @@ def main():
     ok5, d5 = check_unit_tests()
     report["checks"]["unit_tests"] = {"passed": ok5, **d5}
 
-    all_ok = ok1 and ok2 and ok3 and ok4 and ok5
+    ok5b, d5b = check_standalone_e2e_suites()
+    report["checks"]["standalone_e2e_suites"] = {"passed": ok5b, **d5b}
+
+    all_ok = ok1 and ok2 and ok3 and ok4 and ok5 and ok5b
 
     if args.live and not args.offline:
         if not args.password:

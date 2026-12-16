@@ -40,7 +40,8 @@ def test_v60_research_platform_suite():
         app = create_app(listener)
         client = TestClient(app)
 
-        assert client.get("/api/health").json()["version"].startswith("6.")
+        ver = client.get("/api/health").json()["version"]
+        assert int(ver.split(".")[0]) >= 6, f"unexpected version: {ver}"
 
         r = client.post("/api/setup/complete", json={"username": "boss", "password": "password123", "rack_name": "v6.0 Research"})
         assert r.status_code == 200

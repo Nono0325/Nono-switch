@@ -25,12 +25,12 @@ from tft_ui.app import RackTouchApp
 def test_v51_elastic_compute_and_tft():
     print("\n=== [Test v5.1] 彈性 RTX 算力節點 + VBS 修復 + ILI9341 P0+P1+P2 驗收 ===")
 
-    # 1. 驗證 install-agent.ps1 已根除 UTF-8 BOM .vbs 並改用原生 .lnk 捷徑
+    # 1. 驗證 install-agent.ps1 已根除 UTF-8 BOM .vbs 並採用 Task Scheduler / HKCU Run
     with open(os.path.join(REPO_ROOT, "install-agent.ps1"), "r", encoding="utf-8") as f:
         ps1 = f.read()
-    assert "CreateShortcut" in ps1 and "RackMasterAgent.lnk" in ps1
+    assert "Register-ScheduledTask" in ps1 and "CurrentVersion\\Run" in ps1
     assert "Set-Content -Path $vbsPath" not in ps1, "不可再以 UTF-8 BOM 寫入 .vbs！"
-    print("  [PASS] install-agent.ps1 已改為原生 .lnk 無 BOM 開機自啟並清除舊 VBS")
+    print("  [PASS] install-agent.ps1 已改為 Task Scheduler + HKCU Run 無 BOM 開機自啟並清除舊 VBS")
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
         empty_cfg = os.path.join(td, "empty.yaml")
@@ -41,7 +41,8 @@ def test_v51_elastic_compute_and_tft():
         app = create_app(listener)
         client = TestClient(app)
 
-        assert client.get("/api/health").json()["version"].startswith(("5.", "6."))
+        ver = client.get("/api/health").json()["version"]
+        assert int(ver.split(".")[0]) >= 5, f"unexpected version: {ver}"
 
         r = client.post("/api/setup/complete", json={"username": "boss", "password": "password123", "rack_name": "v5.1 Rack"})
         assert r.status_code == 200

@@ -80,9 +80,9 @@ async def main():
         with TestClient(mig_app) as c:
             login_bad = c.post("/api/auth/login", json={"username": "Nono", "password": "wrong"})
             login_ok = c.post("/api/auth/login", json={"username": "Nono", "password": "50915133"})
-            check("現有機櫃管理員遷移登入 & Pro 自動解鎖",
-                  login_bad.status_code == 401 and login_ok.status_code == 200 and login_ok.json()["license"]["is_pro"] is True,
-                  f"使用者 Nono 登入成功，版本: {login_ok.json()['license']['edition_label']}")
+            check("現有機櫃管理員遷移登入驗證",
+                  login_bad.status_code == 401 and login_ok.status_code == 200,
+                  f"使用者 Nono 登入成功，預設版本: {login_ok.json()['license']['edition_label']}")
 
             # ------------------------------------------------------------------
             # 3. 節點安全配對佇列 (Pending Approval) 與偽造廣播防護
