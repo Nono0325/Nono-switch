@@ -3,6 +3,7 @@
 # ==============================================================================
 
 import os
+import time
 import json
 import asyncio
 import logging
@@ -178,6 +179,7 @@ class RackListener:
 
         self._running = False
         self._tasks = []
+        self._last_db_prune_ts = 0.0
         self._latest_snapshot: Dict[str, Any] = {}
 
     def get_license_status(self) -> Dict[str, Any]:
@@ -319,6 +321,12 @@ class RackListener:
                     self.plugin_apps.check_subscription_reminders()
                 except Exception as sube:
                     logger.debug(f"訂閱與保固提醒巡檢略過: {sube}")
+                if (time.time() - self._last_db_prune_ts) > 21600.0:
+                    self._last_db_prune_ts = time.time()
+                    try:
+                        self.db.prune_and_optimize()
+                    except Exception as pe:
+                        logger.debug(f"DB 定期清理略過: {pe}")
                 try:
                     self.v80_infra.evaluate_thermal_guard(snapshot)
                 except Exception as te:

@@ -54,6 +54,37 @@ class DatabaseManager:
         except Exception:
             pass
 
+    def prune_and_optimize(self, uptime_days: int = 7, metrics_days: int = 7, energy_days: int = 30, max_news: int = 600) -> Dict[str, int]:
+        """定期清理高頻時序表與過期新聞文章並執行 PRAGMA optimize，防止長期運作 DB 膨脹"""
+        now = time.time()
+        removed: Dict[str, int] = {}
+        with self._lock, self._connect() as conn:
+            for tbl, col, cutoff in (
+                ("service_uptime_checks", "ts", now - uptime_days * 86400.0),
+                ("node_metrics_ts", "ts", now - metrics_days * 86400.0),
+                ("energy_samples", "ts", now - energy_days * 86400.0),
+            ):
+                try:
+                    cur = conn.execute(f"DELETE FROM {tbl} WHERE {col} < ?", (cutoff,))
+                    removed[tbl] = cur.rowcount
+                except Exception:
+                    pass
+            try:
+                cur = conn.execute(
+                    """DELETE FROM news_articles
+                       WHERE id NOT IN (SELECT id FROM news_articles ORDER BY published_ts DESC LIMIT ?)""",
+                    (max_news,),
+                )
+                removed["news_articles"] = cur.rowcount
+            except Exception:
+                pass
+            try:
+                conn.execute("PRAGMA optimize;")
+                conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
+            except Exception:
+                pass
+        return removed
+
     def _init_schema(self):
         with self._lock, self._connect() as conn:
             conn.executescript(

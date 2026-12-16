@@ -1,3 +1,4 @@
+import time
 import httpx
 import logging
 
@@ -11,108 +12,125 @@ class HomeAssistantService:
         self.enabled = self.config.get("enabled", True)
         self.ha_url = self.config.get("url", "http://127.0.0.1:8123").rstrip("/")
         self.token = self.config.get("access_token", "")
+        self._http_client = None
+        self._status_cache = None
+        self._status_cache_ts = 0.0
 
-    async def get_status(self) -> dict:
-        """探測 Home Assistant 服務是否在線並讀取實體 (實體插座、風扇、溫度感測器)"""
+    def _get_client(self) -> httpx.AsyncClient:
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(
+                timeout=1.8,
+                trust_env=False,
+                limits=httpx.Limits(max_keepalive_connections=6, max_connections=12),
+            )
+        return self._http_client
+
+    async def get_status(self, force: bool = False) -> dict:
+        """探測 Home Assistant 服務是否在線並讀取實體（內建持久連線池與 6 秒 TTL 快取）"""
         if not self.enabled:
             return {"installed": False, "online": False, "note": "Home Assistant 模組已停用"}
+
+        now = time.time()
+        if not force and self._status_cache is not None and (now - self._status_cache_ts) < 6.0:
+            return self._status_cache
 
         headers = {}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
 
-        # 1. 嘗試直接呼叫 HA REST API
+        # 1. 嘗試直接呼叫 HA REST API (省去多餘 /api/ 往返，直接抓 /api/states)
         try:
-            async with httpx.AsyncClient(timeout=1.5) as client:
-                # 測試 API 是否正常響應
-                api_test = await client.get(f"{self.ha_url}/api/", headers=headers)
-                if api_test.status_code == 200:
-                    states_res = await client.get(f"{self.ha_url}/api/states", headers=headers)
-                    entities = states_res.json() if states_res.status_code == 200 else []
+            client = self._get_client()
+            states_res = await client.get(f"{self.ha_url}/api/states", headers=headers)
+            if states_res.status_code == 200:
+                entities = states_res.json() if isinstance(states_res.json(), list) else []
 
-                    # 篩選機架與 Google Home 常用的實體 (智慧開關、腳本、感測器)
-                    sensors = []
-                    switches = []
-                    scripts = []
+                # 篩選機架與 Google Home 常用的實體 (智慧開關、腳本、感測器)
+                sensors = []
+                switches = []
+                scripts = []
 
-                    for ent in entities:
-                        eid = ent.get("entity_id", "")
-                        if "pre_release" in eid:
-                            continue
-                        domain = eid.split(".")[0]
-                        friendly_name = ent.get("attributes", {}).get("friendly_name", eid)
-                        state = ent.get("state", "off")
+                for ent in entities:
+                    eid = ent.get("entity_id", "")
+                    if "pre_release" in eid:
+                        continue
+                    domain = eid.split(".")[0]
+                    friendly_name = ent.get("attributes", {}).get("friendly_name", eid)
+                    state = ent.get("state", "off")
 
-                        if domain == "switch":
-                            switches.append({
-                                "entity_id": eid,
-                                "name": friendly_name,
-                                "friendly_name": friendly_name,
-                                "state": state,
-                                "power_w": ent.get("attributes", {}).get("current_power_w", None)
-                            })
-                        elif domain == "script":
-                            scripts.append({
-                                "entity_id": eid,
-                                "name": friendly_name,
-                                "friendly_name": friendly_name,
-                                "state": state,
-                            })
-                        elif domain == "sensor" and any(k in eid for k in ("temp", "power", "energy", "humidity")):
-                            sensors.append({
-                                "entity_id": eid,
-                                "name": friendly_name,
-                                "state": state,
-                                "unit": ent.get("attributes", {}).get("unit_of_measurement", "")
-                            })
+                    if domain == "switch":
+                        switches.append({
+                            "entity_id": eid,
+                            "name": friendly_name,
+                            "friendly_name": friendly_name,
+                            "state": state,
+                            "power_w": ent.get("attributes", {}).get("current_power_w", None)
+                        })
+                    elif domain == "script":
+                        scripts.append({
+                            "entity_id": eid,
+                            "name": friendly_name,
+                            "friendly_name": friendly_name,
+                            "state": state,
+                        })
+                    elif domain == "sensor" and any(k in eid for k in ("temp", "power", "energy", "humidity")):
+                        sensors.append({
+                            "entity_id": eid,
+                            "name": friendly_name,
+                            "state": state,
+                            "unit": ent.get("attributes", {}).get("unit_of_measurement", "")
+                        })
 
-                    # 探測同主機的 Google Home Matter Bridge (home-assistant-matter-hub :8482)
-                    matter_info = {"online": False, "url": "", "bridges": []}
-                    try:
-                        from urllib.parse import urlparse
-                        ha_host = urlparse(self.ha_url).hostname or "192.168.50.12"
-                        matter_url = f"http://{ha_host}:8482"
-                        mr = await client.get(f"{matter_url}/api/matter/bridges", timeout=1.2)
-                        if mr.status_code == 200:
-                            b_list = mr.json() if isinstance(mr.json(), list) else []
-                            matter_info = {
-                                "online": True,
-                                "url": matter_url,
-                                "bridges": [
-                                    {
-                                        "id": b.get("id", ""),
-                                        "name": b.get("name", "Matter Bridge"),
-                                        "status": b.get("status", "unknown"),
-                                        "port": b.get("port", 5540),
-                                        "device_count": b.get("deviceCount", 0),
-                                        "commissioned": bool((b.get("commissioning") or {}).get("isCommissioned")),
-                                        "fabrics_count": len((b.get("commissioning") or {}).get("fabrics") or []),
-                                        "manual_pairing_code": (b.get("commissioning") or {}).get("manualPairingCode", ""),
-                                        "qr_pairing_code": (b.get("commissioning") or {}).get("qrPairingCode", ""),
-                                    }
-                                    for b in b_list
-                                ],
-                            }
-                    except Exception:
-                        pass
+                # 探測同主機的 Google Home Matter Bridge (home-assistant-matter-hub :8482)
+                matter_info = {"online": False, "url": "", "bridges": []}
+                try:
+                    from urllib.parse import urlparse
+                    ha_host = urlparse(self.ha_url).hostname or "127.0.0.1"
+                    matter_url = f"http://{ha_host}:8482"
+                    mr = await client.get(f"{matter_url}/api/matter/bridges", timeout=1.2)
+                    if mr.status_code == 200:
+                        b_list = mr.json() if isinstance(mr.json(), list) else []
+                        matter_info = {
+                            "online": True,
+                            "url": matter_url,
+                            "bridges": [
+                                {
+                                    "id": b.get("id", ""),
+                                    "name": b.get("name", "Matter Bridge"),
+                                    "status": b.get("status", "unknown"),
+                                    "port": b.get("port", 5540),
+                                    "device_count": b.get("deviceCount", 0),
+                                    "commissioned": bool((b.get("commissioning") or {}).get("isCommissioned")),
+                                    "fabrics_count": len((b.get("commissioning") or {}).get("fabrics") or []),
+                                    "manual_pairing_code": (b.get("commissioning") or {}).get("manualPairingCode", ""),
+                                    "qr_pairing_code": (b.get("commissioning") or {}).get("qrPairingCode", ""),
+                                }
+                                for b in b_list
+                            ],
+                        }
+                except Exception:
+                    pass
 
-                    return {
-                        "installed": True,
-                        "online": True,
-                        "url": self.ha_url,
-                        "ha_url": self.ha_url,
-                        "version": api_test.json().get("version", "Home Assistant"),
-                        "entity_count": len(entities),
-                        "switches": switches,
-                        "scripts": scripts,
-                        "sensors": sensors[:10],
-                        "matter_hub": matter_info,
-                    }
+                res_obj = {
+                    "installed": True,
+                    "online": True,
+                    "url": self.ha_url,
+                    "ha_url": self.ha_url,
+                    "version": "Home Assistant",
+                    "entity_count": len(entities),
+                    "switches": switches,
+                    "scripts": scripts,
+                    "sensors": sensors[:10],
+                    "matter_hub": matter_info,
+                }
+                self._status_cache = res_obj
+                self._status_cache_ts = time.time()
+                return res_obj
         except Exception:
             pass
 
         # 2. 示範/未連接模式 (讓使用者尚未配置 Token 時也能預覽聯動效果)
-        return {
+        fallback = {
             "installed": False,
             "online": False,
             "ha_url": self.ha_url,
@@ -148,9 +166,13 @@ class HomeAssistantService:
             ],
             "note": "尚未偵測到 HA API 響應，可在 config.yaml 填入 Home Assistant 長期存取權杖"
         }
+        self._status_cache = fallback
+        self._status_cache_ts = time.time()
+        return fallback
 
     async def toggle_entity(self, entity_id: str, state: str = "toggle") -> dict:
         """控制 Home Assistant 實體開關或執行腳本 (支援 on / off / toggle / script)"""
+        self._status_cache_ts = 0.0
         headers = {}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"

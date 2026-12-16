@@ -1,3 +1,5 @@
+import time
+import asyncio
 import subprocess
 import shutil
 import json
@@ -14,21 +16,30 @@ class TailscaleService:
         self.config = config.get("tailscale", {})
         self.enabled = self.config.get("enabled", True)
         self.default_subnet = self.config.get("subnet_route", "192.168.1.0/24")
+        self._status_cache = None
+        self._status_cache_ts = 0.0
 
     def is_installed(self) -> bool:
         return shutil.which("tailscale") is not None
 
     async def get_status(self) -> dict:
-        """獲取 Tailscale 即時連線狀態、虛擬 IP、MagicDNS 與子網路由狀態"""
+        """獲取 Tailscale 即時連線狀態（15 秒 TTL 快取 + 非同步執行，零阻塞主迴圈）"""
         if not self.enabled:
             return {"installed": False, "online": False, "note": "Tailscale 模組已停用"}
 
+        now = time.time()
+        if self._status_cache is not None and (now - self._status_cache_ts) < 15.0:
+            return self._status_cache
+
         if self.is_installed():
             try:
-                # 執行 tailscale status --json
-                res = subprocess.run(
-                    ["tailscale", "status", "--json"],
-                    capture_output=True, text=True, timeout=2.5
+                loop = asyncio.get_running_loop()
+                res = await loop.run_in_executor(
+                    None,
+                    lambda: subprocess.run(
+                        ["tailscale", "status", "--json"],
+                        capture_output=True, text=True, timeout=2.5
+                    ),
                 )
                 if res.returncode == 0:
                     data = json.loads(res.stdout)
@@ -68,7 +79,7 @@ class TailscaleService:
                         except Exception:
                             pass
 
-                    return {
+                    out = {
                         "installed": True,
                         "online": online,
                         "backend_state": backend_state,
@@ -83,11 +94,14 @@ class TailscaleService:
                         "peers_count": len(peers),
                         "peers": peers
                     }
+                    self._status_cache = out
+                    self._status_cache_ts = time.time()
+                    return out
             except Exception as e:
                 logger.error(f"解析 Tailscale 狀態失敗: {e}")
 
-        # 示範模式 / 尚未安裝提示
-        return {
+        # 示範模式 / 尚未安裝提示 (快取 15 秒)
+        fallback = {
             "installed": self.is_installed(),
             "online": False,
             "backend_state": "NeedsSetup",
@@ -106,6 +120,9 @@ class TailscaleService:
             ],
             "note": "Tailscale 模擬就緒，於樹莓派安裝後即可一鍵穿透回機架"
         }
+        self._status_cache = fallback
+        self._status_cache_ts = time.time()
+        return fallback
 
     async def control(self, action: str, params: dict = None) -> dict:
         """

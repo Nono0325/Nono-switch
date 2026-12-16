@@ -39,7 +39,8 @@ class MetricsCollector:
     def _get_http_client(self) -> httpx.AsyncClient:
         if self._http_client is None or self._http_client.is_closed:
             self._http_client = httpx.AsyncClient(
-                limits=httpx.Limits(max_keepalive_connections=16, max_connections=32, keepalive_expiry=30.0)
+                trust_env=False,
+                limits=httpx.Limits(max_keepalive_connections=16, max_connections=32, keepalive_expiry=30.0),
             )
         return self._http_client
 
