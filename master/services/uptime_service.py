@@ -28,6 +28,7 @@ class UptimeMonitorService:
         self._last_results: Dict[str, Dict[str, Any]] = {}
         self._checking = False
         self.on_service_down = None  # async callback(target_dict, check_result, consec_fails)
+        self.on_service_recovered = None  # sync callback(service_id, latency_ms)
 
     def _build_targets(self, nodes: Optional[Dict[str, Any]] = None) -> List[Dict[str, str]]:
         nodes = nodes or {}
@@ -108,6 +109,11 @@ class UptimeMonitorService:
                 self._last_results[sid] = r
                 if r["up"]:
                     self._consec_fails[sid] = 0
+                    if self.on_service_recovered is not None:
+                        try:
+                            self.on_service_recovered(sid, r.get("latency_ms", 0.0))
+                        except Exception:
+                            pass
                 else:
                     self._consec_fails[sid] = self._consec_fails.get(sid, 0) + 1
                     if self._consec_fails[sid] == 2:

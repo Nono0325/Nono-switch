@@ -662,6 +662,30 @@ class AIWatchdogService:
             out.append(d)
         return out
 
+    def handle_service_recovered(self, service_id: str, latency_ms: float = 0.0):
+        """服務探針確認已恢復在線時，自動結案該服務先前殘留的 open 異常事件"""
+        if not service_id:
+            return
+        now = time.time()
+        with self.db._lock, self.db._connect() as conn:
+            cur = conn.execute(
+                """UPDATE ai_watchdog_incidents
+                   SET status = 'resolved', verified_up = 1, resolved_ts = ?,
+                       action_result = CASE
+                           WHEN action_result = '' THEN ?
+                           ELSE action_result || ' | ' || ?
+                       END
+                   WHERE target_id = ? AND status = 'open'""",
+                (
+                    now,
+                    f"探針確認服務已恢復在線 ({int(latency_ms)}ms)",
+                    f"探針確認恢復 ({int(latency_ms)}ms)",
+                    service_id,
+                ),
+            )
+            if cur.rowcount > 0:
+                logger.info(f"[AIWatchdog] 服務 {service_id} 已恢復在線，自動結案 {cur.rowcount} 筆殘留告警")
+
     async def manual_heal_incident(self, incident_id: str) -> Dict[str, Any]:
         with self.db._lock, self.db._connect() as conn:
             row = conn.execute("SELECT * FROM ai_watchdog_incidents WHERE id = ?", (incident_id,)).fetchone()
@@ -669,12 +693,13 @@ class AIWatchdogService:
             raise KeyError("找不到該筆異常事件")
         inc = dict(row)
         act = inc["recommended_action"]
-        if act == "alert_only":
-            rem = SERVICE_REMEDIATION_MAP.get(inc["target_id"])
-            if rem:
+        # 始終同步最新 SERVICE_REMEDIATION_MAP（避免服務搬遷後舊告警仍打到舊節點，如 Open WebUI 已遷至 Kali）
+        rem = SERVICE_REMEDIATION_MAP.get(inc["target_id"])
+        if rem:
+            inc["node_id"] = rem["node_id"]
+            if act == "alert_only" or not inc.get("action_target"):
                 act = rem["action"]
-                inc["action_target"] = rem["target"]
-                inc["node_id"] = rem["node_id"]
+            inc["action_target"] = rem["target"]
         loop = asyncio.get_running_loop()
         ok, msg = await loop.run_in_executor(
             None, self._execute_whitelisted_action_sync, inc["node_id"], act, inc["action_target"]
@@ -684,11 +709,11 @@ class AIWatchdogService:
         with self.db._lock, self.db._connect() as conn:
             conn.execute(
                 """UPDATE ai_watchdog_incidents
-                   SET action_executed = 1, action_result = ?, status = ?, verified_up = ?, resolved_ts = ?
+                   SET node_id = ?, action_target = ?, action_executed = 1, action_result = ?, status = ?, verified_up = ?, resolved_ts = ?
                    WHERE id = ?""",
-                (msg[:600], new_status, 1 if ok else 0, resolved_ts, incident_id),
+                (inc["node_id"], inc["action_target"], msg[:600], new_status, 1 if ok else 0, resolved_ts, incident_id),
             )
-        self._record_audit("ai_watchdog_manual_heal", inc["target_id"], f"{act}:{inc['action_target']} -> {ok}")
+        self._record_audit("ai_watchdog_manual_heal", inc["target_id"], f"{inc['node_id']}:{act}:{inc['action_target']} -> {ok}")
         return {"ok": ok, "message": msg, "overview": self.get_overview()}
 
     def resolve_incident(self, incident_id: str) -> Dict[str, Any]:
@@ -712,8 +737,9 @@ class AIWatchdogService:
         for nid, nd in nodes.items():
             if nd.get("type") in ("switch", "router"):
                 continue
+            ram_pct = (nd.get("memory") or {}).get("percent", nd.get("ram_percent"))
             lines.append(
-                f"節點 {nd.get('name', nid)}: {'在線' if nd.get('online') else '離線'} | CPU {nd.get('cpu_percent')}% | RAM {nd.get('ram_percent')}% | 磁碟 {nd.get('disk_percent')}% | 溫度 {nd.get('temp_c')}°C"
+                f"節點 {nd.get('name', nid)}: {'在線' if nd.get('online') else '離線'} | CPU {nd.get('cpu_percent')}% | RAM {ram_pct}% | 磁碟 {nd.get('disk_percent')}% | 溫度 {nd.get('temp_c')}°C"
             )
 
         summary_text = "\n".join(lines) or "無節點資訊"

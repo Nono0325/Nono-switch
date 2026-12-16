@@ -160,6 +160,7 @@ class RackListener:
             audit_service=self.audit_2fa,
         )
         self.uptime.on_service_down = self.ai_watchdog.handle_service_down
+        self.uptime.on_service_recovered = self.ai_watchdog.handle_service_recovered
         self.failover_sync = FailoverSyncService(self.db, repo_root=REPO_ROOT)
         self.plugin_manager = PluginManager(self.db)
         self.workloads.nas_portal = self.nas_portal
