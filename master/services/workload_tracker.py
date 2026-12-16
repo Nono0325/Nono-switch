@@ -49,6 +49,8 @@ class ClusterWorkloadTracker:
         self._ai_cache: Dict[str, Any] = {}
         self._ai_cache_ts: float = 0.0
         self._probe_task: Optional[asyncio.Task] = None
+        self._master_stats_cache: Dict[str, Any] = {}
+        self._master_stats_ts: float = 0.0
 
     def _trigger_ai_probe_if_stale(self, nodes: Dict[str, Any]):
         """非阻塞觸發背景 AI 服務探測 (每 15 秒最多一次)，永不卡頓主輪詢迴圈"""
@@ -104,6 +106,48 @@ class ClusterWorkloadTracker:
                 return bool(val.get("active", val.get("up", fallback)))
             return bool(val)
         return fallback
+
+    def _get_cached_master_stats(self) -> Dict[str, Any]:
+        """10 秒 TTL 快取慢速 SQLite 統計查詢（避免每 2 秒全表掃描 200 篇新聞或重算規則數）"""
+        now = time.time()
+        if self._master_stats_cache and (now - self._master_stats_ts) < 10.0:
+            return self._master_stats_cache
+        stats: Dict[str, Any] = {
+            "dev_jobs": self._safe_dev_studio_jobs(),
+            "fw_rules_n": 0,
+            "news_count": 0,
+            "watchdog_open": 0,
+        }
+        if self.firewall:
+            try:
+                stats["fw_rules_n"] = len(self.firewall.list_rules())
+            except Exception:
+                pass
+        if self.news:
+            try:
+                db = getattr(self.news, "db", None)
+                if db is not None:
+                    with db._lock, db._connect() as conn:
+                        row = conn.execute("SELECT COUNT(*) FROM news_articles").fetchone()
+                        stats["news_count"] = int(row[0]) if row else 0
+                else:
+                    stats["news_count"] = len(self.news.list_articles(limit=200))
+            except Exception:
+                pass
+        if self.ai_watchdog:
+            try:
+                db = getattr(self.ai_watchdog, "db", None)
+                if db is not None:
+                    with db._lock, db._connect() as conn:
+                        row = conn.execute("SELECT COUNT(*) FROM ai_watchdog_incidents WHERE status = 'open'").fetchone()
+                        stats["watchdog_open"] = int(row[0]) if row else 0
+                else:
+                    stats["watchdog_open"] = len([i for i in self.ai_watchdog.list_incidents(limit=20) if i.get("status") == "open"])
+            except Exception:
+                pass
+        self._master_stats_cache = stats
+        self._master_stats_ts = now
+        return stats
 
     def _safe_dev_studio_jobs(self) -> List[Dict[str, Any]]:
         if not self.dev_studio:
@@ -204,10 +248,11 @@ class ClusterWorkloadTracker:
                     })
 
         # 3. 雙層智慧防火牆
+        mstats = self._get_cached_master_stats()
         if self.firewall:
             try:
                 blocked_n = len(getattr(self.firewall, "_blocked_cache", {}) or {})
-                rules_n = len(self.firewall.list_rules())
+                rules_n = int(mstats.get("fw_rules_n", 0))
                 projects.append({
                     "id": "firewall_waf",
                     "name": "雙層智慧防火牆",
@@ -239,7 +284,7 @@ class ClusterWorkloadTracker:
         # 5. 每日國際新聞情報 & 講義秒查
         if self.news:
             try:
-                art_count = len(self.news.list_articles(limit=200))
+                art_count = int(mstats.get("news_count", 0))
                 b_time = self.news.cfg.get("daily_briefing_time", "08:00")
                 projects.append({
                     "id": "global_news",
@@ -267,12 +312,7 @@ class ClusterWorkloadTracker:
         })
 
         # 7. AI 維運看門狗 & Kali 熱備同步
-        open_inc = 0
-        try:
-            if self.ai_watchdog:
-                open_inc = len([i for i in self.ai_watchdog.list_incidents(limit=20) if i.get("status") == "open"])
-        except Exception:
-            pass
+        open_inc = int(mstats.get("watchdog_open", 0))
         fo_note = "Kali SQLite 熱備就緒"
         try:
             if self.failover_sync:
@@ -746,7 +786,7 @@ class ClusterWorkloadTracker:
         """產出按節點歸屬的專案與進度清單 + 頂部跨機活躍工作總覽"""
         nodes = nodes or {}
         self._trigger_ai_probe_if_stale(nodes)
-        dev_jobs = self._safe_dev_studio_jobs()
+        dev_jobs = self._get_cached_master_stats().get("dev_jobs") or []
 
         by_node: Dict[str, List[Dict[str, Any]]] = {}
         active_tasks: List[Dict[str, Any]] = []

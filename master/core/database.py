@@ -22,14 +22,37 @@ class DatabaseManager:
         self.security = security or SecurityManager(self.data_dir)
         self._lock = threading.RLock()
         self._tv_cache: Dict[str, int] = {}
+        self._shared_conn: Optional[sqlite3.Connection] = None
         self._init_schema()
 
     def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path, timeout=15.0, check_same_thread=False)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA foreign_keys=ON;")
-        return conn
+        with self._lock:
+            if self._shared_conn is None:
+                conn = sqlite3.connect(self.db_path, timeout=15.0, check_same_thread=False)
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA journal_mode=WAL;")
+                conn.execute("PRAGMA synchronous=NORMAL;")
+                conn.execute("PRAGMA temp_store=MEMORY;")
+                conn.execute("PRAGMA cache_size=-8000;")
+                conn.execute("PRAGMA mmap_size=67108864;")
+                conn.execute("PRAGMA foreign_keys=ON;")
+                self._shared_conn = conn
+            return self._shared_conn
+
+    def close(self):
+        with self._lock:
+            if self._shared_conn is not None:
+                try:
+                    self._shared_conn.close()
+                except Exception:
+                    pass
+                self._shared_conn = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
 
     def _init_schema(self):
         with self._lock, self._connect() as conn:

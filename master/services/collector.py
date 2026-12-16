@@ -5,6 +5,7 @@ import time
 import os
 import socket
 import collections
+from typing import Optional
 from plugins.registry import PluginRegistry
 from services.discovery import DeviceRegistry
 from services.pihole_service import PiHoleService
@@ -27,8 +28,28 @@ class MetricsCollector:
         self._master_last_tx = 0
         self._master_net_history = collections.deque([25.0, 32.0, 48.5, 38.0, 65.2, 52.0, 40.0, 45.0], maxlen=15)
 
-        # 動態節點網路波動緩存
+        # 動態節點網路波動緩存 + 持久 HTTP 連線池 + 網通裝置 6 秒快取
         self._node_net_trackers = {}
+        self._http_client: Optional[httpx.AsyncClient] = None
+        self._sw_cache = None
+        self._sw_cache_ts = 0.0
+        self._rt_cache = None
+        self._rt_cache_ts = 0.0
+
+    def _get_http_client(self) -> httpx.AsyncClient:
+        if self._http_client is None or self._http_client.is_closed:
+            self._http_client = httpx.AsyncClient(
+                limits=httpx.Limits(max_keepalive_connections=16, max_connections=32, keepalive_expiry=30.0)
+            )
+        return self._http_client
+
+    async def close(self):
+        if self._http_client is not None and not self._http_client.is_closed:
+            try:
+                await self._http_client.aclose()
+            except Exception:
+                pass
+            self._http_client = None
 
     def reload_drivers(self, config: dict):
         self.config = config
@@ -347,18 +368,47 @@ class MetricsCollector:
 
         master_data = self.get_master_metrics()
 
-        # 交換機與路由器透過通用插件驅動並行探測
+        # 交換機與路由器透過通用插件驅動並行探測（6 秒 TTL 快取，大幅降低 Pi 4 主迴圈 CPU）
         loop = asyncio.get_running_loop()
+        now_t = time.time()
         sw_enabled = self.config.get("switch", {}).get("enabled", bool(self.config.get("switch")))
         rt_enabled = self.config.get("router", {}).get("enabled", bool(self.config.get("router")))
 
-        cm754_data = await loop.run_in_executor(None, self.switch_driver.probe) if sw_enabled else None
-        router_data = await loop.run_in_executor(None, self.router_driver.probe) if rt_enabled else None
+        async def _probe_sw():
+            if not sw_enabled:
+                return None
+            if self._sw_cache is not None and (now_t - self._sw_cache_ts) < 6.0:
+                return self._sw_cache
+            res = await loop.run_in_executor(None, self.switch_driver.probe)
+            self._sw_cache = res
+            self._sw_cache_ts = time.time()
+            return res
+
+        async def _probe_rt():
+            if not rt_enabled:
+                return None
+            if self._rt_cache is not None and (now_t - self._rt_cache_ts) < 6.0:
+                return self._rt_cache
+            res = await loop.run_in_executor(None, self.router_driver.probe)
+            self._rt_cache = res
+            self._rt_cache_ts = time.time()
+            return res
 
         registered_devs = await self.registry.get_all_devices()
-        async with httpx.AsyncClient() as client:
-            tasks = [self.fetch_agent_metrics(client, dev) for dev in registered_devs]
-            agent_results = await asyncio.gather(*tasks)
+        client = self._get_http_client()
+        agent_coros = [self.fetch_agent_metrics(client, dev) for dev in registered_devs]
+
+        sw_rt_res, agent_results, sub_res = await asyncio.gather(
+            asyncio.gather(_probe_sw(), _probe_rt()),
+            asyncio.gather(*agent_coros),
+            asyncio.gather(
+                self.pihole_service.get_summary(),
+                self.tailscale_service.get_status(),
+                self.ha_service.get_status(),
+            ),
+        )
+        cm754_data, router_data = sw_rt_res
+        pihole_summary, tailscale_status, ha_status = sub_res
 
         raw_nodes = {item["id"]: item for item in agent_results}
         raw_nodes["master_pi"] = master_data
@@ -391,9 +441,6 @@ class MetricsCollector:
                     node["network"]["sparkline"] = [0.0] * 8
 
         nas_overview = self.aggregate_nas(nodes)
-        pihole_summary = await self.pihole_service.get_summary()
-        tailscale_status = await self.tailscale_service.get_status()
-        ha_status = await self.ha_service.get_status()
 
         return {
             "timestamp": time.time(),

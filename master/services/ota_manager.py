@@ -81,6 +81,8 @@ class OTAManager:
         self._release_fetching: bool = False
         self._bundle_cache: Dict[str, tuple] = {}
         self._commit_cache: Optional[str] = None
+        self._dev_cache: Dict[str, Dict[str, Any]] = {}
+        self._dev_cache_ts: float = 0.0
         self._auto_running: bool = False
         self._last_schedule_tick: float = 0.0
         self._notified_sig: str = ""
@@ -266,7 +268,11 @@ class OTAManager:
         """O(1) 記憶體快取註記：為總覽節點卡片直接注入每個節點的 ota 狀態徽章資料"""
         if not nodes:
             return
-        devices = {d["id"]: d for d in self.db.list_devices(include_secrets=False)}
+        now = time.time()
+        if not self._dev_cache or (now - self._dev_cache_ts) >= 15.0:
+            self._dev_cache = {d["id"]: d for d in self.db.list_devices(include_secrets=False)}
+            self._dev_cache_ts = now
+        devices = self._dev_cache
         for nid, nd in nodes.items():
             if nid == "master_pi" or nd.get("type") == "master":
                 nd["agent_version"] = self.get_local_version()

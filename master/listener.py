@@ -470,6 +470,7 @@ class RackListener:
         self._running = False
         self.model_hub.stop_daily_scanner()
         await self.quant.stop()
+        await self.collector.close()
         for t in self._tasks:
             t.cancel()
         self._tasks.clear()

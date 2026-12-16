@@ -468,6 +468,7 @@ class PluginManager:
 
     def __init__(self, db: DatabaseManager):
         self.db = db
+        self._list_cache: Optional[Dict[str, Any]] = None
         self._ensure_initialized()
 
     def _ensure_initialized(self) -> List[Dict[str, Any]]:
@@ -517,8 +518,11 @@ class PluginManager:
 
     def _save_all(self, items: List[Dict[str, Any]]) -> None:
         self.db.set_meta(self.META_KEY, json.dumps(items, ensure_ascii=False))
+        self._list_cache = None
 
     def list_plugins(self) -> Dict[str, Any]:
+        if self._list_cache is not None:
+            return dict(self._list_cache)
         installed = self._ensure_initialized()
         installed_ids = {p["id"] for p in installed}
         available_catalog = [
@@ -545,7 +549,7 @@ class PluginManager:
             for p in installed
             if p.get("tab_id")
         }
-        return {
+        res = {
             "plugins": installed,
             "available_catalog": available_catalog,
             "enabled_tabs": enabled_tabs,
@@ -559,6 +563,8 @@ class PluginManager:
                 "catalog_available": len(available_catalog),
             },
         }
+        self._list_cache = res
+        return dict(res)
 
     def install_plugin(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         """安裝官方目錄中已卸載的插件，或建立全新的自訂外掛插件"""
