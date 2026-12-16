@@ -36,6 +36,7 @@ from services.local_model_registry import LocalModelRegistry
 from services.ai_watchdog_service import AIWatchdogService
 from services.failover_sync_service import FailoverSyncService
 from services.plugin_manager import PluginManager
+from services.plugin_apps_service import PluginAppsService
 from services.compute_queue import XavierComputeQueue
 from services.workload_tracker import ClusterWorkloadTracker
 from services.telemetry_history import TelemetryHistoryService
@@ -163,6 +164,13 @@ class RackListener:
         self.uptime.on_service_recovered = self.ai_watchdog.handle_service_recovered
         self.failover_sync = FailoverSyncService(self.db, repo_root=REPO_ROOT)
         self.plugin_manager = PluginManager(self.db)
+        self.plugin_apps = PluginAppsService(
+            self.db,
+            local_models=self.local_models,
+            alert_service=self.alerts,
+            courses_service=self.courses,
+            data_dir=DATA_DIR,
+        )
         self.workloads.nas_portal = self.nas_portal
         self.workloads.ai_watchdog = self.ai_watchdog
         self.workloads.failover_sync = self.failover_sync
@@ -307,6 +315,10 @@ class RackListener:
                     await self.ota.check_auto_schedule(snapshot, compute_queue=self.compute_queue, quant=self.quant)
                 except Exception as otae:
                     logger.debug(f"Auto-OTA 自動排程巡檢略過: {otae}")
+                try:
+                    self.plugin_apps.check_subscription_reminders()
+                except Exception as sube:
+                    logger.debug(f"訂閱與保固提醒巡檢略過: {sube}")
                 try:
                     self.v80_infra.evaluate_thermal_guard(snapshot)
                 except Exception as te:

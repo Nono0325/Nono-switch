@@ -2,7 +2,8 @@
 #  Rack Master v11.0 - 插件化管理 API 路由 (/api/plugins)
 # ==============================================================================
 
-from fastapi import APIRouter, HTTPException
+import asyncio
+from fastapi import APIRouter, HTTPException, Query
 
 
 def create_plugin_router(listener) -> APIRouter:
@@ -10,7 +11,54 @@ def create_plugin_router(listener) -> APIRouter:
 
     @router.get("")
     def get_plugins():
-        return listener.plugin_manager.list_plugins()
+        data = listener.plugin_manager.list_plugins()
+        data["docker_catalog"] = listener.plugin_manager.list_docker_catalog(docker_fleet=listener.docker_fleet)
+        return data
+
+    @router.get("/docker-catalog")
+    def get_docker_plugin_catalog():
+        return {"items": listener.plugin_manager.list_docker_catalog(docker_fleet=listener.docker_fleet)}
+
+    @router.post("/docker-install/{plugin_id}")
+    async def install_docker_plugin(plugin_id: str, payload: dict = None):
+        p = payload or {}
+        loop = asyncio.get_running_loop()
+        try:
+            res = await loop.run_in_executor(
+                None,
+                listener.plugin_manager.install_docker_plugin_sync,
+                plugin_id,
+                p.get("node_id"),
+                bool(p.get("dry_run", False)),
+            )
+            res["registry"] = listener.plugin_manager.list_plugins()
+            res["docker_catalog"] = listener.plugin_manager.list_docker_catalog(docker_fleet=listener.docker_fleet)
+            return res
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @router.delete("/docker-uninstall/{plugin_id}")
+    async def uninstall_docker_plugin(plugin_id: str, node_id: str = Query(""), purge_data: bool = Query(False)):
+        loop = asyncio.get_running_loop()
+        try:
+            res = await loop.run_in_executor(
+                None,
+                listener.plugin_manager.uninstall_docker_plugin_sync,
+                plugin_id,
+                node_id or None,
+                purge_data,
+            )
+            res["registry"] = listener.plugin_manager.list_plugins()
+            res["docker_catalog"] = listener.plugin_manager.list_docker_catalog(docker_fleet=listener.docker_fleet)
+            return res
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
 
     @router.post("")
     async def install_plugin(payload: dict):

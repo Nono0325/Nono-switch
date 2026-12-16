@@ -280,7 +280,183 @@ OFFICIAL_CATALOG: List[Dict[str, Any]] = [
         "source": "official",
         "config": {},
     },
+    # --- v11.1 原生輕量插件 (P1–P4) ---
+    {
+        "id": "addon_voice_notes",
+        "tab_id": "voice_notes",
+        "name": "語音轉文字 AI 筆記",
+        "icon": "🎙️",
+        "group": "ai",
+        "version": "1.0.0",
+        "description": "P1 原生插件：上傳課堂／會議錄音或貼上逐字稿，由本地 Whisper + Ollama 自動整理重點與待辦",
+        "tier": "community",
+        "core": False,
+        "removable": True,
+        "enabled": True,
+        "source": "official",
+        "config": {"default_model": "auto:fast"},
+    },
+    {
+        "id": "addon_subscriptions",
+        "tab_id": "subscriptions",
+        "name": "訂閱與保固管家",
+        "icon": "📦",
+        "group": "extras",
+        "version": "1.0.0",
+        "description": "P2 原生插件：集中管理每月訂閱、固定帳單與機櫃硬體保固，到期前 3 天自動告警防忘記退訂",
+        "tier": "community",
+        "core": False,
+        "removable": True,
+        "enabled": True,
+        "source": "official",
+        "config": {"default_remind_days": 3},
+    },
+    {
+        "id": "addon_web_clipper",
+        "tab_id": "web_clipper",
+        "name": "AI 網頁剪藏庫",
+        "icon": "🔖",
+        "group": "ai",
+        "version": "1.0.0",
+        "description": "P3 原生插件：貼上網址即離線永久存檔全文，並以本地 AI 自動摘要重點與分類標籤（內建 SSRF 防護）",
+        "tier": "community",
+        "core": False,
+        "removable": True,
+        "enabled": True,
+        "source": "official",
+        "config": {"default_model": "auto:fast"},
+    },
+    {
+        "id": "addon_net_diag",
+        "tab_id": "net_diag",
+        "name": "網路診斷工具箱",
+        "icon": "📡",
+        "group": "ops",
+        "version": "1.0.0",
+        "description": "P4 原生插件：Ping、TCP 埠口檢測、DNS／AdGuard 去廣告驗證、區網測速與 Wake-on-LAN 紀錄",
+        "tier": "community",
+        "core": False,
+        "removable": True,
+        "enabled": True,
+        "source": "official",
+        "config": {},
+    },
 ]
+
+# Plugin SDK v2：一鍵容器化插件目錄 (P5–P10)，支援安裝前資源防呆、SSH TOFU 部署與安全卸載
+DOCKER_PLUGIN_CATALOG: List[Dict[str, Any]] = [
+    {
+        "id": "docker_stirling_pdf",
+        "code": "P5",
+        "name": "離線 PDF 全能工具箱",
+        "icon": "📄",
+        "group": "ai",
+        "container_name": "rack-stirling-pdf",
+        "image": "frooodle/s-pdf:latest",
+        "default_node": "kali_pi4_8g",
+        "host_port": 8085,
+        "container_port": 8080,
+        "min_ram_mb": 300,
+        "data_dir": "/opt/rack-plugins/stirling-pdf",
+        "volumes": ["/opt/rack-plugins/stirling-pdf/configs:/configs"],
+        "env": ["DOCKER_ENABLE_SECURITY=false", "LANGS=zh_TW,en_US"],
+        "description": "Stirling-PDF 100% 離線合併、拆分、壓縮、轉 Word、OCR 與去浮水印，敏感文件絕不上傳雲端",
+    },
+    {
+        "id": "docker_vaultwarden",
+        "code": "P6",
+        "name": "Vaultwarden 密碼保險箱",
+        "icon": "🔐",
+        "group": "ops",
+        "container_name": "rack-vaultwarden",
+        "image": "vaultwarden/server:latest",
+        "default_node": "kali_pi4_8g",
+        "host_port": 8222,
+        "container_port": 80,
+        "min_ram_mb": 80,
+        "data_dir": "/opt/rack-plugins/vaultwarden",
+        "volumes": ["/opt/rack-plugins/vaultwarden/data:/data"],
+        "env": ["SIGNUPS_ALLOWED=true"],
+        "description": "極輕量 (~40MB RAM) 私有密碼庫，100% 相容 Bitwarden 官方手機 App 與瀏覽器自動填寫",
+    },
+    {
+        "id": "docker_immich",
+        "code": "P7",
+        "name": "Immich 私有智慧相簿",
+        "icon": "📸",
+        "group": "infra",
+        "container_name": "rack-immich",
+        "image": "ghcr.io/immich-app/immich-server:release",
+        "default_node": "jetson_agx",
+        "host_port": 2283,
+        "container_port": 2283,
+        "min_ram_mb": 1200,
+        "data_dir": "/mnt/Xavier/immich",
+        "volumes": ["/mnt/Xavier/immich/library:/usr/src/app/upload"],
+        "env": ["TZ=Asia/Taipei"],
+        "description": "取代 Google Photos：手機回家自動備份照片影片至 AGX 1TB NVMe，支援時間軸與 AI 搜圖",
+    },
+    {
+        "id": "docker_ariang",
+        "code": "P8",
+        "name": "AriaNg 離線下載中心",
+        "icon": "📥",
+        "group": "infra",
+        "container_name": "rack-ariang",
+        "image": "p3terx/ariang:latest",
+        "default_node": "kali_pi4_8g",
+        "host_port": 6880,
+        "container_port": 6880,
+        "min_ram_mb": 64,
+        "data_dir": "/opt/rack-plugins/ariang",
+        "volumes": [],
+        "env": [],
+        "description": "輕量網頁下載管理介面（搭配 Aria2 RPC），背景靜音離線下載檔案免開高耗電電腦",
+    },
+    {
+        "id": "docker_kavita",
+        "code": "P9",
+        "name": "Kavita 電子書與漫畫庫",
+        "icon": "📚",
+        "group": "ai",
+        "container_name": "rack-kavita",
+        "image": "jvmilazz0/kavita:latest",
+        "default_node": "kali_pi4_8g",
+        "host_port": 5050,
+        "container_port": 5000,
+        "min_ram_mb": 180,
+        "data_dir": "/opt/rack-plugins/kavita",
+        "volumes": [
+            "/opt/rack-plugins/kavita/config:/kavita/config",
+            "/opt/rack-plugins/kavita/library:/manga",
+        ],
+        "env": ["TZ=Asia/Taipei"],
+        "description": "跨手機／平板同步進度的 EPUB、PDF、漫畫 CBZ/CBR 私有圖書館與線上閱讀器",
+    },
+    {
+        "id": "docker_jellyfin",
+        "code": "P10",
+        "name": "Jellyfin 家庭影音劇院",
+        "icon": "🎬",
+        "group": "infra",
+        "container_name": "rack-jellyfin",
+        "image": "jellyfin/jellyfin:latest",
+        "default_node": "jetson_agx",
+        "host_port": 8096,
+        "container_port": 8096,
+        "min_ram_mb": 350,
+        "data_dir": "/mnt/Xavier/jellyfin",
+        "volumes": [
+            "/mnt/Xavier/jellyfin/config:/config",
+            "/mnt/Xavier/jellyfin/cache:/cache",
+            "/mnt/Xavier/media:/media",
+        ],
+        "env": ["TZ=Asia/Taipei"],
+        "description": "私人家庭影院伺服器，自動刮削海報與字幕，手機／電腦／電視直連 AGX NVMe 順暢播放",
+    },
+]
+
+_DOCKER_PLUGIN_MAP = {p["id"]: p for p in DOCKER_PLUGIN_CATALOG}
 
 _OFFICIAL_MAP = {p["id"]: p for p in OFFICIAL_CATALOG}
 
@@ -300,13 +476,29 @@ class PluginManager:
             try:
                 items = json.loads(raw)
                 if isinstance(items, list) and items:
-                    # 確保核心模組永遠存在
+                    # 確保核心模組及 v11.1 新增官方插件自動納入（保留使用者既有修改或已刻意刪除的項目）
+                    seen_key = "rack_plugins_seen_official_v1"
+                    seen_raw = self.db.get_meta(seen_key)
+                    seen_ids = set(json.loads(seen_raw)) if seen_raw else set()
                     existing_ids = {p.get("id") for p in items}
                     changed = False
+                    now = int(time.time())
                     for c in OFFICIAL_CATALOG:
                         if c["core"] and c["id"] not in existing_ids:
-                            items.append(copy.deepcopy(c))
+                            item = copy.deepcopy(c)
+                            item["installed_at"] = now
+                            item["updated_at"] = now
+                            items.append(item)
                             changed = True
+                        elif not c["core"] and c["id"] not in existing_ids and c["id"] not in seen_ids:
+                            item = copy.deepcopy(c)
+                            item["installed_at"] = now
+                            item["updated_at"] = now
+                            items.append(item)
+                            changed = True
+                        seen_ids.add(c["id"])
+                    if changed or not seen_raw:
+                        self.db.set_meta(seen_key, json.dumps(sorted(seen_ids)))
                     if changed:
                         self._save_all(items)
                     return items
@@ -523,3 +715,122 @@ class PluginManager:
         fresh.extend(customs)
         self._save_all(fresh)
         return self.list_plugins()
+
+    # ==========================================================================
+    #  Plugin SDK v2：一鍵容器化插件商店 (P5–P10)
+    # ==========================================================================
+    def list_docker_catalog(self, docker_fleet=None) -> List[Dict[str, Any]]:
+        fleet_containers = []
+        try:
+            cache = getattr(docker_fleet, "_cache", None) or {}
+            fleet_containers = cache.get("containers") or []
+        except Exception:
+            pass
+        installed_plugins = {p["id"]: p for p in self._ensure_initialized()}
+        devices = {d["id"]: d for d in self.db.list_devices(include_secrets=False)}
+
+        out = []
+        for spec in DOCKER_PLUGIN_CATALOG:
+            cname = spec["container_name"].lower()
+            match_c = next((c for c in fleet_containers if str(c.get("name") or "").lower() == cname), None)
+            dev_id = (match_c.get("device_id") if match_c else None) or spec["default_node"]
+            dev = devices.get(dev_id) or {}
+            ip = dev.get("ip") or ""
+            url = f"http://{ip}:{spec['host_port']}" if ip else ""
+            out.append({
+                **spec,
+                "target_node": dev_id,
+                "target_node_name": dev.get("name") or dev_id,
+                "target_ip": ip,
+                "service_url": url,
+                "installed": bool(match_c) or (spec["id"] in installed_plugins),
+                "running": bool(match_c and match_c.get("state") == "running"),
+                "container_status": match_c.get("status", "") if match_c else "",
+            })
+        return out
+
+    def install_docker_plugin_sync(self, plugin_id: str, node_id: Optional[str] = None, dry_run: bool = False) -> Dict[str, Any]:
+        spec = _DOCKER_PLUGIN_MAP.get(plugin_id)
+        if not spec:
+            raise KeyError(f"找不到容器插件規格：{plugin_id}")
+        target_node = (node_id or spec["default_node"]).strip()
+        dev = self.db.get_device(target_node, include_secrets=True)
+        if not dev or not dev.get("ip") or not dev.get("ssh_pass"):
+            raise ValueError(f"目標節點 {target_node} 缺少 SSH 憑證或未登錄")
+
+        import shlex
+        cname = spec["container_name"]
+        vol_flags = " ".join(f"-v {shlex.quote(v)}" for v in spec.get("volumes", []))
+        env_flags = " ".join(f"-e {shlex.quote(e)}" for e in spec.get("env", []))
+        mkdir_cmd = f"mkdir -p {shlex.quote(spec['data_dir'])}"
+        for v in spec.get("volumes", []):
+            host_p = v.split(":")[0]
+            mkdir_cmd += f" && mkdir -p {shlex.quote(host_p)}"
+        run_cmd = (
+            f"{mkdir_cmd} && "
+            f"(docker rm -f {shlex.quote(cname)} 2>/dev/null || true) && "
+            f"docker run -d --name {shlex.quote(cname)} --restart unless-stopped "
+            f"-p {int(spec['host_port'])}:{int(spec['container_port'])} "
+            f"{vol_flags} {env_flags} {shlex.quote(spec['image'])}"
+        )
+        service_url = f"http://{dev['ip']}:{spec['host_port']}"
+        if dry_run:
+            return {"status": "dry_run", "id": plugin_id, "node_id": target_node, "service_url": service_url, "command": run_cmd}
+
+        from core.ssh_security import connect_ssh, exec_sudo
+        ssh = connect_ssh(dev["ip"], username=dev.get("ssh_user", "root"), password=dev["ssh_pass"], db=self.db, timeout=12)
+        try:
+            _, out_m, _ = ssh.exec_command("free -m | awk '/^Mem:/ {print $7}'", timeout=6)
+            avail_str = out_m.read().decode("utf-8", errors="ignore").strip()
+            if avail_str.isdigit() and int(avail_str) < int(spec["min_ram_mb"]):
+                raise RuntimeError(
+                    f"節點 {dev['name']} 目前可用記憶體僅 {avail_str} MB，低於插件需求 {spec['min_ram_mb']} MB，已中止安裝以防 OOM"
+                )
+            rc, out, err = exec_sudo(ssh, run_cmd, password=dev["ssh_pass"], timeout=240)
+            if rc != 0:
+                raise RuntimeError(f"容器部署失敗 (rc={rc}): {(err or out)[:240]}")
+            exec_sudo(
+                ssh,
+                f"ufw allow from 192.168.0.0/16 to any port {int(spec['host_port'])} proto tcp comment {shlex.quote('RackPlugin ' + spec['name'])} 2>/dev/null || true",
+                password=dev["ssh_pass"],
+                timeout=12,
+            )
+        finally:
+            ssh.close()
+
+        cur_ids = {p["id"] for p in self._ensure_initialized()}
+        if plugin_id not in cur_ids:
+            self.install_plugin({
+                "id": plugin_id,
+                "name": spec["name"],
+                "icon": spec["icon"],
+                "group": spec["group"],
+                "description": spec["description"],
+                "embed_url": service_url,
+                "open_mode": "new_tab",
+                "config": {"docker_container": cname, "node_id": target_node, "port": spec["host_port"]},
+            })
+        return {"status": "installed", "id": plugin_id, "node_id": target_node, "service_url": service_url}
+
+    def uninstall_docker_plugin_sync(self, plugin_id: str, node_id: Optional[str] = None, purge_data: bool = False) -> Dict[str, Any]:
+        spec = _DOCKER_PLUGIN_MAP.get(plugin_id)
+        if not spec:
+            raise KeyError(f"找不到容器插件規格：{plugin_id}")
+        target_node = (node_id or spec["default_node"]).strip()
+        dev = self.db.get_device(target_node, include_secrets=True)
+        if dev and dev.get("ip") and dev.get("ssh_pass"):
+            import shlex
+            from core.ssh_security import connect_ssh, exec_sudo
+            ssh = connect_ssh(dev["ip"], username=dev.get("ssh_user", "root"), password=dev["ssh_pass"], db=self.db, timeout=12)
+            try:
+                cmd = f"docker rm -f {shlex.quote(spec['container_name'])} 2>/dev/null || true"
+                if purge_data and spec.get("data_dir") and spec["data_dir"].startswith(("/opt/rack-plugins/", "/mnt/Xavier/")):
+                    cmd += f" && rm -rf {shlex.quote(spec['data_dir'])}"
+                exec_sudo(ssh, cmd, password=dev["ssh_pass"], timeout=30)
+            finally:
+                ssh.close()
+        try:
+            self.delete_plugin(plugin_id)
+        except Exception:
+            pass
+        return {"status": "uninstalled", "id": plugin_id, "purge_data": purge_data}

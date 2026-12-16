@@ -80,6 +80,48 @@
       </div>
     </div>
 
+    <!-- Plugin SDK v2：一鍵容器化插件商店 (P5–P10) -->
+    <div v-if="(registry.docker_catalog || []).length" class="rm-card p-5 space-y-3">
+      <div>
+        <h4 class="text-sm font-bold rm-text">{{ $t('🐳 一鍵容器化插件商店 (Plugin SDK v2 · P5–P10)') }}</h4>
+        <p class="text-xs rm-text-muted mt-0.5">{{ $t('部署前自動檢查目標節點可用記憶體防 OOM，透過 SSH TOFU 安全部署、開通區網 UFW 並自動註冊側邊欄') }}</p>
+      </div>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div v-for="d in registry.docker_catalog" :key="d.id" class="rm-inset p-4 rounded-xl border border-rack-border space-y-2.5">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span class="text-base">{{ d.icon }}</span>
+                <span class="text-xs font-bold rm-text">{{ d.code }} · {{ $td(d.name) }}</span>
+                <span class="text-[10px] font-mono px-1.5 py-0.5 rounded"
+                  :class="d.running ? 'bg-emerald-500/15 text-emerald-300' : (d.installed ? 'bg-amber-500/15 text-amber-300' : 'bg-slate-800 text-slate-400')">
+                  {{ d.running ? $t('運行中') : (d.installed ? $t('已安裝') : $t('未安裝')) }}
+                </span>
+              </div>
+              <div class="text-[11px] rm-text-muted mt-1">{{ $td(d.description) }}</div>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-rack-border/60 text-[11px]">
+            <span class="font-mono rm-text-muted">{{ d.target_node_name }} :{{ d.host_port }} · ≥{{ d.min_ram_mb }}MB</span>
+            <div class="flex items-center gap-1.5">
+              <a v-if="d.installed && d.service_url" :href="d.service_url" target="_blank" rel="noopener"
+                class="px-2.5 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-300 font-medium">
+                {{ $t('↗ 開啟') }}
+              </a>
+              <button v-if="!d.installed" type="button" @click="installDocker(d)" :disabled="busy"
+                class="px-3 py-1 rounded-lg rm-btn-primary font-semibold">
+                {{ busy ? $t('部署中...') : $t('+ 一鍵安裝') }}
+              </button>
+              <button v-else type="button" @click="uninstallDocker(d)" :disabled="busy"
+                class="px-2.5 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/40 text-rose-300 font-medium">
+                {{ $t('🗑️ 卸載容器') }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- 可一鍵重新安裝之官方目錄 -->
     <div v-if="(registry.available_catalog || []).length" class="rm-card p-5 space-y-3">
       <h4 class="text-sm font-bold rm-text">{{ $t('📦 可重新安裝之官方插件 ({n} 項)', { n: registry.available_catalog.length }) }}</h4>
@@ -337,6 +379,36 @@ async function resetDefaults() {
     const res = await apiFetch('/api/plugins/reset-defaults', { method: 'POST' })
     if (res.registry) registry.value = res.registry
     emit('toast', t('已還原所有官方預設插件'))
+    emit('refresh')
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function installDocker(d) {
+  if (!confirm(t('確定於「{node}」一鍵安裝容器插件「{name}」？（將自動檢查可用記憶體並開通區網埠口 :{port}）', { node: d.target_node_name, name: td(d.name), port: d.host_port }))) return
+  busy.value = true
+  try {
+    const res = await apiFetch(`/api/plugins/docker-install/${d.id}`, { method: 'POST', body: { node_id: d.target_node } })
+    if (res.registry) registry.value = { ...res.registry, docker_catalog: res.docker_catalog || [] }
+    emit('toast', t('已成功部署容器插件：{name}', { name: td(d.name) }))
+    emit('refresh')
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function uninstallDocker(d) {
+  if (!confirm(t('確定卸載容器插件「{name}」？（將移除容器但預設保留您的資料夾檔案）', { name: td(d.name) }))) return
+  busy.value = true
+  try {
+    const res = await apiFetch(`/api/plugins/docker-uninstall/${d.id}?node_id=${encodeURIComponent(d.target_node)}&purge_data=false`, { method: 'DELETE' })
+    if (res.registry) registry.value = { ...res.registry, docker_catalog: res.docker_catalog || [] }
+    emit('toast', t('已卸載容器插件：{name}', { name: td(d.name) }))
     emit('refresh')
   } catch (e) {
     emit('toast', e.message, 'error')

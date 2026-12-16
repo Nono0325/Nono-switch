@@ -303,6 +303,12 @@
           @toast="showToast"
         />
 
+        <!-- v11.1 原生輕量插件 P1–P4 (語音筆記 / 訂閱保固 / 網頁剪藏 / 網路診斷) -->
+        <PluginAppsView v-else-if="['voice_notes', 'subscriptions', 'web_clipper', 'net_diag'].includes(currentTab)"
+          :app-mode="currentTab"
+          @toast="showToast"
+        />
+
         <!-- 使用者自訂插件工作台 -->
         <div v-else-if="activeCustomPlugin" class="rm-card p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -419,6 +425,10 @@ const TAB_LOADERS = {
   ha: () => import('./views/IntegrationsView.vue'),
   settings: () => import('./views/SettingsOtaView.vue'),
   tft: () => import('./components/V5OperationsSuiteCard.vue'),
+  voice_notes: () => import('./views/PluginAppsView.vue'),
+  subscriptions: () => import('./views/PluginAppsView.vue'),
+  web_clipper: () => import('./views/PluginAppsView.vue'),
+  net_diag: () => import('./views/PluginAppsView.vue'),
   openwebui: () => import('./views/EmbeddedWorkspaceView.vue'),
   openclaw: () => import('./views/EmbeddedWorkspaceView.vue')
 }
@@ -444,6 +454,7 @@ const CourseHubView = defineAsyncComponent(TAB_LOADERS.courses)
 const IntegrationsView = defineAsyncComponent(TAB_LOADERS.nas)
 const SettingsOtaView = defineAsyncComponent(TAB_LOADERS.settings)
 const V5OperationsSuiteCard = defineAsyncComponent(TAB_LOADERS.tft)
+const PluginAppsView = defineAsyncComponent(TAB_LOADERS.voice_notes)
 const EmbeddedWorkspaceView = defineAsyncComponent(TAB_LOADERS.openwebui)
 
 const { t, td } = useI18n()
@@ -603,6 +614,8 @@ const navGroups = computed(() => {
       label: t('AI 與學習'),
       items: [
         { id: 'courses', icon: '🎓', label: t('課程講義秒查') },
+        { id: 'voice_notes', icon: '🎙️', label: t('語音轉文字 AI 筆記') },
+        { id: 'web_clipper', icon: '🔖', label: t('AI 網頁剪藏庫') },
         { id: 'openwebui', icon: '💬', label: t('Open WebUI 對話') },
         { id: 'openclaw', icon: '🤖', label: t('OpenClaw 代理') },
         { id: 'ai', icon: '🔥', label: t('模型雷達與算力池'), dot: cqBusy ? 'bg-blue-500 led-pulse' : '' },
@@ -624,6 +637,7 @@ const navGroups = computed(() => {
       label: t('網路與能源'),
       items: [
         { id: 'netsec', icon: '🛡️', label: t('網安、AdGuard 與蜜罐') },
+        { id: 'net_diag', icon: '📡', label: t('網路診斷工具箱') },
         { id: 'energy', icon: '⚡', label: t('電費月報與溫控'), badge: alertCnt > 0 ? String(alertCnt) : '', dot: alertCnt > 0 ? 'bg-amber-500' : '' },
         { id: 'ha', icon: '🏡', label: t('智慧家庭 HA') }
       ]
@@ -634,6 +648,7 @@ const navGroups = computed(() => {
       label: t('金融與資訊'),
       items: [
         { id: 'quant', icon: '📈', label: t('OKX 量化模擬'), dot: ksActive ? 'bg-rose-500 led-pulse' : 'bg-emerald-500' },
+        { id: 'subscriptions', icon: '📦', label: t('訂閱與保固管家') },
         { id: 'news', icon: '📰', label: t('每日國際新聞') },
         { id: 'github_trending', icon: '🐙', label: t('GitHub 熱門專案') }
       ]

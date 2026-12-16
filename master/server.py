@@ -35,6 +35,7 @@ from routers.v80_router import create_v80_router
 from routers.github_trending_router import create_github_trending_router
 from routers.ai_watchdog_router import create_ai_watchdog_router
 from routers.plugin_router import create_plugin_router
+from routers.plugin_apps_router import create_plugin_apps_router
 from core.licensing import LicenseManager
 from core.runtime_config import get_cors_origins
 from core.ssh_security import list_pinned_hosts, reset_host_fingerprint
@@ -343,6 +344,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     # 掛載模組化領域路由 (v3 Ops / Embed Proxy / Quant / Dev Studio / Firewall & News / System Admin & RBAC)
     app.include_router(create_v3_ops_router(listener, _extract_client_ip))
     app.include_router(create_plugin_router(listener))
+    app.include_router(create_plugin_apps_router(listener))
     app.include_router(create_embed_proxy_router(listener))
     app.include_router(create_quant_router(listener))
     app.include_router(create_devstudio_router(listener))
