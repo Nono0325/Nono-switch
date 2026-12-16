@@ -1,4 +1,5 @@
 import asyncio
+import sys
 import httpx
 import psutil
 import time
@@ -11,6 +12,16 @@ from services.discovery import DeviceRegistry
 from services.pihole_service import PiHoleService
 from services.tailscale_service import TailscaleService
 from services.homeassistant_service import HomeAssistantService
+
+# Fast-path httpcore async backend detection: Rack Master runs purely on asyncio/uvicorn.
+# Without sniffio installed, httpcore calls `import sniffio` -> ImportError on every new
+# connection/lock, triggering hundreds of importlib.find_spec / posix.stat() SD-card scans per second.
+try:
+    if "trio" not in sys.modules:
+        import httpcore._synchronization as _hc_sync
+        _hc_sync.current_async_library = lambda: "asyncio"
+except Exception:
+    pass
 
 
 class MetricsCollector:
@@ -28,13 +39,14 @@ class MetricsCollector:
         self._master_last_tx = 0
         self._master_net_history = collections.deque([25.0, 32.0, 48.5, 38.0, 65.2, 52.0, 40.0, 45.0], maxlen=15)
 
-        # 動態節點網路波動緩存 + 持久 HTTP 連線池 + 網通裝置 6 秒快取
+        # 動態節點網路波動緩存 + 持久 HTTP 連線池 + 網通裝置 6 秒快取 + 儲存空間 10 秒快取
         self._node_net_trackers = {}
         self._http_client: Optional[httpx.AsyncClient] = None
         self._sw_cache = None
         self._sw_cache_ts = 0.0
         self._rt_cache = None
         self._rt_cache_ts = 0.0
+        self._storage_cache = {}
 
     def _get_http_client(self) -> httpx.AsyncClient:
         if self._http_client is None or self._http_client.is_closed:
@@ -295,12 +307,20 @@ class MetricsCollector:
                 result["online"] = True
 
                 if "pcie_nas" in result.get("capabilities", []):
-                    try:
-                        storage_resp = await client.get(f"http://{ip}:{port}/api/nas/storage", timeout=2.0)
-                        if storage_resp.status_code == 200:
-                            result["storage"] = storage_resp.json()
-                    except Exception:
-                        pass
+                    now_s = time.time()
+                    cached_st = self._storage_cache.get(dev_id)
+                    if cached_st is not None and (now_s - cached_st[0]) < 10.0:
+                        result["storage"] = cached_st[1]
+                    else:
+                        try:
+                            storage_resp = await client.get(f"http://{ip}:{port}/api/nas/storage", timeout=2.0)
+                            if storage_resp.status_code == 200:
+                                st_json = storage_resp.json()
+                                self._storage_cache[dev_id] = (now_s, st_json)
+                                result["storage"] = st_json
+                        except Exception:
+                            if cached_st is not None:
+                                result["storage"] = cached_st[1]
 
                 caps = result.get("capabilities", [])
                 result["category"] = dev.get("category") or self.assign_category(caps, result.get("type", ""))

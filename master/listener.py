@@ -181,9 +181,25 @@ class RackListener:
         self._tasks = []
         self._last_db_prune_ts = 0.0
         self._latest_snapshot: Dict[str, Any] = {}
+        self._license_cache_key: Optional[str] = "__unset__"
+        self._license_cache_val: Optional[Dict[str, Any]] = None
+        self._license_cache_ts: float = 0.0
+        self._port_labels_cache: Dict[str, Dict[str, str]] = {}
 
     def get_license_status(self) -> Dict[str, Any]:
-        return LicenseManager.get_status(self.db.get_meta("license_key"))
+        raw_key = self.db.get_meta("license_key")
+        now = time.time()
+        if (
+            self._license_cache_val is not None
+            and raw_key == self._license_cache_key
+            and (now - self._license_cache_ts) < 30.0
+        ):
+            return self._license_cache_val
+        status = LicenseManager.get_status(raw_key)
+        self._license_cache_key = raw_key
+        self._license_cache_val = status
+        self._license_cache_ts = now
+        return status
 
     def _persist_night_mode_to_db(self, cfg: dict):
         nm = (cfg or {}).get("night_mode", {})
@@ -384,15 +400,22 @@ class RackListener:
         return snapshot
 
     def get_switch_port_labels(self, device_id: str) -> Dict[str, str]:
+        cached = self._port_labels_cache.get(device_id)
+        if cached is not None:
+            return dict(cached)
         raw = self.db.get_meta(f"switch_port_labels:{device_id}")
         if not raw:
+            self._port_labels_cache[device_id] = {}
             return {}
         try:
             obj = json.loads(raw)
             if isinstance(obj, dict):
-                return {str(k): str(v).strip() for k, v in obj.items() if str(v).strip()}
+                parsed = {str(k): str(v).strip() for k, v in obj.items() if str(v).strip()}
+                self._port_labels_cache[device_id] = parsed
+                return dict(parsed)
         except Exception:
             pass
+        self._port_labels_cache[device_id] = {}
         return {}
 
     def set_switch_port_labels(
@@ -413,6 +436,7 @@ class RackListener:
             else:
                 cur.pop(pk, None)
         self.db.set_meta(f"switch_port_labels:{device_id}", json.dumps(cur, ensure_ascii=False))
+        self._port_labels_cache[device_id] = dict(cur)
         # 即時更新快取快照，無須等待下一輪輪詢
         snap = self._latest_snapshot
         if isinstance(snap, dict):

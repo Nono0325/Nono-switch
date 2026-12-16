@@ -22,6 +22,8 @@ class DatabaseManager:
         self.security = security or SecurityManager(self.data_dir)
         self._lock = threading.RLock()
         self._tv_cache: Dict[str, int] = {}
+        self._meta_cache: Dict[str, Optional[str]] = {}
+        self._racks_cache: Optional[List[Dict[str, Any]]] = None
         self._shared_conn: Optional[sqlite3.Connection] = None
         self._init_schema()
 
@@ -529,18 +531,26 @@ class DatabaseManager:
     # System Meta Helpers
     # ------------------------------------------------------------------
     def get_meta(self, key: str, default: Optional[str] = None) -> Optional[str]:
-        with self._lock, self._connect() as conn:
-            row = conn.execute("SELECT value FROM system_meta WHERE key = ?", (key,)).fetchone()
-            return row["value"] if row else default
+        with self._lock:
+            if key in self._meta_cache:
+                val = self._meta_cache[key]
+                return val if val is not None else default
+            with self._connect() as conn:
+                row = conn.execute("SELECT value FROM system_meta WHERE key = ?", (key,)).fetchone()
+                val = row["value"] if row else None
+                self._meta_cache[key] = val
+                return val if val is not None else default
 
     def set_meta(self, key: str, value: Any):
+        str_val = str(value)
         with self._lock, self._connect() as conn:
             conn.execute(
                 """INSERT INTO system_meta (key, value, updated_at)
                    VALUES (?, ?, ?)
                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at""",
-                (key, str(value), time.time()),
+                (key, str_val, time.time()),
             )
+            self._meta_cache[key] = str_val
 
     def is_setup_completed(self) -> bool:
         return self.get_meta("setup_completed", "false") == "true"
@@ -694,9 +704,13 @@ class DatabaseManager:
     # Racks (Multi-Rack Support)
     # ------------------------------------------------------------------
     def list_racks(self) -> List[Dict[str, Any]]:
-        with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT * FROM racks ORDER BY sort_order, created_at").fetchall()
-            return [dict(r) for r in rows]
+        with self._lock:
+            if self._racks_cache is not None:
+                return [dict(r) for r in self._racks_cache]
+            with self._connect() as conn:
+                rows = conn.execute("SELECT * FROM racks ORDER BY sort_order, created_at").fetchall()
+                self._racks_cache = [dict(r) for r in rows]
+                return [dict(r) for r in self._racks_cache]
 
     def upsert_rack(self, rack_id: str, name: str, location: str = "", sort_order: int = 0):
         with self._lock, self._connect() as conn:
@@ -706,6 +720,7 @@ class DatabaseManager:
                    ON CONFLICT(id) DO UPDATE SET name = excluded.name, location = excluded.location, sort_order = excluded.sort_order""",
                 (rack_id, name, location, sort_order, time.time()),
             )
+            self._racks_cache = None
 
     def delete_rack(self, rack_id: str):
         if rack_id == "default":
@@ -713,6 +728,7 @@ class DatabaseManager:
         with self._lock, self._connect() as conn:
             conn.execute("UPDATE devices SET rack_id = 'default' WHERE rack_id = ?", (rack_id,))
             conn.execute("DELETE FROM racks WHERE id = ?", (rack_id,))
+            self._racks_cache = None
 
     # ------------------------------------------------------------------
     # Devices (Encrypted Credentials Vault)
