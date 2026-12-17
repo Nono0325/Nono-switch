@@ -82,10 +82,117 @@ class DatabaseManager:
                 pass
             try:
                 conn.execute("PRAGMA optimize;")
-                conn.execute("PRAGMA wal_checkpoint(PASSIVE);")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
             except Exception:
                 pass
         return removed
+
+    def downsample_telemetry(self, raw_keep_hours: int = 24, hourly_keep_days: int = 90) -> Dict[str, Any]:
+        """v12.0 B2: 將超過 24 小時之高頻 1 分鐘監控與 Uptime 紀錄降採樣彙總至每小時表，大幅縮減 SQLite 寫入與體積"""
+        now = time.time()
+        raw_cutoff = now - max(1, int(raw_keep_hours)) * 3600.0
+        hourly_cutoff = now - max(7, int(hourly_keep_days)) * 86400.0
+        stats: Dict[str, Any] = {
+            "metrics_rolled_hours": 0,
+            "metrics_raw_pruned": 0,
+            "uptime_rolled_hours": 0,
+            "uptime_raw_pruned": 0,
+            "hourly_expired_pruned": 0,
+        }
+        with self._lock, self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS node_metrics_hourly (
+                    device_id TEXT NOT NULL,
+                    hour_bucket INTEGER NOT NULL,
+                    samples INTEGER DEFAULT 0,
+                    cpu_avg REAL DEFAULT 0,
+                    cpu_max REAL DEFAULT 0,
+                    gpu_avg REAL DEFAULT 0,
+                    mem_avg REAL DEFAULT 0,
+                    temp_avg REAL DEFAULT 0,
+                    temp_max REAL DEFAULT 0,
+                    power_avg REAL DEFAULT 0,
+                    PRIMARY KEY (device_id, hour_bucket)
+                );
+                CREATE TABLE IF NOT EXISTS service_uptime_hourly (
+                    service_id TEXT NOT NULL,
+                    hour_bucket INTEGER NOT NULL,
+                    checks INTEGER DEFAULT 0,
+                    up_count INTEGER DEFAULT 0,
+                    latency_avg_ms REAL DEFAULT 0,
+                    latency_max_ms REAL DEFAULT 0,
+                    PRIMARY KEY (service_id, hour_bucket)
+                );
+                """
+            )
+            try:
+                cur_m = conn.execute(
+                    """INSERT INTO node_metrics_hourly
+                       (device_id, hour_bucket, samples, cpu_avg, cpu_max, gpu_avg, mem_avg, temp_avg, temp_max, power_avg)
+                       SELECT device_id,
+                              CAST(ts / 3600 AS INTEGER) * 3600 AS hb,
+                              COUNT(*),
+                              ROUND(AVG(cpu_pct), 2),
+                              ROUND(MAX(cpu_pct), 2),
+                              ROUND(AVG(gpu_pct), 2),
+                              ROUND(AVG(mem_pct), 2),
+                              ROUND(AVG(temp_c), 2),
+                              ROUND(MAX(temp_c), 2),
+                              ROUND(AVG(power_w), 2)
+                       FROM node_metrics_ts
+                       WHERE ts < ?
+                       GROUP BY device_id, hb
+                       ON CONFLICT(device_id, hour_bucket) DO UPDATE SET
+                         samples=excluded.samples,
+                         cpu_avg=excluded.cpu_avg,
+                         cpu_max=excluded.cpu_max,
+                         gpu_avg=excluded.gpu_avg,
+                         mem_avg=excluded.mem_avg,
+                         temp_avg=excluded.temp_avg,
+                         temp_max=excluded.temp_max,
+                         power_avg=excluded.power_avg""",
+                    (raw_cutoff,),
+                )
+                stats["metrics_rolled_hours"] = cur_m.rowcount
+                stats["metrics_raw_pruned"] = conn.execute("DELETE FROM node_metrics_ts WHERE ts < ?", (raw_cutoff,)).rowcount
+            except Exception as e:
+                stats["metrics_error"] = str(e)
+
+            try:
+                cur_u = conn.execute(
+                    """INSERT INTO service_uptime_hourly
+                       (service_id, hour_bucket, checks, up_count, latency_avg_ms, latency_max_ms)
+                       SELECT service_id,
+                              CAST(ts / 3600 AS INTEGER) * 3600 AS hb,
+                              COUNT(*),
+                              SUM(CASE WHEN up != 0 THEN 1 ELSE 0 END),
+                              ROUND(AVG(latency_ms), 2),
+                              ROUND(MAX(latency_ms), 2)
+                       FROM service_uptime_checks
+                       WHERE ts < ?
+                       GROUP BY service_id, hb
+                       ON CONFLICT(service_id, hour_bucket) DO UPDATE SET
+                         checks=excluded.checks,
+                         up_count=excluded.up_count,
+                         latency_avg_ms=excluded.latency_avg_ms,
+                         latency_max_ms=excluded.latency_max_ms""",
+                    (raw_cutoff,),
+                )
+                stats["uptime_rolled_hours"] = cur_u.rowcount
+                stats["uptime_raw_pruned"] = conn.execute("DELETE FROM service_uptime_checks WHERE ts < ?", (raw_cutoff,)).rowcount
+            except Exception as e:
+                stats["uptime_error"] = str(e)
+
+            try:
+                p1 = conn.execute("DELETE FROM node_metrics_hourly WHERE hour_bucket < ?", (int(hourly_cutoff),)).rowcount
+                p2 = conn.execute("DELETE FROM service_uptime_hourly WHERE hour_bucket < ?", (int(hourly_cutoff),)).rowcount
+                stats["hourly_expired_pruned"] = p1 + p2
+                conn.execute("PRAGMA optimize;")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            except Exception:
+                pass
+        return stats
 
     def _init_schema(self):
         with self._lock, self._connect() as conn:

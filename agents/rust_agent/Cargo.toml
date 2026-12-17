@@ -1,0 +1,12 @@
+[package]
+name = "rack-agent-rs"
+version = "0.1.0"
+edition = "2021"
+description = "Rack Master v12.0 Ultra-Lightweight Zero-Dependency Rust Edge Agent (Fail-Closed Auth, ~3MB RSS)"
+license = "MIT"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

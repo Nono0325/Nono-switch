@@ -39,6 +39,7 @@ from services.failover_sync_service import FailoverSyncService
 from services.plugin_manager import PluginManager
 from services.plugin_apps_service import PluginAppsService
 from services.cs_grad_service import CSGradAdmissionService
+from services.v12_ops_service import V12OpsService
 from services.compute_queue import XavierComputeQueue
 from services.workload_tracker import ClusterWorkloadTracker
 from services.telemetry_history import TelemetryHistoryService
@@ -178,6 +179,14 @@ class RackListener:
             local_models=self.local_models,
             alert_service=self.alerts,
             data_dir=self.db.data_dir,
+        )
+        self.v12_ops = V12OpsService(
+            self.db,
+            repo_root=REPO_ROOT,
+            backup_service=self.backup,
+            failover_service=self.failover_sync,
+            tailscale_service=self.tailscale,
+            alert_service=self.alerts,
         )
         self.workloads.nas_portal = self.nas_portal
         self.workloads.ai_watchdog = self.ai_watchdog
@@ -351,9 +360,14 @@ class RackListener:
                 if (time.time() - self._last_db_prune_ts) > 21600.0:
                     self._last_db_prune_ts = time.time()
                     try:
+                        self.db.downsample_telemetry(raw_keep_hours=24, hourly_keep_days=90)
                         self.db.prune_and_optimize()
                     except Exception as pe:
-                        logger.debug(f"DB 定期清理略過: {pe}")
+                        logger.debug(f"DB 定期降採樣與清理略過: {pe}")
+                    try:
+                        self.v12_ops.maybe_run_weekly_drill()
+                    except Exception as de:
+                        logger.debug(f"每週災難備份演練略過: {de}")
                 try:
                     self.v80_infra.evaluate_thermal_guard(snapshot)
                 except Exception as te:

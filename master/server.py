@@ -37,6 +37,7 @@ from routers.ai_watchdog_router import create_ai_watchdog_router
 from routers.plugin_router import create_plugin_router
 from routers.plugin_apps_router import create_plugin_apps_router
 from routers.cs_grad_router import create_cs_grad_router
+from routers.v12_ops_router import create_v12_ops_router
 from core.licensing import LicenseManager
 from core.runtime_config import get_cors_origins
 from core.ssh_security import list_pinned_hosts, reset_host_fingerprint
@@ -186,24 +187,35 @@ def _check_rbac_permission(role: str, method: str, path: str) -> Optional[str]:
     if r == "operator":
         if m in ("GET", "HEAD", "OPTIONS"):
             return None
-        admin_only_write_prefixes = (
-            "/api/firewall/",
-            "/api/settings/",
-            "/api/backups/",
-            "/api/license/",
-            "/api/racks",
-            "/api/pairing/",
-            "/api/ota/upgrade",
-            "/api/ota/policy",
-            "/api/security/",
-            "/api/plugins",
-            "/api/system/update",
-            "/api/alerts/channels",
-            "/api/alerts/rules",
+        # v12.0 最小權限白名單：operator 僅允許日常維運、AI/算力、書審/筆記與個人驗證操作；
+        # 所有系統核心設定、使用者/NAS帳號、磁碟掛載、Docker、防火牆、Restic/Failover、OTA 與插件皆強制僅限 admin
+        operator_allowed_write_prefixes = (
+            "/api/auth/logout",
+            "/api/auth/change-password",
+            "/api/auth/2fa/",
+            "/api/legal/accept",
+            "/api/control/",
+            "/api/night-mode/",
+            "/api/ha/",
+            "/api/ai/generate",
+            "/api/ai/chat",
+            "/api/compute-pool/",
+            "/api/news/",
+            "/api/github-trending/",
+            "/api/courses/",
+            "/api/cs-grad/",
+            "/api/plugin-apps/voice-notes",
+            "/api/plugin-apps/subscriptions",
+            "/api/plugin-apps/web-clipper",
+            "/api/creative/",
+            "/api/quant/",
+            "/api/research/",
+            "/api/tft/",
+            "/embed/",
         )
-        if any(path == p or path.startswith(p) for p in admin_only_write_prefixes):
-            return "操作員 (operator) 權限不足，此系統安全或配置操作需管理員 (admin) 權限"
-        return None
+        if any(path == p or path.startswith(p) for p in operator_allowed_write_prefixes):
+            return None
+        return "操作員 (operator) 權限不足，此系統安全、基礎設施或帳號配置操作需管理員 (admin) 權限"
 
     return "未知的使用者角色權限"
 
@@ -257,13 +269,18 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 
     app.add_middleware(_SmartGZipMiddleware)
 
-    # v4.1 輕量滑動視窗 API 速率限制器（保護高耗能 AI / 翻譯 / 登入端點免遭濫用）
+    # v12.0 有界滑動視窗 API 速率限制器（防爆破、防高耗能 AI / 掃描濫用，並防止 bucket 記憶體無限膨脹）
     _rate_buckets: dict = defaultdict(deque)
     _RATE_LIMITS = (
         ("/api/ai/generate", 20, 60),
+        ("/api/ai/marketplace/deploy", 6, 60),
         ("/api/news/briefing/generate", 10, 60),
         ("/api/quant/backtest", 30, 60),
         ("/api/auth/login", 25, 60),
+        ("/api/auth/2fa", 20, 60),
+        ("/api/cs-grad/programs/scan", 6, 60),
+        ("/api/cs-grad/ai/", 12, 60),
+        ("/api/plugin-apps/net-diag/", 25, 60),
     )
 
     @app.middleware("http")
@@ -282,12 +299,16 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
                 },
             )
 
-        # v4.1 速率限制保護 (429 Too Many Requests)
+        # v12.0 有界速率限制保護 (429 Too Many Requests)
         if request.method == "POST":
             for prefix, max_req, win_s in _RATE_LIMITS:
                 if path == prefix or path.startswith(prefix):
                     bkey = f"{client_ip}:{prefix}"
                     now_ts = time.time()
+                    if len(_rate_buckets) > 4096:
+                        stale_keys = [k for k, v in _rate_buckets.items() if not v or (now_ts - v[-1]) > 120.0]
+                        for sk in stale_keys:
+                            _rate_buckets.pop(sk, None)
                     dq = _rate_buckets[bkey]
                     while dq and (now_ts - dq[0]) > win_s:
                         dq.popleft()
@@ -347,6 +368,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     app.include_router(create_plugin_router(listener))
     app.include_router(create_plugin_apps_router(listener))
     app.include_router(create_cs_grad_router(listener))
+    app.include_router(create_v12_ops_router(listener))
     app.include_router(create_embed_proxy_router(listener))
     app.include_router(create_quant_router(listener))
     app.include_router(create_devstudio_router(listener))

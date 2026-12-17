@@ -13,10 +13,16 @@ COPY master /app/master
 COPY agents /app/agents
 COPY packaging /app/packaging
 
-RUN rm -f /app/master/config.yaml && cp /app/master/config.example.yaml /app/master/config.yaml
+RUN rm -f /app/master/config.yaml && cp /app/master/config.example.yaml /app/master/config.yaml \
+    && useradd -m -u 1000 -s /usr/sbin/nologin rackmaster \
+    && mkdir -p /app/master/data \
+    && chown -R rackmaster:rackmaster /app \
+    && chmod 700 /app/master/data
+
+USER rackmaster
 
 VOLUME ["/app/master/data"]
-EXPOSE 8080 9102/udp
+EXPOSE 8080 8090 9102/udp
 
 WORKDIR /app/master
 CMD ["python", "main.py"]

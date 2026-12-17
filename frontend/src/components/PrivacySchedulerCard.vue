@@ -241,7 +241,7 @@ const policy = ref({
   epsilon_l1: 1.5,
   epsilon_l2: 1.5,
 })
-const testPrompt = ref(t('請分析 192.168.50.105 機櫃異常，管理員 Nono 密碼 password=50915133，模擬帳戶餘額 9982 USDT，並設計最佳化架構策略。'))
+const testPrompt = ref(t('請分析 192.0.2.10 機櫃異常，管理員 demo_admin 密碼 password=demo_pass_1234，模擬帳戶餘額 9982 USDT，並設計最佳化架構策略。'))
 const testDeadline = ref(10)
 const preview = ref(null)
 const bench = ref(null)

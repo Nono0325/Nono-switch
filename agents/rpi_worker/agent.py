@@ -36,7 +36,7 @@ try:
 except Exception:
     _storage_ops = None
 
-AGENT_VERSION = "2.2.0"
+AGENT_VERSION = "2.3.0"
 
 
 def _file_sha256_short(path):
@@ -110,17 +110,25 @@ def _load_agent_token():
     return ""
 
 _PAIRED_AGENT_TOKEN = _load_agent_token()
+AGENT_FAIL_CLOSED = os.environ.get("RACK_AGENT_FAIL_CLOSED", "1").strip().lower() not in ("0", "false", "no")
+BOOTSTRAP_PIN = os.environ.get("RACK_BOOTSTRAP_PIN", "").strip()
+MASTER_ALLOW_IPS = {x.strip() for x in os.environ.get("RACK_MASTER_ALLOW_IP", "").split(",") if x.strip()}
 
 def verify_agent_token(provided_token):
     if not _PAIRED_AGENT_TOKEN:
-        return True
+        return not AGENT_FAIL_CLOSED
     if not provided_token:
         return False
     return hmac.compare_digest(str(provided_token).strip(), _PAIRED_AGENT_TOKEN)
 
-def bind_agent_token(new_token, current_header_token=""):
+def bind_agent_token(new_token, current_header_token="", client_ip=""):
     global _PAIRED_AGENT_TOKEN
-    if _PAIRED_AGENT_TOKEN and not verify_agent_token(current_header_token):
+    if MASTER_ALLOW_IPS and client_ip and client_ip not in MASTER_ALLOW_IPS and client_ip not in ("127.0.0.1", "::1"):
+        return False
+    if _PAIRED_AGENT_TOKEN:
+        if not verify_agent_token(current_header_token):
+            return False
+    elif BOOTSTRAP_PIN and not hmac.compare_digest(str(current_header_token or "").strip(), BOOTSTRAP_PIN):
         return False
     if not new_token or len(str(new_token).strip()) < 8:
         return False

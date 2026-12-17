@@ -90,11 +90,23 @@ def check_static_security_gate() -> Tuple[bool, Dict[str, Any]]:
         for u in cdn_hits:
             violations.append(f"External CDN URL in master/static/index.html: {u}")
 
-    # 2d. Critical runtime dependency check in master/requirements.txt
+    # 2d. Frontend source & built bundle zero leaked personal credentials
+    frontend_src = ROOT_DIR / "frontend" / "src"
+    if frontend_src.exists():
+        for fp in frontend_src.rglob("*"):
+            if fp.suffix not in (".vue", ".js", ".ts") or "node_modules" in fp.parts:
+                continue
+            ftxt = fp.read_text(encoding="utf-8", errors="ignore")
+            for bad_secret in ("password=50915133", "#token=50915133", "50915133"):
+                if bad_secret in ftxt:
+                    violations.append(f"Leaked personal credential in frontend source: {fp.relative_to(ROOT_DIR)}")
+                    break
+
+    # 2e. Critical runtime dependency check in master/requirements.txt
     req_file = MASTER_DIR / "requirements.txt"
     if req_file.exists():
         req_txt = req_file.read_text(encoding="utf-8", errors="ignore").lower()
-        for must_dep in ("fastapi", "uvicorn", "httpx", "cryptography", "python-multipart"):
+        for must_dep in ("fastapi", "uvicorn", "httpx", "cryptography", "python-multipart", "pypdf"):
             if must_dep not in req_txt:
                 violations.append(f"Missing critical dependency in master/requirements.txt: {must_dep}")
 

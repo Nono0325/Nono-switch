@@ -84,9 +84,9 @@ const cacheBust = ref(Date.now())
 const appMeta = computed(() => {
   const cfg = props.embedConfig || {}
   if (props.appId === 'openclaw') {
-    return cfg.openclaw || { host: '192.168.50.229:18789', direct_url: 'http://192.168.50.229:18789/', proxy_url: '/embed/openclaw/#token=50915133', prefer_proxy: true }
+    return cfg.openclaw || { host: '', direct_url: '', proxy_url: '/embed/openclaw/', prefer_proxy: true }
   }
-  return cfg.openwebui || { host: '192.168.50.229:3000', direct_url: 'http://192.168.50.229:3000/', proxy_url: '/embed/openwebui/', prefer_proxy: false }
+  return cfg.openwebui || { host: '', direct_url: '', proxy_url: '/embed/openwebui/', prefer_proxy: false }
 })
 
 const useProxy = computed(() => {
@@ -98,7 +98,7 @@ const useProxy = computed(() => {
 
 const frameSrc = computed(() => {
   if (!useProxy.value) return appMeta.value.direct_url
-  const raw = appMeta.value.proxy_url || (props.appId === 'openclaw' ? '/embed/openclaw/#token=50915133' : '/embed/openwebui/')
+  const raw = appMeta.value.proxy_url || (props.appId === 'openclaw' ? '/embed/openclaw/' : '/embed/openwebui/')
   const [basePart, hashPart] = raw.split('#')
   const sep = basePart.includes('?') ? '&' : '?'
   return `${basePart}${sep}_rm_v=${cacheBust.value}${hashPart ? '#' + hashPart : ''}`

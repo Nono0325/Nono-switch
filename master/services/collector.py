@@ -289,8 +289,10 @@ class MetricsCollector:
         result = {k: v for k, v in dev.items() if k not in ("metrics", "ssh_pass", "agent_token")}
         result["has_gpio_relay"] = (dev_id in self.gpio_pins) or (dev.get("gpio_pin") is not None)
 
+        req_headers = {"X-Rack-Agent-Token": dev["agent_token"]} if dev.get("agent_token") else {}
+
         try:
-            resp = await client.get(url, timeout=3.5)
+            resp = await client.get(url, headers=req_headers, timeout=3.5)
             if resp.status_code == 200:
                 data = resp.json()
                 preserved_name = dev.get("name")
@@ -313,7 +315,7 @@ class MetricsCollector:
                         result["storage"] = cached_st[1]
                     else:
                         try:
-                            storage_resp = await client.get(f"http://{ip}:{port}/api/nas/storage", timeout=2.0)
+                            storage_resp = await client.get(f"http://{ip}:{port}/api/nas/storage", headers=req_headers, timeout=2.0)
                             if storage_resp.status_code == 200:
                                 st_json = storage_resp.json()
                                 self._storage_cache[dev_id] = (now_s, st_json)

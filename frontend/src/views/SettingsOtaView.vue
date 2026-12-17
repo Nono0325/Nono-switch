@@ -21,6 +21,7 @@
     <!-- 分頁 1：安全與權限 (資安加固 + 2FA/稽核 + RBAC + 修改密碼) -->
     <template v-if="sysTab === 'security'">
       <SecurityHardeningCard @toast="(m, tp) => $emit('toast', m, tp)" />
+      <V12OpsHardeningCard @toast="(m, tp) => $emit('toast', m, tp)" />
 
       <SecurityAudit2FACard @toast="(m, tp) => $emit('toast', m, tp)" />
 
@@ -304,6 +305,7 @@ import SystemLogsCard from '../components/SystemLogsCard.vue'
 import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
 import PluginManagerCard from '../components/PluginManagerCard.vue'
 import SecurityHardeningCard from '../components/SecurityHardeningCard.vue'
+import V12OpsHardeningCard from '../components/V12OpsHardeningCard.vue'
 
 const { t, locale, locales, setLocale } = useI18n()
 const sysTab = ref('ops')
