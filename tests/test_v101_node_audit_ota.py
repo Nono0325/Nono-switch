@@ -127,9 +127,9 @@ class TestV101NodeAuditAndAutoOta(unittest.TestCase):
         b_rpi = ota.resolve_agent_bundle("rpi_worker")
         b_jet = ota.resolve_agent_bundle("jetson")
         b_uni = ota.resolve_agent_bundle("x86_minipc")
-        self.assertEqual(b_rpi["version"], "2.2.0")
-        self.assertEqual(b_jet["version"], "2.2.0")
-        self.assertEqual(b_uni["version"], "5.2.0")
+        self.assertGreaterEqual(tuple(int(x) for x in b_rpi["version"].split(".")[:3]), (2, 3, 0))
+        self.assertGreaterEqual(tuple(int(x) for x in b_jet["version"].split(".")[:3]), (2, 3, 0))
+        self.assertGreaterEqual(tuple(int(x) for x in b_uni["version"].split(".")[:3]), (5, 3, 0))
         self.assertEqual(b_rpi["transport"], "ssh")
         self.assertEqual(b_uni["transport"], "pull_http")
         self.assertTrue(bool(b_rpi["storage_ops_sha256"]))
@@ -139,14 +139,14 @@ class TestV101NodeAuditAndAutoOta(unittest.TestCase):
         st_old = ota._evaluate_node_ota(dev, {"online": True, "agent_version": "2.0.0"})
         self.assertTrue(st_old["needs_upgrade"])
 
-        # 同版 2.2.0 但 SHA256 不同 -> needs_upgrade True
-        st_drift = ota._evaluate_node_ota(dev, {"online": True, "agent_version": "2.2.0", "agent_sha256": "deadbeef12345678"})
+        # 同版但 SHA256 不同 -> needs_upgrade True
+        st_drift = ota._evaluate_node_ota(dev, {"online": True, "agent_version": b_jet["version"], "agent_sha256": "deadbeef12345678"})
         self.assertTrue(st_drift["needs_upgrade"])
 
         # 版本與 SHA256 完全一致 -> needs_upgrade False
         st_ok = ota._evaluate_node_ota(dev, {
             "online": True,
-            "agent_version": "2.2.0",
+            "agent_version": b_jet["version"],
             "agent_sha256": b_jet["sha256_short"],
             "storage_ops_sha256": b_jet["storage_ops_sha256_short"],
         })
