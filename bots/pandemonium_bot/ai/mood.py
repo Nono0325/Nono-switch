@@ -1,6 +1,7 @@
 """Visual-novel style emotion & portrait selector for Femme Soule replies."""
 
 import os
+import random
 import re
 from typing import Dict, List, Optional, Tuple
 
@@ -65,18 +66,46 @@ def classify_mood(reply_text: str, tipsiness: float = 20.0, explicit_mood: Optio
     return "smug"
 
 
-def resolve_mood_image_path(assets_dir: str, mood_id: str) -> Optional[str]:
-    """Find best image file for mood_id (checking custom override first, then bundled pack)."""
+ALLOWED_EXTS = (".gif", ".webp", ".png", ".jpg", ".jpeg")
+
+
+def list_mood_image_paths(assets_dir: str, mood_id: str) -> List[str]:
+    """Return all candidate image files for mood_id (custom overrides + bundled variants)."""
     m = mood_id if mood_id in VALID_MOODS else "smug"
     custom_dir = os.path.join(assets_dir, "custom")
+    found: List[str] = []
     for base_dir in (custom_dir, assets_dir):
         if not os.path.isdir(base_dir):
             continue
-        for ext in (".gif", ".webp", ".png", ".jpg", ".jpeg"):
-            p = os.path.join(base_dir, f"{m}{ext}")
-            if os.path.isfile(p):
-                return p
-    # Fallback to smug if specific mood missing
-    if m != "smug":
-        return resolve_mood_image_path(assets_dir, "smug")
-    return None
+        try:
+            entries = sorted(os.listdir(base_dir))
+        except Exception:
+            continue
+        for fn in entries:
+            stem, ext = os.path.splitext(fn)
+            if ext.lower() not in ALLOWED_EXTS:
+                continue
+            if stem == m or stem.startswith(f"{m}_"):
+                full = os.path.join(base_dir, fn)
+                if os.path.isfile(full):
+                    found.append(full)
+    return found
+
+
+def resolve_mood_image_path(
+    assets_dir: str,
+    mood_id: str,
+    exclude_path: Optional[str] = None,
+) -> Optional[str]:
+    """Randomly pick a matching sticker from mood's multi-sticker pool without immediate repeats."""
+    m = mood_id if mood_id in VALID_MOODS else "smug"
+    pool = list_mood_image_paths(assets_dir, m)
+    if not pool and m != "smug":
+        pool = list_mood_image_paths(assets_dir, "smug")
+    if not pool:
+        return None
+    if exclude_path and len(pool) > 1:
+        filtered = [p for p in pool if p != exclude_path]
+        if filtered:
+            pool = filtered
+    return random.choice(pool)

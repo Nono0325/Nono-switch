@@ -65,9 +65,9 @@ def create_femme_bot_router(listener) -> APIRouter:
         return {"items": listener.femme_bot.list_mood_gallery()}
 
     @router.get("/moods/{mood_id}/image")
-    def get_femme_bot_mood_image(mood_id: str):
+    def get_femme_bot_mood_image(mood_id: str, idx: int = Query(0, ge=0, le=50)):
         try:
-            path = listener.femme_bot.get_mood_image_path(mood_id)
+            path = listener.femme_bot.get_mood_image_path(mood_id, idx=idx)
             return FileResponse(path)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))

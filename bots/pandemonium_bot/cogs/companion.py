@@ -49,14 +49,18 @@ class FemmeSouleCompanion(commands.Cog):
         self._tavern_channels = self.db.list_tavern_channels()
         self._settings_path = os.path.join(os.path.dirname(os.path.abspath(self.db.db_path)), "runtime_settings.json")
         self._assets_dir = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(self.db.db_path)), "..", "assets", "moods"))
+        self._last_sent_image: Dict[str, str] = {}
 
-    def _build_mood_file(self, mood_id: str, rt: Dict) -> Optional[discord.File]:
+    def _build_mood_file(self, mood_id: str, rt: Dict, user_id: str = "") -> Optional[discord.File]:
         if not bool(rt.get("send_images", True)):
             return None
-        img_path = resolve_mood_image_path(self._assets_dir, mood_id)
+        prev = self._last_sent_image.get(user_id) if user_id else None
+        img_path = resolve_mood_image_path(self._assets_dir, mood_id, exclude_path=prev)
         if not img_path:
             return None
-        ext = os.path.splitext(img_path)[1].lower() or ".jpg"
+        if user_id:
+            self._last_sent_image[user_id] = img_path
+        ext = os.path.splitext(img_path)[1].lower() or ".gif"
         return discord.File(img_path, filename=f"femme_{mood_id}{ext}")
 
     def _get_rt(self) -> Dict:
@@ -180,7 +184,7 @@ class FemmeSouleCompanion(commands.Cog):
                     on_chunk=_stream_edit,
                 )
             chunks = split_discord_message(reply_text, self.cfg.max_reply_chars)
-            img_file = self._build_mood_file(mood_id, self._get_rt())
+            img_file = self._build_mood_file(mood_id, self._get_rt(), user_id=uid)
             if sent_msg is not None:
                 if img_file is not None:
                     await sent_msg.edit(content=chunks[0], attachments=[img_file])
@@ -233,7 +237,7 @@ class FemmeSouleCompanion(commands.Cog):
                 on_chunk=_stream_slash,
             )
             chunks = split_discord_message(reply_text, self.cfg.max_reply_chars)
-            img_file = self._build_mood_file(mood_id, self._get_rt())
+            img_file = self._build_mood_file(mood_id, self._get_rt(), user_id=uid)
             if img_file is not None:
                 await interaction.edit_original_response(content=chunks[0], attachments=[img_file])
             else:
@@ -288,7 +292,7 @@ class FemmeSouleCompanion(commands.Cog):
             embed.set_footer(
                 text=f"法姆醉意：{prof['tipsiness']:.0f}% ({stage_label}) · 好感度：{prof['affection']} (+5)"
             )
-            img_file = self._build_mood_file(mood_id, self._get_rt())
+            img_file = self._build_mood_file(mood_id, self._get_rt(), user_id=uid)
             if img_file is not None:
                 embed.set_image(url=f"attachment://{img_file.filename}")
                 await interaction.followup.send(embed=embed, file=img_file)
@@ -318,7 +322,7 @@ class FemmeSouleCompanion(commands.Cog):
                 color=0x38BDF8,
             )
             embed.set_footer(text=f"法姆醉意降至：{prof['tipsiness']:.0f}% ({stage_label}) · 好感度：{prof['affection']}")
-            img_file = self._build_mood_file(mood_id, self._get_rt())
+            img_file = self._build_mood_file(mood_id, self._get_rt(), user_id=uid)
             if img_file is not None:
                 embed.set_image(url=f"attachment://{img_file.filename}")
                 await interaction.followup.send(embed=embed, file=img_file)

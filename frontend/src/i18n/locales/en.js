@@ -2319,4 +2319,6 @@ export default {
   '上傳立繪失敗': 'Failed to upload portrait',
   '已還原預設法姆立繪': 'Restored default Femme Soule portrait',
   '還原立繪失敗': 'Failed to reset portrait',
+  '張貼圖': 'stickers',
+  '預覽此情緒的下一張貼圖': 'Preview next sticker in this mood pool',
 }

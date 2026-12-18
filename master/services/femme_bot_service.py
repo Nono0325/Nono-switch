@@ -406,41 +406,62 @@ class FemmeBotService:
         }
 
     # ------------------------------------------------------------------
-    #  情緒立繪圖庫管理 (8 種情緒預覽 / 自訂上傳 / 還原預設)
+    #  情緒立繪圖庫管理 (8 種情緒多貼圖池預覽 / 自訂上傳 / 還原預設)
     # ------------------------------------------------------------------
-    def _find_mood_file(self, mood_id: str):
+    def _list_mood_files(self, mood_id: str) -> List[Dict[str, Any]]:
         if mood_id not in VALID_MOOD_IDS:
             raise ValueError(f"無效的情緒代碼: {mood_id}")
+        items: List[Dict[str, Any]] = []
+        allowed = (".gif", ".webp", ".png", ".jpg", ".jpeg")
         for is_custom, d in ((True, self.custom_assets_dir), (False, self.assets_dir)):
             if not os.path.isdir(d):
                 continue
-            for ext in (".gif", ".webp", ".png", ".jpg", ".jpeg"):
-                p = os.path.join(d, f"{mood_id}{ext}")
-                if os.path.isfile(p):
-                    return p, is_custom
-        return None, False
+            for fn in sorted(os.listdir(d)):
+                stem, ext = os.path.splitext(fn)
+                if ext.lower() not in allowed:
+                    continue
+                if stem == mood_id or stem.startswith(f"{mood_id}_"):
+                    p = os.path.join(d, fn)
+                    if os.path.isfile(p):
+                        items.append({"path": p, "filename": fn, "is_custom": is_custom})
+        return items
 
     def list_mood_gallery(self) -> List[Dict[str, Any]]:
         out = []
         for slot in MOOD_SLOTS:
             mid = slot["id"]
-            p, is_custom = self._find_mood_file(mid)
+            files = self._list_mood_files(mid)
+            first = files[0] if files else None
+            has_custom = any(f["is_custom"] for f in files)
+            variants = [
+                {
+                    "idx": idx,
+                    "filename": f["filename"],
+                    "is_custom": f["is_custom"],
+                    "size_kb": round(os.path.getsize(f["path"]) / 1024.0, 1),
+                    "image_url": f"/api/femme-bot/moods/{mid}/image?idx={idx}&t={int(os.path.getmtime(f['path']))}",
+                }
+                for idx, f in enumerate(files)
+            ]
             out.append({
                 "id": mid,
                 "label": slot["label"],
                 "emoji": slot["emoji"],
-                "available": p is not None,
-                "is_custom": is_custom,
-                "size_kb": round(os.path.getsize(p) / 1024.0, 1) if p else 0.0,
-                "image_url": f"/api/femme-bot/moods/{mid}/image?t={int(os.path.getmtime(p))}" if p else "",
+                "available": len(files) > 0,
+                "count": len(files),
+                "is_custom": has_custom,
+                "size_kb": variants[0]["size_kb"] if variants else 0.0,
+                "image_url": variants[0]["image_url"] if variants else "",
+                "variants": variants,
             })
         return out
 
-    def get_mood_image_path(self, mood_id: str) -> str:
-        p, _ = self._find_mood_file(mood_id)
-        if not p:
+    def get_mood_image_path(self, mood_id: str, idx: int = 0) -> str:
+        files = self._list_mood_files(mood_id)
+        if not files:
             raise FileNotFoundError(f"尚未提供 {mood_id} 立繪圖片")
-        return p
+        safe_idx = max(0, min(len(files) - 1, int(idx or 0)))
+        return files[safe_idx]["path"]
 
     def save_custom_mood_image(self, mood_id: str, filename: str, raw_bytes: bytes) -> Dict[str, Any]:
         if mood_id not in VALID_MOOD_IDS:

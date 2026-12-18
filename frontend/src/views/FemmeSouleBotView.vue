@@ -237,15 +237,21 @@
             {{ $t('系統會依據每次對話的語氣與醉意自動挑選最貼合的表情立繪；您也可以隨時上傳替換自己的二創圖。') }}
           </p>
         </div>
-        <span class="text-[11px] font-mono rm-text-muted">{{ moods.filter(m => m.available).length }} / {{ moods.length }}</span>
+        <span class="text-[11px] font-mono rm-text-muted">
+          {{ totalStickerCount }} {{ $t('張貼圖') }} · {{ moods.filter(m => m.available).length }}/{{ moods.length }}
+        </span>
       </div>
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div v-for="m in moods" :key="m.id" class="rm-inset rounded-xl overflow-hidden border border-rack-border flex flex-col">
           <div class="aspect-video bg-black/60 relative overflow-hidden flex items-center justify-center">
-            <img v-if="m.available && m.image_url" :src="m.image_url" :alt="m.id"
+            <img v-if="activeVariant(m)" :src="activeVariant(m).image_url" :alt="m.id"
               class="w-full h-full object-contain" loading="lazy" />
             <span v-else class="text-2xl opacity-50">{{ m.emoji }}</span>
-            <span v-if="m.is_custom"
+            <span v-if="m.count > 1"
+              class="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded bg-black/75 border border-rack-border text-[10px] font-mono text-sky-300">
+              {{ (moodPreviewIdx[m.id] || 0) + 1 }}/{{ m.count }}
+            </span>
+            <span v-if="activeVariant(m)?.is_custom"
               class="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-rose-600/90 text-[10px] font-mono text-white">
               CUSTOM
             </span>
@@ -253,9 +259,16 @@
           <div class="p-2.5 space-y-2 flex-1 flex flex-col justify-between">
             <div>
               <div class="text-xs font-semibold rm-text truncate">{{ m.emoji }} {{ td(m.label) }}</div>
-              <div class="text-[10px] font-mono rm-text-muted">{{ m.id }} · {{ m.size_kb || 0 }}KB</div>
+              <div class="text-[10px] font-mono rm-text-muted truncate">
+                {{ activeVariant(m)?.filename || m.id }} · {{ activeVariant(m)?.size_kb || 0 }}KB
+              </div>
             </div>
             <div class="flex items-center gap-1.5">
+              <button v-if="m.count > 1" type="button" @click="cycleMoodPreview(m)"
+                class="px-2 py-1 rounded-md rm-btn-ghost border border-rack-border text-[11px] hover:border-sky-500/50 transition"
+                :title="$t('預覽此情緒的下一張貼圖')">
+                🔀
+              </button>
               <label class="flex-1 text-center px-2 py-1 rounded-md rm-btn-ghost border border-rack-border text-[11px] cursor-pointer hover:border-rose-500/50 transition">
                 {{ uploadingMood === m.id ? $t('上傳中...') : $t('替換圖片') }}
                 <input type="file" accept="image/gif,image/png,image/jpeg,image/webp" class="hidden"
@@ -389,7 +402,23 @@ const stats = ref({})
 const users = ref([])
 const channels = ref([])
 const moods = ref([])
+const moodPreviewIdx = reactive({})
 const logs = ref([])
+
+const totalStickerCount = computed(() => moods.value.reduce((acc, m) => acc + Number(m.count || (m.available ? 1 : 0)), 0))
+
+function activeVariant(m) {
+  const vars = m.variants || []
+  if (!vars.length) return m.available ? { image_url: m.image_url, filename: m.id, size_kb: m.size_kb, is_custom: m.is_custom } : null
+  const idx = (moodPreviewIdx[m.id] || 0) % vars.length
+  return vars[idx]
+}
+
+function cycleMoodPreview(m) {
+  const n = (m.variants || []).length
+  if (n <= 1) return
+  moodPreviewIdx[m.id] = ((moodPreviewIdx[m.id] || 0) + 1) % n
+}
 const envMeta = ref({})
 
 const rtForm = reactive({
