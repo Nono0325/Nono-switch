@@ -243,7 +243,7 @@
         <div v-for="m in moods" :key="m.id" class="rm-inset rounded-xl overflow-hidden border border-rack-border flex flex-col">
           <div class="aspect-video bg-black/60 relative overflow-hidden flex items-center justify-center">
             <img v-if="m.available && m.image_url" :src="m.image_url" :alt="m.id"
-              class="w-full h-full object-cover" loading="lazy" />
+              class="w-full h-full object-contain" loading="lazy" />
             <span v-else class="text-2xl opacity-50">{{ m.emoji }}</span>
             <span v-if="m.is_custom"
               class="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-rose-600/90 text-[10px] font-mono text-white">
@@ -258,7 +258,7 @@
             <div class="flex items-center gap-1.5">
               <label class="flex-1 text-center px-2 py-1 rounded-md rm-btn-ghost border border-rack-border text-[11px] cursor-pointer hover:border-rose-500/50 transition">
                 {{ uploadingMood === m.id ? $t('上傳中...') : $t('替換圖片') }}
-                <input type="file" accept="image/png,image/jpeg,image/webp" class="hidden"
+                <input type="file" accept="image/gif,image/png,image/jpeg,image/webp" class="hidden"
                   :disabled="uploadingMood === m.id" @change="(e) => onUploadMood(m.id, e)" />
               </label>
               <button v-if="m.is_custom" type="button" @click="resetMood(m.id)"

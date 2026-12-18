@@ -60,6 +60,7 @@ scripts/*
 *.jpg
 *.jpeg
 !bots/pandemonium_bot/assets/moods/*.jpg
+!bots/pandemonium_bot/assets/moods/*.gif
 bots/pandemonium_bot/assets/moods/custom/
 
 # OS & Editor

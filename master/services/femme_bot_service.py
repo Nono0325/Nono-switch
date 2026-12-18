@@ -414,7 +414,7 @@ class FemmeBotService:
         for is_custom, d in ((True, self.custom_assets_dir), (False, self.assets_dir)):
             if not os.path.isdir(d):
                 continue
-            for ext in (".webp", ".jpg", ".jpeg", ".png"):
+            for ext in (".gif", ".webp", ".png", ".jpg", ".jpeg"):
                 p = os.path.join(d, f"{mood_id}{ext}")
                 if os.path.isfile(p):
                     return p, is_custom
@@ -445,13 +445,13 @@ class FemmeBotService:
     def save_custom_mood_image(self, mood_id: str, filename: str, raw_bytes: bytes) -> Dict[str, Any]:
         if mood_id not in VALID_MOOD_IDS:
             raise ValueError(f"無效的情緒代碼: {mood_id}")
-        if not raw_bytes or len(raw_bytes) > 6 * 1024 * 1024:
-            raise ValueError("圖片檔案大小需介於 1 Byte 至 6 MB 之間")
+        if not raw_bytes or len(raw_bytes) > 8 * 1024 * 1024:
+            raise ValueError("圖片檔案大小需介於 1 Byte 至 8 MB 之間")
         ext = os.path.splitext(filename or "")[1].lower()
-        if ext not in (".jpg", ".jpeg", ".png", ".webp"):
-            raise ValueError("僅支援 JPG / PNG / WEBP 圖片格式")
+        if ext not in (".gif", ".jpg", ".jpeg", ".png", ".webp"):
+            raise ValueError("僅支援 GIF / JPG / PNG / WEBP 圖片格式")
         os.makedirs(self.custom_assets_dir, exist_ok=True)
-        for old_ext in (".jpg", ".jpeg", ".png", ".webp"):
+        for old_ext in (".gif", ".jpg", ".jpeg", ".png", ".webp"):
             old_p = os.path.join(self.custom_assets_dir, f"{mood_id}{old_ext}")
             if os.path.isfile(old_p):
                 os.remove(old_p)
@@ -464,7 +464,7 @@ class FemmeBotService:
         if mood_id not in VALID_MOOD_IDS:
             raise ValueError(f"無效的情緒代碼: {mood_id}")
         removed = False
-        for old_ext in (".jpg", ".jpeg", ".png", ".webp"):
+        for old_ext in (".gif", ".jpg", ".jpeg", ".png", ".webp"):
             old_p = os.path.join(self.custom_assets_dir, f"{mood_id}{old_ext}")
             if os.path.isfile(old_p):
                 os.remove(old_p)

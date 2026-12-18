@@ -72,7 +72,7 @@ def resolve_mood_image_path(assets_dir: str, mood_id: str) -> Optional[str]:
     for base_dir in (custom_dir, assets_dir):
         if not os.path.isdir(base_dir):
             continue
-        for ext in (".webp", ".jpg", ".jpeg", ".png"):
+        for ext in (".gif", ".webp", ".png", ".jpg", ".jpeg"):
             p = os.path.join(base_dir, f"{m}{ext}")
             if os.path.isfile(p):
                 return p
