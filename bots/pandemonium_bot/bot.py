@@ -26,20 +26,20 @@ logger = logging.getLogger("PandemoniumBot")
 
 
 class PandemoniumBot(commands.Bot):
-    def __init__(self, cfg: BotConfig, message_content_intent: bool = True):
+    def __init__(self, cfg: BotConfig, message_content_intent: bool = True, sync_commands: bool = True):
         intents = discord.Intents.default()
         intents.message_content = message_content_intent
         super().__init__(command_prefix="!", intents=intents)
         self.cfg = cfg
         self.message_content_enabled = message_content_intent
+        self._should_sync = sync_commands
+        self._synced = False
         db_abs = cfg.db_path if os.path.isabs(cfg.db_path) else os.path.join(BOT_DIR, cfg.db_path)
         self.db = CompanionDB(db_path=db_abs, tipsiness_decay_per_hour=cfg.tipsiness_decay_per_hour)
         self.ai = HybridAIRouter(cfg)
 
     async def setup_hook(self) -> None:
         await self.add_cog(FemmeSouleCompanion(self, self.cfg, self.db, self.ai))
-        synced = await self.tree.sync()
-        logger.info("Synced %d slash commands to Discord.", len(synced))
 
     async def on_ready(self) -> None:
         logger.info(
@@ -50,6 +50,13 @@ class PandemoniumBot(commands.Bot):
             self.cfg.ai_provider,
             self.cfg.ollama_endpoints,
         )
+        if self._should_sync and not self._synced:
+            self._synced = True
+            try:
+                synced = await self.tree.sync()
+                logger.info("Synced %d slash commands to Discord.", len(synced))
+            except Exception as e:
+                logger.warning("Slash command sync skipped/delayed: %s", e)
         await self.change_presence(
             activity=discord.Activity(
                 type=discord.ActivityType.listening,
