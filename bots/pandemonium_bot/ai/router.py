@@ -27,14 +27,18 @@ REPLY_LENGTH_TOKENS = {
 
 
 def clean_model_reply(text: str) -> str:
-    """Strip <think>...</think> reasoning blocks & tidy whitespace."""
+    """Strip <think>...</think> reasoning blocks, awkward speech quotes (“ ”) & tidy whitespace."""
     if not text:
         return ""
     cleaned = _THINK_TAG_RE.sub("", text).strip()
     if "<think>" in cleaned.lower():
         idx = cleaned.lower().find("<think>")
         cleaned = cleaned[:idx].strip()
-    return cleaned
+    # Remove curly double quotes (“ ”) that LLMs often wrap around RP dialogue
+    cleaned = cleaned.replace("\u201c", "").replace("\u201d", "")
+    # Also strip wrapping ASCII double quotes on individual lines
+    lines = [ln.strip('"') if (ln.startswith('"') and ln.endswith('"')) else ln for ln in cleaned.splitlines()]
+    return "\n".join(lines).strip()
 
 
 def split_discord_message(text: str, limit: int = 1900) -> List[str]:
