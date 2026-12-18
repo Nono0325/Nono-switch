@@ -58,7 +58,7 @@ class TestPandemoniumBot(unittest.TestCase):
         raw_unclosed = "達令別走嘛♡<think>internal reasoning..."
         self.assertEqual(clean_model_reply(raw_unclosed), "達令別走嘛♡")
         raw_quoted = "“喔？達令，你回來了！*微笑*”\n“要不要來杯紅酒♡”"
-        self.assertEqual(clean_model_reply(raw_quoted), "喔？達令，你回來了！*微笑*\n要不要來杯紅酒♡")
+        self.assertEqual(clean_model_reply(raw_quoted), "喔？達令，你回來了！微笑\n要不要來杯紅酒♡")
 
     def test_sqlite_memory_affection_decay_and_channels(self):
         prof = self.db.get_profile("u1", "Nono")

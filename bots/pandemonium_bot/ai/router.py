@@ -40,8 +40,8 @@ def clean_model_reply(text: str) -> str:
     # Hide incomplete leading "[MOOD:..." while streaming first few tokens
     if _PARTIAL_MOOD_PREFIX_RE.match(cleaned):
         return ""
-    # Remove curly double quotes (“ ”) that LLMs often wrap around RP dialogue
-    cleaned = cleaned.replace("\u201c", "").replace("\u201d", "")
+    # Remove curly double quotes (“ ”) & asterisks (*) so Discord replies stay clean plain chat
+    cleaned = cleaned.replace("\u201c", "").replace("\u201d", "").replace("*", "").replace("＊", "")
     # Also strip wrapping ASCII double quotes on individual lines
     lines = [ln.strip('"') if (ln.startswith('"') and ln.endswith('"')) else ln for ln in cleaned.splitlines()]
     return "\n".join(lines).strip()
