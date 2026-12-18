@@ -118,6 +118,8 @@ def _extract_metrics(state: Dict[str, Any]) -> Dict[str, Any]:
     lan = state.get("lan") or {}
     alerts_cnt = int(snap.get("unread_alerts_count") or 0)
     night_active = bool((snap.get("night_mode") or {}).get("active", False))
+    storage_ha = snap.get("storage_ha") or {}
+    sd_failover = storage_ha.get("boot_media") == "sd_failover"
 
     # 彈性電腦算力池 (RTX 4070)
     cpool = state.get("compute_pool") or {}
@@ -158,6 +160,7 @@ def _extract_metrics(state: Dict[str, Any]) -> Dict[str, Any]:
         "lan_unknown": int(lan.get("unknown_count") or 0),
         "alerts_cnt": alerts_cnt,
         "night_active": night_active,
+        "sd_failover": sd_failover,
         "version": state.get("version") or "5.1.0",
         "nodes": nodes,
         "pc_node": pc_node,
@@ -287,18 +290,24 @@ def hit_test(screen: str, x: int, y: int) -> Optional[str]:
 
 
 def _draw_top_bar(d: ImageDraw.ImageDraw, pal: dict, m: dict, right_badge: str = ""):
-    d.rectangle([0, 0, WIDTH, 25], fill=pal["surface"])
-    d.line([0, 25, WIDTH, 25], fill=pal["border"], width=1)
+    is_sd_fo = bool(m.get("sd_failover"))
+    bar_bg = "#7f1d1d" if is_sd_fo else pal["surface"]
+    d.rectangle([0, 0, WIDTH, 25], fill=bar_bg)
+    d.line([0, 25, WIDTH, 25], fill=pal["rose"] if is_sd_fo else pal["border"], width=1)
     now_str = datetime.datetime.now().strftime("%H:%M")
-    d.text((8, 5), f"RACK MASTER v{m['version'][:3]}", fill=pal["text"], font=_get_font(12))
-    dot_col = pal["rose"] if (m["alerts_cnt"] > 0 or m["ups_on_bat"]) else (pal["amber"] if m["lan_unknown"] > 0 else pal["green"])
+    if is_sd_fo:
+        d.text((8, 5), "SD FAILOVER MODE", fill="#fef08a", font=_get_font(12))
+        dot_col = pal["rose"]
+    else:
+        d.text((8, 5), f"RACK MASTER v{m['version'][:3]}", fill=pal["text"], font=_get_font(12))
+        dot_col = pal["rose"] if (m["alerts_cnt"] > 0 or m["ups_on_bat"]) else (pal["amber"] if m["lan_unknown"] > 0 else pal["green"])
     d.ellipse([156, 8, 164, 16], fill=dot_col)
-    d.text((169, 5), f"{m['watts']:.0f}W {m['max_temp']:.0f}°C", fill=pal["sub"], font=_get_font(12))
+    d.text((169, 5), f"{m['watts']:.0f}W {m['max_temp']:.0f}°C", fill="#fecdd3" if is_sd_fo else pal["sub"], font=_get_font(12))
     if right_badge:
         d.rounded_rectangle([258, 3, 314, 22], radius=4, fill=pal["nav_active"], outline=pal["accent"])
         d.text((266, 5), right_badge, fill=pal["text"], font=_get_font(11))
     else:
-        d.text((274, 5), now_str, fill=pal["text"], font=_get_font(12))
+        d.text((274, 5), now_str, fill="#ffffff" if is_sd_fo else pal["text"], font=_get_font(12))
 
 
 def _draw_bottom_nav(d: ImageDraw.ImageDraw, pal: dict, active_screen: str):

@@ -46,6 +46,67 @@
       </div>
     </div>
 
+    <!-- B6 SSD / SD 雙碟高可用容災（HA Failover） -->
+    <div class="rm-inset p-4 rounded-xl space-y-3 border"
+      :class="storageHa.boot_media === 'sd_failover' ? 'border-rose-500/60 bg-rose-950/20' : 'border-emerald-500/20'">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="text-sm">{{ storageHa.boot_media === 'sd_failover' ? '🚨' : '💾' }}</span>
+          <div>
+            <div class="text-xs font-bold rm-text">
+              {{ $t('SSD / SD 雙碟高可用容災 (RAM 看門狗 + 冷鏡像自動備援)') }}
+            </div>
+            <div class="text-[11px] rm-text-muted">
+              {{ storageHa.schedule || $t('每日 04:00 快速同步 / 週日 04:15 完整 OS 同步') }}
+            </div>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button type="button" @click="triggerSdSync('fast')" :disabled="busySdSync || !storageHa.can_sync_sd"
+            class="px-2.5 py-1 rounded-lg rm-btn-primary text-[11px] font-semibold disabled:opacity-45">
+            {{ busySdSync ? $t('冷同步中...') : $t('⚡ 立即冷同步 SD (快速)') }}
+          </button>
+          <button type="button" @click="triggerSdSync('full')" :disabled="busySdSync || !storageHa.can_sync_sd"
+            class="px-2.5 py-1 rounded-lg rm-btn-ghost border border-rack-border text-[11px] font-semibold disabled:opacity-45">
+            {{ $t('💿 完整 OS 同步') }}
+          </button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-2 text-[11px] font-mono">
+        <div class="bg-rack-dark/60 p-2.5 rounded-lg">
+          <div class="text-[10px] rm-text-muted">{{ $t('目前開機媒介') }}</div>
+          <div class="font-bold mt-0.5"
+            :class="storageHa.boot_media === 'ssd_primary' ? 'text-emerald-400' : (storageHa.boot_media === 'sd_failover' ? 'text-rose-400' : 'text-sky-300')">
+            {{ storageHa.boot_media === 'ssd_primary'
+              ? $t('🟢 NVMe SSD 主碟')
+              : (storageHa.boot_media === 'sd_failover' ? $t('🚨 備援 SD 容災模式') : (storageHa.root_device || '--')) }}
+          </div>
+        </div>
+        <div class="bg-rack-dark/60 p-2.5 rounded-lg">
+          <div class="text-[10px] rm-text-muted">{{ $t('RAM 看門狗 / 硬體保護') }}</div>
+          <div class="font-bold mt-0.5" :class="storageHa.ssd_guard_active ? 'text-emerald-400' : 'text-amber-400'">
+            {{ storageHa.ssd_guard_active ? '✅ Guard + BCM2835' : (storageHa.boot_media === 'sd_failover' ? $t('🛡️ SD 保護待命') : $t('⚠️ 未啟用')) }}
+          </div>
+        </div>
+        <div class="bg-rack-dark/60 p-2.5 rounded-lg">
+          <div class="text-[10px] rm-text-muted">{{ $t('備援 SD 卡槽 / 排程') }}</div>
+          <div class="font-bold mt-0.5" :class="storageHa.standby_sd_present ? 'text-sky-400' : 'text-amber-400'">
+            {{ storageHa.standby_sd_present ? (storageHa.mirror_timer_active ? $t('✅ 就緒 · 每日排程') : $t('✅ 卡槽已插入')) : $t('⚠️ 未偵測 SD') }}
+          </div>
+        </div>
+        <div class="bg-rack-dark/60 p-2.5 rounded-lg">
+          <div class="text-[10px] rm-text-muted">{{ $t('最近冷同步快照') }}</div>
+          <div class="rm-text mt-0.5 truncate" :title="storageHa.last_sync_iso || ''">
+            {{ storageHa.last_sync_ok
+              ? `${storageHa.last_sync_mode} · ${storageHa.last_sync_duration_sec ?? 0}s (${storageHa.sync_age_hours ?? 0}h)`
+              : $t('尚未執行') }}
+          </div>
+        </div>
+      </div>
+      <div v-if="lastSdSyncMsg" class="text-[11px] text-emerald-300 font-mono">{{ lastSdSyncMsg }}</div>
+    </div>
+
     <!-- B2 降採樣 + B4 備份演練 -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
       <!-- B2 -->
@@ -143,11 +204,14 @@ const loading = ref(false)
 const posture = ref({})
 const dbMetrics = ref({})
 const drills = ref([])
+const storageHa = ref({})
 const logNodes = ref([{ id: 'master_pi', name: 'Raspberry Pi 4 Master', default_unit: 'rack-master' }])
 
 const busyDownsample = ref(false)
 const lastDownsampleMsg = ref('')
 const busyDrill = ref(false)
+const busySdSync = ref(false)
+const lastSdSyncMsg = ref('')
 
 const logNode = ref('master_pi')
 const logUnit = ref('rack-master')
@@ -165,6 +229,7 @@ async function fetchOverview() {
     posture.value = res.posture || {}
     dbMetrics.value = res.db_metrics || {}
     drills.value = res.drills || []
+    storageHa.value = res.storage_ha || {}
     if (res.log_nodes && res.log_nodes.length) {
       logNodes.value = res.log_nodes
     }
@@ -190,6 +255,29 @@ async function runDownsample() {
     emit('toast', e.message || t('降採樣失敗'), 'error')
   } finally {
     busyDownsample.value = false
+  }
+}
+
+async function triggerSdSync(mode = 'fast') {
+  busySdSync.value = true
+  lastSdSyncMsg.value = ''
+  try {
+    const res = await apiFetch('/api/v12/storage-ha/sync-sd', {
+      method: 'POST',
+      body: { mode },
+    })
+    if (res.storage_ha) {
+      storageHa.value = res.storage_ha
+    } else {
+      await fetchOverview()
+    }
+    const st = storageHa.value
+    lastSdSyncMsg.value = `✅ Cold SD mirror (${mode}) 完成 · 耗時 ${st.last_sync_duration_sec ?? 0}s · DB SHA=${st.db_sha256_prefix || 'ok'}`
+    emit('toast', t('備援 SD 卡冷同步完成（已自動卸載保護）'), 'success')
+  } catch (e) {
+    emit('toast', e.message || t('備援 SD 同步失敗'), 'error')
+  } finally {
+    busySdSync.value = false
   }
 }
 

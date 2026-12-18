@@ -48,4 +48,20 @@ def create_v12_ops_router(listener) -> APIRouter:
         except KeyError as e:
             raise HTTPException(status_code=404, detail=str(e))
 
+    @router.get("/storage-ha")
+    def get_v12_storage_ha():
+        return listener.v12_ops.get_storage_ha_status()
+
+    @router.post("/storage-ha/sync-sd")
+    async def trigger_v12_sd_sync(payload: dict = None):
+        p = payload or {}
+        mode = str(p.get("mode") or "fast")
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.v12_ops.trigger_sd_mirror, mode)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except RuntimeError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     return router

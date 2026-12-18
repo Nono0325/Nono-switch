@@ -48,6 +48,9 @@ class V12OpsService:
         self.tailscale = tailscale_service
         self.alerts = alert_service
         self._last_weekly_drill_ts = 0.0
+        self._storage_ha_cache: Optional[Dict[str, Any]] = None
+        self._storage_ha_cache_ts: float = 0.0
+        self._sd_failover_alerted: bool = False
         self._init_tables()
 
     def _init_tables(self):
@@ -389,6 +392,150 @@ class V12OpsService:
             "ts": time.time(),
         }
 
+    # ------------------------------------------------------------------
+    #  B6: Pi 4 Master SSD 掉線自動切換 SD 卡容災 (Storage HA Failover)
+    # ------------------------------------------------------------------
+    def _detect_linux_root_device(self) -> str:
+        if os.name == "nt":
+            return "windows_dev"
+        try:
+            with open("/proc/mounts", "r", encoding="utf-8", errors="replace") as f:
+                for ln in f:
+                    parts = ln.split()
+                    if len(parts) >= 2 and parts[1] == "/" and parts[0].startswith("/dev/"):
+                        return parts[0]
+        except Exception:
+            pass
+        try:
+            p = subprocess.run(["findmnt", "-no", "SOURCE", "/"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=3)
+            if p.returncode == 0 and p.stdout.strip():
+                return p.stdout.strip()
+        except Exception:
+            pass
+        return "unknown"
+
+    def get_storage_ha_status(self, force_refresh: bool = False) -> Dict[str, Any]:
+        now = time.time()
+        if not force_refresh and self._storage_ha_cache is not None and (now - self._storage_ha_cache_ts) < 15.0:
+            return self._storage_ha_cache
+
+        root_dev = self._detect_linux_root_device()
+        if os.name == "nt":
+            boot_media = "dev_mode"
+        elif root_dev.startswith("/dev/sd") or root_dev.startswith("/dev/nvme"):
+            boot_media = "ssd_primary"
+        elif root_dev.startswith("/dev/mmcblk0"):
+            boot_media = "sd_failover"
+        else:
+            boot_media = "other"
+
+        standby_sd_present = os.path.exists("/dev/mmcblk0p2") if os.name != "nt" else False
+        hw_watchdog_present = os.path.exists("/dev/watchdog") if os.name != "nt" else False
+
+        ssd_guard_active = False
+        mirror_timer_active = False
+        if os.name != "nt":
+            try:
+                p = subprocess.run(
+                    ["systemctl", "is-active", "rack-ssd-guard.service"],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=3,
+                )
+                ssd_guard_active = p.stdout.strip() == "active"
+            except Exception:
+                pass
+            try:
+                p2 = subprocess.run(
+                    ["systemctl", "is-active", "rack-sd-mirror-fast.timer"],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=3,
+                )
+                mirror_timer_active = p2.stdout.strip() == "active"
+            except Exception:
+                pass
+
+        last_sync: Dict[str, Any] = {}
+        state_path = "/var/lib/rack-failover/last_sync.json"
+        if os.path.isfile(state_path):
+            try:
+                with open(state_path, "r", encoding="utf-8") as f:
+                    last_sync = json.load(f) or {}
+            except Exception:
+                last_sync = {}
+
+        last_ts = float(last_sync.get("ts") or 0)
+        sync_age_hours = round((now - last_ts) / 3600.0, 1) if last_ts > 0 else None
+
+        res = {
+            "boot_media": boot_media,
+            "root_device": root_dev,
+            "standby_sd_present": standby_sd_present,
+            "hw_watchdog_present": hw_watchdog_present,
+            "ssd_guard_active": ssd_guard_active,
+            "mirror_timer_active": mirror_timer_active,
+            "can_sync_sd": boot_media == "ssd_primary" and standby_sd_present,
+            "last_sync_ok": bool(last_sync.get("ok")) if last_sync else False,
+            "last_sync_mode": last_sync.get("mode") or "",
+            "last_sync_iso": last_sync.get("iso") or "",
+            "last_sync_ts": last_ts,
+            "last_sync_duration_sec": last_sync.get("duration_sec"),
+            "sync_age_hours": sync_age_hours,
+            "db_sha256_prefix": last_sync.get("db_sha256_prefix") or "",
+            "schedule": "每日 04:00 快速同步 / 週日 04:15 完整 OS 同步",
+        }
+
+        # 若系統自動容災切換至備援 SD 卡開機，主動寫入 CRITICAL 告警（每開機週期一次）
+        if boot_media == "sd_failover" and not self._sd_failover_alerted:
+            self._sd_failover_alerted = True
+            if self.alerts is not None:
+                try:
+                    self.alerts.record_custom_event(
+                        rule_id="storage_sd_failover_active",
+                        severity="critical",
+                        title="🚨 容災切換：Pi 4 正由備援 SD 卡運作",
+                        message="主 USB NVMe SSD 異常離線，系統已自動切換至備援 microSD 卡 (/dev/mmcblk0p2) 接手運作，並已鎖定暫停鏡像同步，請盡快檢查 SSD。",
+                        node_id="master_pi",
+                    )
+                except Exception:
+                    pass
+
+        self._storage_ha_cache = res
+        self._storage_ha_cache_ts = now
+        return res
+
+    def trigger_sd_mirror(self, mode: str = "fast") -> Dict[str, Any]:
+        clean_mode = (mode or "fast").strip().lower()
+        if clean_mode not in ("fast", "full"):
+            raise ValueError("同步模式僅支援 fast 或 full")
+        st = self.get_storage_ha_status(force_refresh=True)
+        if os.name == "nt":
+            raise RuntimeError("SD 冷鏡像同步僅支援在 Linux Pi 4 Master 實機執行")
+        if st.get("boot_media") != "ssd_primary":
+            raise RuntimeError("目前為 SD 容災模式或非 SSD 主碟開機，已安全鎖定禁止執行鏡像同步")
+        if not st.get("standby_sd_present"):
+            raise RuntimeError("未偵測到卡槽內的備援 microSD 卡 (/dev/mmcblk0p2)")
+
+        script_path = "/usr/local/sbin/rack-sd-mirror.sh"
+        if not os.path.isfile(script_path):
+            raise RuntimeError("尚未安裝 rack-sd-mirror.sh 容災套件")
+
+        timeout_s = 180 if clean_mode == "fast" else 600
+        p = subprocess.run(
+            ["sudo", "-n", script_path, clean_mode],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=timeout_s,
+        )
+        refreshed = self.get_storage_ha_status(force_refresh=True)
+        if p.returncode != 0:
+            err_msg = (p.stderr or p.stdout or f"exit={p.returncode}").strip()
+            raise RuntimeError(f"SD 冷鏡像同步失敗：{err_msg[-400:]}")
+        return {
+            "status": "ok",
+            "mode": clean_mode,
+            "output": (p.stdout or "").strip()[-800:],
+            "storage_ha": refreshed,
+        }
+
     def get_overview(self) -> Dict[str, Any]:
         devs = self.db.list_devices(include_secrets=False)
         log_nodes = [
@@ -407,4 +554,5 @@ class V12OpsService:
             "db_metrics": self._get_db_file_metrics(),
             "drills": self.list_backup_drills(limit=8),
             "log_nodes": log_nodes,
+            "storage_ha": self.get_storage_ha_status(),
         }

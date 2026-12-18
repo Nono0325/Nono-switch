@@ -195,6 +195,22 @@
           <main class="flex-1 w-full mx-auto px-4 sm:px-6 lg:px-8 py-6"
             :class="['openwebui', 'openclaw', 'courses', 'quant', 'devstudio'].includes(currentTab) ? 'max-w-[1440px]' : 'max-w-7xl'"
             @click="prefsOpen = false">
+        <!-- SSD 掉線自動容災降級橫幅（僅在由備援 SD 卡開機時顯示） -->
+        <div v-if="snapshot.storage_ha && snapshot.storage_ha.boot_media === 'sd_failover'"
+          class="mb-5 rounded-2xl px-5 py-3.5 bg-rose-950/85 border border-rose-500/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
+          <div class="text-xs text-rose-100 leading-relaxed">
+            <strong class="text-amber-300">🚨 {{ $t('容災降級模式（備援 SD 卡運行中）：') }}</strong>
+            {{ $t('主 USB NVMe SSD 異常離線，Pi 4 Master 已自動切換至備援 microSD 卡接手運作，並已安全鎖定停止反向同步。請盡快檢查或更換主 SSD。') }}
+            <span v-if="snapshot.storage_ha.last_sync_iso" class="ml-1 font-mono text-[11px] text-rose-200">
+              ({{ $t('最近鏡像：') }}{{ snapshot.storage_ha.last_sync_iso }})
+            </span>
+          </div>
+          <button @click="selectNav('settings')"
+            class="shrink-0 px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">
+            {{ $t('檢視雙碟容災狀態 →') }}
+          </button>
+        </div>
+
         <!-- 首次法律與免責聲明確認橫幅（已同意後自動隱藏） -->
         <div v-if="legalStatus && legalStatus.accepted === false"
           class="mb-6 rm-card px-5 py-3.5 border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

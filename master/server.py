@@ -700,6 +700,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         snap = await listener.get_latest_snapshot()
         snap["license"] = listener.get_license_status()
         snap["rack_name"] = listener.db.get_meta("rack_name", "Rack Master 智慧機櫃")
+        snap["storage_ha"] = listener.v12_ops.get_storage_ha_status()
         return snap
 
     @app.get("/api/ha/status")
