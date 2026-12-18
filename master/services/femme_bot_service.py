@@ -42,13 +42,26 @@ DEFAULT_RUNTIME: Dict[str, Any] = {
     "call_user_as": "達令",
     "yandere_level": 3,
     "reply_length": "medium",
+    "send_images": True,
     "custom_prompt": "",
     "temperature": 0.85,
-    "cooldown_sec": 6.0,
-    "max_history_turns": 12,
+    "cooldown_sec": 2.5,
+    "max_history_turns": 10,
     "tipsiness_decay_per_hour": 8.0,
     "status_text": "群魔殿的微醺夜話 | /chat",
 }
+
+MOOD_SLOTS: List[Dict[str, str]] = [
+    {"id": "smug", "label": "微醒魅惑 (微笑晃酒)", "emoji": "🍸"},
+    {"id": "happy", "label": "開心乾杯 (舉杯甜笑)", "emoji": "🥂"},
+    {"id": "tipsy", "label": "微醺臉紅 (托腮撩人)", "emoji": "🍷"},
+    {"id": "yandere", "label": "病嬌狂愛 (紅瞳凝視)", "emoji": "🖤"},
+    {"id": "drunk", "label": "醉倒撒嬌 (迷糊趴吧台)", "emoji": "💫"},
+    {"id": "pout", "label": "鼓臉嬌嗔 (吃醋撒嬌)", "emoji": "💢"},
+    {"id": "gentle", "label": "溫柔關心 (暖心遞飲)", "emoji": "🕯️"},
+    {"id": "surprise", "label": "驚訝睜眼 (意外好奇)", "emoji": "✨"},
+]
+VALID_MOOD_IDS = {m["id"] for m in MOOD_SLOTS}
 
 
 class FemmeBotService:
@@ -59,6 +72,8 @@ class FemmeBotService:
         self.bot_dir = os.path.join(repo_root, "bots", "pandemonium_bot")
         self.env_path = os.path.join(self.bot_dir, ".env")
         self.data_dir = os.path.join(self.bot_dir, "data")
+        self.assets_dir = os.path.join(self.bot_dir, "assets", "moods")
+        self.custom_assets_dir = os.path.join(self.assets_dir, "custom")
         self.runtime_path = os.path.join(self.data_dir, "runtime_settings.json")
         self.db_path = os.path.join(self.data_dir, "pandemonium.db")
 
@@ -133,6 +148,7 @@ class FemmeBotService:
             "reply_length": str(rt.get("reply_length") or "medium").strip().lower()
             if str(rt.get("reply_length") or "medium").strip().lower() in ("short", "medium", "long")
             else "medium",
+            "send_images": bool(rt.get("send_images", True)),
             "custom_prompt": str(rt.get("custom_prompt") or "").strip()[:1200],
             "temperature": round(max(0.1, min(1.3, float(rt.get("temperature") or 0.85))), 2),
             "cooldown_sec": round(max(1.0, min(60.0, float(rt.get("cooldown_sec") or 6.0))), 1),
@@ -389,6 +405,72 @@ class FemmeBotService:
             "overview": self.get_overview(),
         }
 
+    # ------------------------------------------------------------------
+    #  情緒立繪圖庫管理 (8 種情緒預覽 / 自訂上傳 / 還原預設)
+    # ------------------------------------------------------------------
+    def _find_mood_file(self, mood_id: str):
+        if mood_id not in VALID_MOOD_IDS:
+            raise ValueError(f"無效的情緒代碼: {mood_id}")
+        for is_custom, d in ((True, self.custom_assets_dir), (False, self.assets_dir)):
+            if not os.path.isdir(d):
+                continue
+            for ext in (".webp", ".jpg", ".jpeg", ".png"):
+                p = os.path.join(d, f"{mood_id}{ext}")
+                if os.path.isfile(p):
+                    return p, is_custom
+        return None, False
+
+    def list_mood_gallery(self) -> List[Dict[str, Any]]:
+        out = []
+        for slot in MOOD_SLOTS:
+            mid = slot["id"]
+            p, is_custom = self._find_mood_file(mid)
+            out.append({
+                "id": mid,
+                "label": slot["label"],
+                "emoji": slot["emoji"],
+                "available": p is not None,
+                "is_custom": is_custom,
+                "size_kb": round(os.path.getsize(p) / 1024.0, 1) if p else 0.0,
+                "image_url": f"/api/femme-bot/moods/{mid}/image?t={int(os.path.getmtime(p))}" if p else "",
+            })
+        return out
+
+    def get_mood_image_path(self, mood_id: str) -> str:
+        p, _ = self._find_mood_file(mood_id)
+        if not p:
+            raise FileNotFoundError(f"尚未提供 {mood_id} 立繪圖片")
+        return p
+
+    def save_custom_mood_image(self, mood_id: str, filename: str, raw_bytes: bytes) -> Dict[str, Any]:
+        if mood_id not in VALID_MOOD_IDS:
+            raise ValueError(f"無效的情緒代碼: {mood_id}")
+        if not raw_bytes or len(raw_bytes) > 6 * 1024 * 1024:
+            raise ValueError("圖片檔案大小需介於 1 Byte 至 6 MB 之間")
+        ext = os.path.splitext(filename or "")[1].lower()
+        if ext not in (".jpg", ".jpeg", ".png", ".webp"):
+            raise ValueError("僅支援 JPG / PNG / WEBP 圖片格式")
+        os.makedirs(self.custom_assets_dir, exist_ok=True)
+        for old_ext in (".jpg", ".jpeg", ".png", ".webp"):
+            old_p = os.path.join(self.custom_assets_dir, f"{mood_id}{old_ext}")
+            if os.path.isfile(old_p):
+                os.remove(old_p)
+        dst = os.path.join(self.custom_assets_dir, f"{mood_id}{ext}")
+        with open(dst, "wb") as f:
+            f.write(raw_bytes)
+        return {"status": "ok", "mood_id": mood_id, "moods": self.list_mood_gallery()}
+
+    def reset_custom_mood_image(self, mood_id: str) -> Dict[str, Any]:
+        if mood_id not in VALID_MOOD_IDS:
+            raise ValueError(f"無效的情緒代碼: {mood_id}")
+        removed = False
+        for old_ext in (".jpg", ".jpeg", ".png", ".webp"):
+            old_p = os.path.join(self.custom_assets_dir, f"{mood_id}{old_ext}")
+            if os.path.isfile(old_p):
+                os.remove(old_p)
+                removed = True
+        return {"status": "ok", "removed": removed, "moods": self.list_mood_gallery()}
+
     def get_overview(self) -> Dict[str, Any]:
         uc = self.get_users_and_channels()
         return {
@@ -398,4 +480,5 @@ class FemmeBotService:
             "users": uc["users"],
             "channels": uc["channels"],
             "stats": uc["stats"],
+            "moods": self.list_mood_gallery(),
         }

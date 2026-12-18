@@ -59,6 +59,8 @@ scripts/*
 *.png
 *.jpg
 *.jpeg
+!bots/pandemonium_bot/assets/moods/*.jpg
+bots/pandemonium_bot/assets/moods/custom/
 
 # OS & Editor
 .DS_Store

@@ -3,7 +3,8 @@
 # ==============================================================================
 
 import asyncio
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, File, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse
 
 
 def create_femme_bot_router(listener) -> APIRouter:
@@ -58,5 +59,34 @@ def create_femme_bot_router(listener) -> APIRouter:
     @router.delete("/channels/{channel_id}")
     def remove_femme_bot_channel(channel_id: str):
         return listener.femme_bot.remove_tavern_channel(channel_id)
+
+    @router.get("/moods")
+    def list_femme_bot_moods():
+        return {"items": listener.femme_bot.list_mood_gallery()}
+
+    @router.get("/moods/{mood_id}/image")
+    def get_femme_bot_mood_image(mood_id: str):
+        try:
+            path = listener.femme_bot.get_mood_image_path(mood_id)
+            return FileResponse(path)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+
+    @router.post("/moods/{mood_id}/upload")
+    async def upload_femme_bot_mood_image(mood_id: str, file: UploadFile = File(...)):
+        raw = await file.read()
+        try:
+            return listener.femme_bot.save_custom_mood_image(mood_id, file.filename or "portrait.png", raw)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.delete("/moods/{mood_id}/custom")
+    def reset_femme_bot_mood_image(mood_id: str):
+        try:
+            return listener.femme_bot.reset_custom_mood_image(mood_id)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     return router

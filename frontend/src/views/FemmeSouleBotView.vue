@@ -100,6 +100,15 @@
           </label>
         </div>
 
+        <!-- 自動配圖開關 -->
+        <label class="flex items-center justify-between gap-3 rm-inset px-3.5 py-2.5 rounded-xl cursor-pointer">
+          <div>
+            <div class="text-xs font-semibold rm-text">🖼️ {{ $t('一段文字自動配一張符合情緒的 Femme Soule 圖片') }}</div>
+            <div class="text-[11px] rm-text-muted">{{ $t('開啟後每次回覆會依文字情緒自動附上對應法姆立繪（零延遲熱切換）。') }}</div>
+          </div>
+          <input v-model="rtForm.send_images" type="checkbox" class="w-4 h-4 accent-rose-500 cursor-pointer shrink-0" />
+        </label>
+
         <!-- 病嬌濃度滑桿 -->
         <div class="space-y-1.5">
           <div class="flex items-center justify-between text-xs">
@@ -219,6 +228,49 @@
       </div>
     </div>
 
+    <!-- 🖼️ 8 款情緒立繪圖庫管理（支援預覽與自訂上傳替換） -->
+    <div class="rm-card p-5 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-bold rm-text">🖼️ {{ $t('Femme Soule 情緒立繪圖庫（一段文字自動配圖）') }}</h3>
+          <p class="text-[11px] rm-text-muted mt-0.5">
+            {{ $t('系統會依據每次對話的語氣與醉意自動挑選最貼合的表情立繪；您也可以隨時上傳替換自己的二創圖。') }}
+          </p>
+        </div>
+        <span class="text-[11px] font-mono rm-text-muted">{{ moods.filter(m => m.available).length }} / {{ moods.length }}</span>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div v-for="m in moods" :key="m.id" class="rm-inset rounded-xl overflow-hidden border border-rack-border flex flex-col">
+          <div class="aspect-video bg-black/60 relative overflow-hidden flex items-center justify-center">
+            <img v-if="m.available && m.image_url" :src="m.image_url" :alt="m.id"
+              class="w-full h-full object-cover" loading="lazy" />
+            <span v-else class="text-2xl opacity-50">{{ m.emoji }}</span>
+            <span v-if="m.is_custom"
+              class="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-rose-600/90 text-[10px] font-mono text-white">
+              CUSTOM
+            </span>
+          </div>
+          <div class="p-2.5 space-y-2 flex-1 flex flex-col justify-between">
+            <div>
+              <div class="text-xs font-semibold rm-text truncate">{{ m.emoji }} {{ td(m.label) }}</div>
+              <div class="text-[10px] font-mono rm-text-muted">{{ m.id }} · {{ m.size_kb || 0 }}KB</div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <label class="flex-1 text-center px-2 py-1 rounded-md rm-btn-ghost border border-rack-border text-[11px] cursor-pointer hover:border-rose-500/50 transition">
+                {{ uploadingMood === m.id ? $t('上傳中...') : $t('替換圖片') }}
+                <input type="file" accept="image/png,image/jpeg,image/webp" class="hidden"
+                  :disabled="uploadingMood === m.id" @change="(e) => onUploadMood(m.id, e)" />
+              </label>
+              <button v-if="m.is_custom" type="button" @click="resetMood(m.id)"
+                class="px-2 py-1 rounded-md bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-[11px]">
+                {{ $t('還原') }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- 群魔殿常客好感／醉意管理 + 專屬吧台頻道 -->
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
       <div class="rm-card p-5 lg:col-span-2 space-y-3">
@@ -324,17 +376,19 @@ import { useI18n } from '../i18n'
 import LocalModelSelect from '../components/LocalModelSelect.vue'
 
 const emit = defineEmits(['toast'])
-const { t } = useI18n()
+const { t, td } = useI18n()
 
 const loading = ref(false)
 const saving = ref(false)
 const busySvc = ref(false)
 const loadingLogs = ref(false)
+const uploadingMood = ref('')
 
 const service = ref({})
 const stats = ref({})
 const users = ref([])
 const channels = ref([])
+const moods = ref([])
 const logs = ref([])
 const envMeta = ref({})
 
@@ -342,10 +396,11 @@ const rtForm = reactive({
   call_user_as: '達令',
   yandere_level: 3,
   reply_length: 'medium',
+  send_images: true,
   custom_prompt: '',
   temperature: 0.85,
-  cooldown_sec: 6.0,
-  max_history_turns: 12,
+  cooldown_sec: 2.5,
+  max_history_turns: 10,
   tipsiness_decay_per_hour: 8.0,
   status_text: '群魔殿的微醺夜話 | /chat',
 })
@@ -377,6 +432,7 @@ function applyOverview(res) {
   stats.value = res.stats || {}
   users.value = (res.users || []).map((u) => ({ ...u }))
   channels.value = res.channels || []
+  moods.value = res.moods || []
   const env = res.env || {}
   envMeta.value = env
   envForm.AI_PROVIDER = env.AI_PROVIDER || 'auto'
@@ -392,6 +448,7 @@ function applyOverview(res) {
   rtForm.call_user_as = rt.call_user_as || '達令'
   rtForm.yandere_level = Number(rt.yandere_level || 3)
   rtForm.reply_length = rt.reply_length || 'medium'
+  rtForm.send_images = rt.send_images !== false
   rtForm.custom_prompt = rt.custom_prompt || ''
   rtForm.temperature = Number(rt.temperature ?? 0.85)
   rtForm.cooldown_sec = Number(rt.cooldown_sec ?? 6.0)
@@ -495,6 +552,37 @@ async function removeChannel(channelId) {
     emit('toast', t('已移除該專屬吧台頻道'), 'success')
   } catch (e) {
     emit('toast', e.message || t('移除頻道失敗'), 'error')
+  }
+}
+
+async function onUploadMood(moodId, event) {
+  const file = event?.target?.files?.[0]
+  if (!file) return
+  uploadingMood.value = moodId
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    const res = await apiFetch(`/api/femme-bot/moods/${encodeURIComponent(moodId)}/upload`, {
+      method: 'POST',
+      body: fd,
+    })
+    if (res.moods) moods.value = res.moods
+    emit('toast', t('已更新法姆立繪圖片（下次對話立即生效）'), 'success')
+  } catch (e) {
+    emit('toast', e.message || t('上傳立繪失敗'), 'error')
+  } finally {
+    uploadingMood.value = ''
+    if (event?.target) event.target.value = ''
+  }
+}
+
+async function resetMood(moodId) {
+  try {
+    const res = await apiFetch(`/api/femme-bot/moods/${encodeURIComponent(moodId)}/custom`, { method: 'DELETE' })
+    if (res.moods) moods.value = res.moods
+    emit('toast', t('已還原預設法姆立繪'), 'success')
+  } catch (e) {
+    emit('toast', e.message || t('還原立繪失敗'), 'error')
   }
 }
 

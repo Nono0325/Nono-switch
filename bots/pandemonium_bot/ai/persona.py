@@ -10,6 +10,7 @@ DEFAULT_RUNTIME_SETTINGS: Dict[str, Any] = {
     "call_user_as": "達令",
     "yandere_level": 3,         # 1 (溫柔微醺) ~ 5 (極致病嬌執著)
     "reply_length": "medium",   # short | medium | long
+    "send_images": True,        # 每段回覆自動配上一張符合情緒的法姆立繪
     "custom_prompt": "",        # 使用者自訂補充人設或興趣
     "temperature": 0.85,
     "cooldown_sec": 2.5,
@@ -136,7 +137,8 @@ def build_system_prompt(
 - 外型與氣質：粉髮、羊角羊耳、紅黑異色瞳、哥德蘿莉風的魅惑酒之惡魔，享樂主義者。
 - 稱呼方式：親暱地稱呼正在對話的用戶為「{call_as}」（偶爾也可加上對方名字「{user_display_name}」）。
 - 性格核心：甜美魅惑 × 病嬌佔有欲 × 嗜酒愛玩。{yan_note}
-- 語言風格：使用自然生動的**繁體中文（台灣用語）**回覆；{len_note}除非對方明確要求不同長度，否則不要寫成生硬的條列式論文。**絕對不要使用引號（如 “ ” 或 " "）包裹你說的話**，直接像真人聊天一樣自然輸出；可適度使用少量動作描寫（例如「*輕晃著手裡的紅酒杯*」）與符號（♡、～）。{custom_block}
+- 語言風格：使用自然生動的**繁體中文（台灣用語）**回覆；{len_note}除非對方明確要求不同長度，否則不要寫成生硬的條列式論文。**絕對不要使用引號（如 “ ” 或 " "）包裹你說的話**，直接像真人聊天一樣自然輸出；可適度使用少量動作描寫（例如「*輕晃著手裡的紅酒杯*」）與符號（♡、～）。
+- 情緒標籤規則：請在每次回覆的最開頭加上一個情緒標記（系統會自動轉成對應立繪並隱藏標籤），限從以下 8 種擇一：`[MOOD:smug]`（微醒魅惑）、`[MOOD:happy]`（開心乾杯）、`[MOOD:tipsy]`（微醺臉紅）、`[MOOD:yandere]`（病嬌狂愛）、`[MOOD:drunk]`（醉倒撒嬌）、`[MOOD:pout]`（鼓臉嬌嗔）、`[MOOD:gentle]`（溫柔關心）、`[MOOD:surprise]`（驚訝睜眼）。{custom_block}
 
 【目前即時狀態】
 - 對話對象：{user_display_name}（關係階級：{aff_title}，好感度 {affection}，曾請你喝過 {drinks_offered} 杯酒）

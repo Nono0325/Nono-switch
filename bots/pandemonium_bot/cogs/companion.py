@@ -5,12 +5,13 @@ import logging
 import os
 import re
 import time
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
+from ai.mood import classify_mood, resolve_mood_image_path
 from ai.persona import (
     FAN_GUIDELINE_SUMMARY,
     build_system_prompt,
@@ -47,6 +48,16 @@ class FemmeSouleCompanion(commands.Cog):
         self._ai_sem = asyncio.Semaphore(cfg.max_concurrent_ai)
         self._tavern_channels = self.db.list_tavern_channels()
         self._settings_path = os.path.join(os.path.dirname(os.path.abspath(self.db.db_path)), "runtime_settings.json")
+        self._assets_dir = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(self.db.db_path)), "..", "assets", "moods"))
+
+    def _build_mood_file(self, mood_id: str, rt: Dict) -> Optional[discord.File]:
+        if not bool(rt.get("send_images", True)):
+            return None
+        img_path = resolve_mood_image_path(self._assets_dir, mood_id)
+        if not img_path:
+            return None
+        ext = os.path.splitext(img_path)[1].lower() or ".jpg"
+        return discord.File(img_path, filename=f"femme_{mood_id}{ext}")
 
     def _get_rt(self) -> Dict:
         rt = load_runtime_settings(self._settings_path)
@@ -74,7 +85,7 @@ class FemmeSouleCompanion(commands.Cog):
         affection_delta: int = 2,
         drinks_delta: int = 0,
         on_chunk=None,
-    ) -> str:
+    ) -> Tuple[str, str]:
         rt = self._get_rt()
         max_turns = max(4, min(30, int(rt.get("max_history_turns", self.cfg.max_history_turns))))
         reply_length = str(rt.get("reply_length") or "medium")
@@ -96,6 +107,8 @@ class FemmeSouleCompanion(commands.Cog):
         async with self._ai_sem:
             res = await self.ai.generate(messages, reply_length=reply_length, on_chunk=on_chunk)
 
+        mood_id = classify_mood(res.text, tipsiness=projected_tipsy, explicit_mood=res.mood)
+
         self.db.record_interaction(
             user_id=user_id,
             display_name=display_name,
@@ -106,7 +119,7 @@ class FemmeSouleCompanion(commands.Cog):
             drinks_delta=drinks_delta,
             max_history_turns=max_turns,
         )
-        return res.text
+        return res.text, mood_id
 
     # ------------------------------------------------------------------
     #  自然聊天監聽：@提及 / 直接回覆機器人 / 私訊 DM / 專屬酒吧頻道
@@ -160,21 +173,28 @@ class FemmeSouleCompanion(commands.Cog):
 
         try:
             async with message.channel.typing():
-                reply_text = await self._generate_companion_reply(
+                reply_text, mood_id = await self._generate_companion_reply(
                     user_id=uid,
                     display_name=message.author.display_name,
                     user_text=content[:1200],
                     on_chunk=_stream_edit,
                 )
             chunks = split_discord_message(reply_text, self.cfg.max_reply_chars)
+            img_file = self._build_mood_file(mood_id, self._get_rt())
             if sent_msg is not None:
-                await sent_msg.edit(content=chunks[0])
+                if img_file is not None:
+                    await sent_msg.edit(content=chunks[0], attachments=[img_file])
+                else:
+                    await sent_msg.edit(content=chunks[0])
                 for extra in chunks[1:]:
                     await message.channel.send(extra)
             else:
                 for idx, chunk in enumerate(chunks):
                     if idx == 0:
-                        await message.reply(chunk, mention_author=False)
+                        if img_file is not None:
+                            await message.reply(chunk, file=img_file, mention_author=False)
+                        else:
+                            await message.reply(chunk, mention_author=False)
                     else:
                         await message.channel.send(chunk)
         except Exception as e:
@@ -206,14 +226,18 @@ class FemmeSouleCompanion(commands.Cog):
             await interaction.edit_original_response(content=partial[: self.cfg.max_reply_chars] + " ▍")
 
         try:
-            reply_text = await self._generate_companion_reply(
+            reply_text, mood_id = await self._generate_companion_reply(
                 user_id=uid,
                 display_name=interaction.user.display_name,
                 user_text=message[:1200],
                 on_chunk=_stream_slash,
             )
             chunks = split_discord_message(reply_text, self.cfg.max_reply_chars)
-            await interaction.edit_original_response(content=chunks[0])
+            img_file = self._build_mood_file(mood_id, self._get_rt())
+            if img_file is not None:
+                await interaction.edit_original_response(content=chunks[0], attachments=[img_file])
+            else:
+                await interaction.edit_original_response(content=chunks[0])
             for extra in chunks[1:]:
                 await interaction.followup.send(extra)
         except Exception as e:
@@ -246,7 +270,7 @@ class FemmeSouleCompanion(commands.Cog):
         await interaction.response.defer(thinking=True)
         try:
             prompt_msg = f"（遞給你一杯「{chosen}」並微笑舉杯）法姆，這杯請你喝，乾杯！"
-            reply_text = await self._generate_companion_reply(
+            reply_text, mood_id = await self._generate_companion_reply(
                 user_id=uid,
                 display_name=interaction.user.display_name,
                 user_text=prompt_msg,
@@ -264,7 +288,12 @@ class FemmeSouleCompanion(commands.Cog):
             embed.set_footer(
                 text=f"法姆醉意：{prof['tipsiness']:.0f}% ({stage_label}) · 好感度：{prof['affection']} (+5)"
             )
-            await interaction.followup.send(embed=embed)
+            img_file = self._build_mood_file(mood_id, self._get_rt())
+            if img_file is not None:
+                embed.set_image(url=f"attachment://{img_file.filename}")
+                await interaction.followup.send(embed=embed, file=img_file)
+            else:
+                await interaction.followup.send(embed=embed)
         except Exception as e:
             logger.exception("/toast error: %s", e)
             await interaction.followup.send("唔……酒杯剛剛滑了一下（AI 服務暫時無回應），請稍後再乾杯！")
@@ -274,7 +303,7 @@ class FemmeSouleCompanion(commands.Cog):
         uid = str(interaction.user.id)
         await interaction.response.defer(thinking=True)
         try:
-            reply_text = await self._generate_companion_reply(
+            reply_text, mood_id = await self._generate_companion_reply(
                 user_id=uid,
                 display_name=interaction.user.display_name,
                 user_text="（遞上一杯冰鎮蜂蜜檸檬醒酒水）法姆，喝點水稍微醒一下酒好不好？",
@@ -289,7 +318,12 @@ class FemmeSouleCompanion(commands.Cog):
                 color=0x38BDF8,
             )
             embed.set_footer(text=f"法姆醉意降至：{prof['tipsiness']:.0f}% ({stage_label}) · 好感度：{prof['affection']}")
-            await interaction.followup.send(embed=embed)
+            img_file = self._build_mood_file(mood_id, self._get_rt())
+            if img_file is not None:
+                embed.set_image(url=f"attachment://{img_file.filename}")
+                await interaction.followup.send(embed=embed, file=img_file)
+            else:
+                await interaction.followup.send(embed=embed)
         except Exception as e:
             logger.exception("/sober error: %s", e)
             prof = self.db.adjust_tipsiness(uid, interaction.user.display_name, -30.0, affection_delta=2)

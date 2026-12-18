@@ -15,9 +15,11 @@ import time
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 import aiohttp
 
+from ai.mood import extract_mood_tag
 from config import BotConfig
 
 _THINK_TAG_RE = re.compile(r"<think>.*?</think>", flags=re.DOTALL | re.IGNORECASE)
+_PARTIAL_MOOD_PREFIX_RE = re.compile(r"^\s*\[\s*M(?:O(?:O(?:D(?::[a-zA-Z_]*)?)?)?)?$", flags=re.IGNORECASE)
 
 REPLY_LENGTH_TOKENS = {
     "short": 140,
@@ -27,13 +29,17 @@ REPLY_LENGTH_TOKENS = {
 
 
 def clean_model_reply(text: str) -> str:
-    """Strip <think>...</think> reasoning blocks, awkward speech quotes (“ ”) & tidy whitespace."""
+    """Strip <think>...</think> blocks, [MOOD:xxx] tags, awkward speech quotes (“ ”) & tidy whitespace."""
     if not text:
         return ""
     cleaned = _THINK_TAG_RE.sub("", text).strip()
     if "<think>" in cleaned.lower():
         idx = cleaned.lower().find("<think>")
         cleaned = cleaned[:idx].strip()
+    _, cleaned = extract_mood_tag(cleaned)
+    # Hide incomplete leading "[MOOD:..." while streaming first few tokens
+    if _PARTIAL_MOOD_PREFIX_RE.match(cleaned):
+        return ""
     # Remove curly double quotes (“ ”) that LLMs often wrap around RP dialogue
     cleaned = cleaned.replace("\u201c", "").replace("\u201d", "")
     # Also strip wrapping ASCII double quotes on individual lines
@@ -70,6 +76,7 @@ class AIResponse:
     model: str
     endpoint: str
     latency_ms: int
+    mood: Optional[str] = None
 
 
 class HybridAIRouter:
@@ -269,6 +276,7 @@ class HybridAIRouter:
                                 break
                         raw_txt = "".join(parts)
 
+                    explicit_mood, _ = extract_mood_tag(raw_txt)
                     txt = clean_model_reply(raw_txt)
                     if not txt:
                         errors.append(f"{ep_clean} ({model}): empty reply")
@@ -280,6 +288,7 @@ class HybridAIRouter:
                         model=model,
                         endpoint=ep_clean,
                         latency_ms=ms,
+                        mood=explicit_mood,
                     )
             except Exception as e:
                 self._tags_cache.pop(ep_clean, None)
@@ -328,7 +337,9 @@ class HybridAIRouter:
             data = await resp.json()
             cands = data.get("candidates") or []
             parts = ((cands[0].get("content") or {}).get("parts") or []) if cands else []
-            txt = clean_model_reply("".join(p.get("text", "") for p in parts))
+            raw_joined = "".join(p.get("text", "") for p in parts)
+            explicit_mood, _ = extract_mood_tag(raw_joined)
+            txt = clean_model_reply(raw_joined)
             if not txt:
                 raise RuntimeError("Gemini 回傳空白內容")
             ms = int((time.perf_counter() - t0) * 1000)
@@ -338,6 +349,7 @@ class HybridAIRouter:
                 model=self.cfg.gemini_model,
                 endpoint="generativelanguage.googleapis.com",
                 latency_ms=ms,
+                mood=explicit_mood,
             )
 
     async def _call_openai(
@@ -369,6 +381,7 @@ class HybridAIRouter:
             data = await resp.json()
             choices = data.get("choices") or []
             raw_txt = ((choices[0].get("message") or {}).get("content") or "") if choices else ""
+            explicit_mood, _ = extract_mood_tag(raw_txt)
             txt = clean_model_reply(raw_txt)
             if not txt:
                 raise RuntimeError("OpenAI 回傳空白內容")
@@ -379,6 +392,7 @@ class HybridAIRouter:
                 model=self.cfg.openai_model,
                 endpoint=self.cfg.openai_base_url,
                 latency_ms=ms,
+                mood=explicit_mood,
             )
 
     async def probe_ollama(self) -> List[Tuple[str, List[str]]]:

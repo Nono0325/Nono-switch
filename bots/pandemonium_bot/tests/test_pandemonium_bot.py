@@ -11,6 +11,7 @@ BOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if BOT_DIR not in sys.path:
     sys.path.insert(0, BOT_DIR)
 
+from ai.mood import classify_mood, extract_mood_tag
 from ai.persona import (
     FAN_GUIDELINE_SUMMARY,
     build_system_prompt,
@@ -149,6 +150,17 @@ class TestPandemoniumBot(unittest.TestCase):
         p_q25 = router._build_ollama_payload("qwen2.5:14b", [{"role": "user", "content": "hi"}], stream=False, reply_length="medium")
         self.assertNotIn("think", p_q25)
         self.assertEqual(p_q25["options"]["num_predict"], 240)
+
+    def test_mood_tag_extraction_and_fallback_classifier(self):
+        m, txt = extract_mood_tag("[MOOD:yandere] 達令今晚別想離開群魔殿囉♡")
+        self.assertEqual(m, "yandere")
+        self.assertEqual(txt, "達令今晚別想離開群魔殿囉♡")
+        self.assertEqual(clean_model_reply("[MOOD:happy] “乾杯♡”"), "乾杯♡")
+        self.assertEqual(clean_model_reply("[MOOD:yan"), "")
+        # Keyword fallback when no explicit tag
+        self.assertEqual(classify_mood("辛苦了達令，來喝點溫熱的休息一下吧", tipsiness=20), "gentle")
+        self.assertEqual(classify_mood("哼！才不要喝醒酒水呢！", tipsiness=40), "pout")
+        self.assertEqual(classify_mood("唔嗯……", tipsiness=95), "drunk")
 
     def test_split_discord_message_chunking(self):
         long_txt = ("呼呼～達令今晚陪我喝一杯嘛♡。" * 150)
