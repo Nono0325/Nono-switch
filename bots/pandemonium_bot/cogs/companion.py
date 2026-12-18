@@ -73,9 +73,11 @@ class FemmeSouleCompanion(commands.Cog):
         tipsiness_delta: float = 2.0,
         affection_delta: int = 2,
         drinks_delta: int = 0,
+        on_chunk=None,
     ) -> str:
         rt = self._get_rt()
         max_turns = max(4, min(30, int(rt.get("max_history_turns", self.cfg.max_history_turns))))
+        reply_length = str(rt.get("reply_length") or "medium")
         prof = self.db.get_profile(user_id, display_name)
         projected_tipsy = max(0.0, min(100.0, prof["tipsiness"] + tipsiness_delta))
         projected_aff = max(0, prof["affection"] + affection_delta)
@@ -92,7 +94,7 @@ class FemmeSouleCompanion(commands.Cog):
         messages = [{"role": "system", "content": sys_prompt}] + history + [{"role": "user", "content": user_text}]
 
         async with self._ai_sem:
-            res = await self.ai.generate(messages)
+            res = await self.ai.generate(messages, reply_length=reply_length, on_chunk=on_chunk)
 
         self.db.record_interaction(
             user_id=user_id,
@@ -146,24 +148,42 @@ class FemmeSouleCompanion(commands.Cog):
                 )
             return
 
+        sent_msg: Optional[discord.Message] = None
+
+        async def _stream_edit(partial: str):
+            nonlocal sent_msg
+            preview = partial[: self.cfg.max_reply_chars] + " ▍"
+            if sent_msg is None:
+                sent_msg = await message.reply(preview, mention_author=False)
+            else:
+                await sent_msg.edit(content=preview)
+
         try:
             async with message.channel.typing():
                 reply_text = await self._generate_companion_reply(
                     user_id=uid,
                     display_name=message.author.display_name,
                     user_text=content[:1200],
+                    on_chunk=_stream_edit,
                 )
-            for idx, chunk in enumerate(split_discord_message(reply_text, self.cfg.max_reply_chars)):
-                if idx == 0:
-                    await message.reply(chunk, mention_author=False)
-                else:
-                    await message.channel.send(chunk)
+            chunks = split_discord_message(reply_text, self.cfg.max_reply_chars)
+            if sent_msg is not None:
+                await sent_msg.edit(content=chunks[0])
+                for extra in chunks[1:]:
+                    await message.channel.send(extra)
+            else:
+                for idx, chunk in enumerate(chunks):
+                    if idx == 0:
+                        await message.reply(chunk, mention_author=False)
+                    else:
+                        await message.channel.send(chunk)
         except Exception as e:
             logger.exception("AI companion reply failed: %s", e)
-            await message.reply(
-                "唔……群魔殿的酒窖線路剛剛閃了一下，達令稍後再叫我一次好不好？（AI 服務暫時無回應）",
-                mention_author=False,
-            )
+            err_txt = "唔……群魔殿的酒窖線路剛剛閃了一下，達令稍後再叫我一次好不好？（AI 服務暫時無回應）"
+            if sent_msg is not None:
+                await sent_msg.edit(content=err_txt)
+            else:
+                await message.reply(err_txt, mention_author=False)
 
     # ------------------------------------------------------------------
     #  Slash Commands
@@ -181,19 +201,24 @@ class FemmeSouleCompanion(commands.Cog):
             return
 
         await interaction.response.defer(thinking=True)
+
+        async def _stream_slash(partial: str):
+            await interaction.edit_original_response(content=partial[: self.cfg.max_reply_chars] + " ▍")
+
         try:
             reply_text = await self._generate_companion_reply(
                 user_id=uid,
                 display_name=interaction.user.display_name,
                 user_text=message[:1200],
+                on_chunk=_stream_slash,
             )
             chunks = split_discord_message(reply_text, self.cfg.max_reply_chars)
-            await interaction.followup.send(chunks[0])
+            await interaction.edit_original_response(content=chunks[0])
             for extra in chunks[1:]:
                 await interaction.followup.send(extra)
         except Exception as e:
             logger.exception("/chat error: %s", e)
-            await interaction.followup.send("唔……吧台的訊號好像醉倒了，請達令稍後再試一次～")
+            await interaction.edit_original_response(content="唔……吧台的訊號好像醉倒了，請達令稍後再試一次～")
 
     @app_commands.command(name="toast", description="請法姆・蘇爾喝一杯特調！（提升她的微醺度與好感度）")
     @app_commands.describe(drink="選擇或輸入要請法姆喝的酒")

@@ -12,8 +12,8 @@ DEFAULT_RUNTIME_SETTINGS: Dict[str, Any] = {
     "reply_length": "medium",   # short | medium | long
     "custom_prompt": "",        # 使用者自訂補充人設或興趣
     "temperature": 0.85,
-    "cooldown_sec": 6.0,
-    "max_history_turns": 12,
+    "cooldown_sec": 2.5,
+    "max_history_turns": 10,
     "tipsiness_decay_per_hour": 8.0,
     "status_text": "群魔殿的微醺夜話 | /chat",
 }

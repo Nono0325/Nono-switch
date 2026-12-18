@@ -125,12 +125,28 @@ class TestPandemoniumBot(unittest.TestCase):
                          )
                      ),
                  ):
-                return await router.generate([{"role": "user", "content": "嗨"}])
+                out = await router.generate([{"role": "user", "content": "嗨"}])
+            await router.close()
+            return out
 
         res = asyncio.run(_run())
         self.assertEqual(res.provider, "gemini")
         self.assertIn("達令", res.text)
         self.assertEqual(router.get_status()["last_provider"], "gemini")
+
+    def test_ollama_payload_speed_options(self):
+        cfg = BotConfig(ollama_keep_alive="60m")
+        router = HybridAIRouter(cfg)
+        p_q3 = router._build_ollama_payload("qwen3:8b", [{"role": "user", "content": "hi"}], stream=True, reply_length="short")
+        self.assertEqual(p_q3["keep_alive"], "60m")
+        self.assertTrue(p_q3["stream"])
+        self.assertIs(p_q3["think"], False)
+        self.assertEqual(p_q3["options"]["num_predict"], 140)
+        self.assertEqual(p_q3["options"]["num_ctx"], 2048)
+
+        p_q25 = router._build_ollama_payload("qwen2.5:14b", [{"role": "user", "content": "hi"}], stream=False, reply_length="medium")
+        self.assertNotIn("think", p_q25)
+        self.assertEqual(p_q25["options"]["num_predict"], 240)
 
     def test_split_discord_message_chunking(self):
         long_txt = ("呼呼～達令今晚陪我喝一杯嘛♡。" * 150)

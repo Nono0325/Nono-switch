@@ -29,8 +29,9 @@ class BotConfig:
     )
     ollama_model: str = "qwen2.5:14b"
     ollama_fallback_models: List[str] = field(
-        default_factory=lambda: ["qwen3:8b", "qwen2.5:7b", "gemma3:4b"]
+        default_factory=lambda: ["qwen2.5:7b", "gemma3:4b", "qwen3:8b"]
     )
+    ollama_keep_alive: str = "60m"
     ollama_timeout_sec: float = 90.0
 
     # Optional Cloud Providers (Gemini / OpenAI Compatible)
@@ -56,9 +57,9 @@ class BotConfig:
             "http://127.0.0.1:11434",
         ]
         fb_models = _split_csv(os.getenv("OLLAMA_FALLBACK_MODELS", "")) or [
-            "qwen3:8b",
             "qwen2.5:7b",
             "gemma3:4b",
+            "qwen3:8b",
         ]
         return cls(
             discord_token=os.getenv("DISCORD_BOT_TOKEN", "").strip(),
@@ -66,6 +67,7 @@ class BotConfig:
             ollama_endpoints=endpoints,
             ollama_model=(os.getenv("OLLAMA_MODEL", "qwen2.5:14b") or "qwen2.5:14b").strip(),
             ollama_fallback_models=fb_models,
+            ollama_keep_alive=(os.getenv("OLLAMA_KEEP_ALIVE", "60m") or "60m").strip(),
             ollama_timeout_sec=float(os.getenv("OLLAMA_TIMEOUT_SEC", "90")),
             gemini_api_key=os.getenv("GEMINI_API_KEY", "").strip(),
             gemini_model=(os.getenv("GEMINI_MODEL", "gemini-2.5-flash") or "gemini-2.5-flash").strip(),

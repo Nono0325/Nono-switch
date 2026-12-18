@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pandemonium Bot - Femme Soule (法姆・蘇爾) AI Companion Discord Bot Entrypoint."""
 
+import asyncio
 import logging
 import os
 import sys
@@ -35,9 +36,14 @@ class PandemoniumBot(commands.Bot):
         self.message_content_enabled = message_content_intent
         self._should_sync = sync_commands
         self._synced = False
+        self._warmed_up = False
         db_abs = cfg.db_path if os.path.isabs(cfg.db_path) else os.path.join(BOT_DIR, cfg.db_path)
         self.db = CompanionDB(db_path=db_abs, tipsiness_decay_per_hour=cfg.tipsiness_decay_per_hour)
         self.ai = HybridAIRouter(cfg)
+
+    async def close(self) -> None:
+        await self.ai.close()
+        await super().close()
 
     async def setup_hook(self) -> None:
         await self.add_cog(FemmeSouleCompanion(self, self.cfg, self.db, self.ai))
@@ -67,6 +73,17 @@ class PandemoniumBot(commands.Bot):
                 name=status_txt,
             )
         )
+        if not self._warmed_up:
+            self._warmed_up = True
+            asyncio.create_task(self._background_warmup())
+
+    async def _background_warmup(self) -> None:
+        try:
+            warmed = await self.ai.warmup()
+            if warmed:
+                logger.info("VRAM Warmup ready: %s (keep_alive=%s)", warmed, self.cfg.ollama_keep_alive)
+        except Exception as e:
+            logger.debug("Warmup skipped: %s", e)
 
 
 def main() -> None:
