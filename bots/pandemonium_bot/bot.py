@@ -26,11 +26,12 @@ logger = logging.getLogger("PandemoniumBot")
 
 
 class PandemoniumBot(commands.Bot):
-    def __init__(self, cfg: BotConfig):
+    def __init__(self, cfg: BotConfig, message_content_intent: bool = True):
         intents = discord.Intents.default()
-        intents.message_content = True  # Required for @mention, reply & tavern channel chat
+        intents.message_content = message_content_intent
         super().__init__(command_prefix="!", intents=intents)
         self.cfg = cfg
+        self.message_content_enabled = message_content_intent
         db_abs = cfg.db_path if os.path.isabs(cfg.db_path) else os.path.join(BOT_DIR, cfg.db_path)
         self.db = CompanionDB(db_path=db_abs, tipsiness_decay_per_hour=cfg.tipsiness_decay_per_hour)
         self.ai = HybridAIRouter(cfg)
@@ -42,9 +43,10 @@ class PandemoniumBot(commands.Bot):
 
     async def on_ready(self) -> None:
         logger.info(
-            "Logged in as %s (ID: %s) | AI mode=%s | Ollama endpoints=%s",
+            "Logged in as %s (ID: %s) | message_content=%s | AI mode=%s | Ollama endpoints=%s",
             self.user,
             self.user.id if self.user else "?",
+            self.message_content_enabled,
             self.cfg.ai_provider,
             self.cfg.ollama_endpoints,
         )
@@ -63,8 +65,17 @@ def main() -> None:
             "Missing DISCORD_BOT_TOKEN! Please copy .env.example to .env and fill in your Discord Bot Token."
         )
         sys.exit(1)
-    bot = PandemoniumBot(cfg)
-    bot.run(cfg.discord_token, log_handler=None)
+    try:
+        bot = PandemoniumBot(cfg, message_content_intent=True)
+        bot.run(cfg.discord_token, log_handler=None)
+    except discord.errors.PrivilegedIntentsRequired:
+        logger.warning(
+            "MESSAGE CONTENT INTENT is not enabled in Discord Developer Portal. "
+            "Falling back to standard intents (/chat, /toast, @mention & DM all work; "
+            "enable Message Content Intent in Portal for /set-channel auto-reply without @mention)."
+        )
+        bot = PandemoniumBot(cfg, message_content_intent=False)
+        bot.run(cfg.discord_token, log_handler=None)
 
 
 if __name__ == "__main__":
