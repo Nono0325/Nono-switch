@@ -52,6 +52,8 @@ scripts/*
 !scripts/restore-master.sh
 !scripts/install-tft-service.sh
 !scripts/run_full_check.py
+!scripts/failover/
+!scripts/failover/*
 
 # Media and screenshots
 *.png
