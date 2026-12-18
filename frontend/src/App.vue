@@ -205,10 +205,16 @@
               ({{ $t('最近鏡像：') }}{{ snapshot.storage_ha.last_sync_iso }})
             </span>
           </div>
-          <button @click="selectNav('settings')"
-            class="shrink-0 px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">
-            {{ $t('檢視雙碟容災狀態 →') }}
-          </button>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button v-if="snapshot.storage_ha.can_failback_ssd" @click="handleFailbackSsd" :disabled="failbackBusy"
+              class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition disabled:opacity-50">
+              {{ failbackBusy ? $t('正在檢查並切回 SSD...') : $t('🚀 一鍵安全切回主 NVMe SSD') }}
+            </button>
+            <button @click="selectNav('settings')"
+              class="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">
+              {{ $t('檢視雙碟容災狀態 →') }}
+            </button>
+          </div>
         </div>
 
         <!-- 首次法律與免責聲明確認橫幅（已同意後自動隱藏） -->
@@ -802,6 +808,26 @@ async function handleAuthReady(res) {
   await fetchSnapshot()
   apiFetch('/api/workspace/embed-config').then(cfg => { embedConfig.value = cfg || {} }).catch(() => {})
   connectWebSocket()
+}
+
+const failbackBusy = ref(false)
+
+async function handleFailbackSsd() {
+  const model = snapshot.value?.storage_ha?.primary_ssd_model || 'NVMe SSD'
+  const dev = snapshot.value?.storage_ha?.primary_ssd_device || '/dev/sda2'
+  if (!window.confirm(`${t('確定要檢查主 SSD 並安全切回？')}\n(${model} · ${dev})`)) return
+  failbackBusy.value = true
+  try {
+    await apiFetch('/api/v12/storage-ha/failback-ssd', {
+      method: 'POST',
+      body: { sync_back: true },
+    })
+    showToast(t('已完成 SSD 檢查與資料回補，Pi 4 將於 2 秒後重啟切回主 NVMe SSD（約 40 秒後自動恢復連線）'), 'success')
+  } catch (e) {
+    showToast(e.message || t('切回主 SSD 失敗'), 'error')
+  } finally {
+    failbackBusy.value = false
+  }
 }
 
 async function fetchSnapshot() {

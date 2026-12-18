@@ -414,6 +414,34 @@ class V12OpsService:
             pass
         return "unknown"
 
+    def _detect_primary_usb_ssd(self) -> Dict[str, Any]:
+        """偵測是否已插回可開機之主 USB SSD（含 vfat P1 + ext4 P2）"""
+        if os.name == "nt":
+            return {"detected": False, "device": "", "model": ""}
+        try:
+            p = subprocess.run(
+                ["lsblk", "-J", "-o", "NAME,MODEL,TRAN,FSTYPE,PARTUUID"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=4,
+            )
+            if p.returncode != 0 or not p.stdout.strip():
+                return {"detected": False, "device": "", "model": ""}
+            data = json.loads(p.stdout)
+            for dev in data.get("blockdevices") or []:
+                if (dev.get("tran") or "").lower() != "usb":
+                    continue
+                children = dev.get("children") or []
+                has_vfat = any((ch.get("fstype") or "").lower() == "vfat" for ch in children)
+                ext4_part = next((ch for ch in children if (ch.get("fstype") or "").lower() == "ext4"), None)
+                if has_vfat and ext4_part:
+                    return {
+                        "detected": True,
+                        "device": f"/dev/{ext4_part.get('name', '')}",
+                        "model": (dev.get("model") or "USB SSD").strip(),
+                    }
+        except Exception:
+            pass
+        return {"detected": False, "device": "", "model": ""}
+
     def get_storage_ha_status(self, force_refresh: bool = False) -> Dict[str, Any]:
         now = time.time()
         if not force_refresh and self._storage_ha_cache is not None and (now - self._storage_ha_cache_ts) < 15.0:
@@ -464,6 +492,8 @@ class V12OpsService:
         last_ts = float(last_sync.get("ts") or 0)
         sync_age_hours = round((now - last_ts) / 3600.0, 1) if last_ts > 0 else None
 
+        primary_ssd = self._detect_primary_usb_ssd() if boot_media == "sd_failover" else {"detected": boot_media == "ssd_primary", "device": root_dev if boot_media == "ssd_primary" else "", "model": ""}
+
         res = {
             "boot_media": boot_media,
             "root_device": root_dev,
@@ -472,6 +502,10 @@ class V12OpsService:
             "ssd_guard_active": ssd_guard_active,
             "mirror_timer_active": mirror_timer_active,
             "can_sync_sd": boot_media == "ssd_primary" and standby_sd_present,
+            "primary_ssd_detected": bool(primary_ssd.get("detected")),
+            "primary_ssd_device": primary_ssd.get("device") or "",
+            "primary_ssd_model": primary_ssd.get("model") or "",
+            "can_failback_ssd": boot_media == "sd_failover" and bool(primary_ssd.get("detected")),
             "last_sync_ok": bool(last_sync.get("ok")) if last_sync else False,
             "last_sync_mode": last_sync.get("mode") or "",
             "last_sync_iso": last_sync.get("iso") or "",
@@ -534,6 +568,39 @@ class V12OpsService:
             "mode": clean_mode,
             "output": (p.stdout or "").strip()[-800:],
             "storage_ha": refreshed,
+        }
+
+    def trigger_ssd_failback(self, sync_back: bool = True) -> Dict[str, Any]:
+        """從備援 SD 容災模式安全檢查、回補資料並一鍵重啟切回主 NVMe SSD"""
+        st = self.get_storage_ha_status(force_refresh=True)
+        if os.name == "nt":
+            raise RuntimeError("切回主 SSD 僅支援在 Linux Pi 4 Master 實機執行")
+        if st.get("boot_media") != "sd_failover":
+            raise RuntimeError("目前已在主 SSD 開機運行，無需執行切回作業")
+        if not st.get("primary_ssd_detected"):
+            raise RuntimeError("尚未偵測到可開機的主 USB NVMe SSD，請先確認 SSD 已接回")
+
+        script_path = "/usr/local/sbin/rack-ssd-failback.sh"
+        if not os.path.isfile(script_path):
+            raise RuntimeError("尚未安裝 rack-ssd-failback.sh 容災切回腳本")
+
+        mode = "sync" if sync_back else "nosync"
+        p = subprocess.run(
+            ["sudo", "-n", script_path, mode],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=180,
+        )
+        if p.returncode != 0:
+            err_msg = (p.stderr or p.stdout or f"exit={p.returncode}").strip()
+            raise RuntimeError(f"切回主 SSD 失敗：{err_msg[-400:]}")
+        return {
+            "status": "rebooting_to_ssd",
+            "mode": mode,
+            "target_device": st.get("primary_ssd_device") or "",
+            "target_model": st.get("primary_ssd_model") or "",
+            "output": (p.stdout or "").strip()[-800:],
         }
 
     def get_overview(self) -> Dict[str, Any]:

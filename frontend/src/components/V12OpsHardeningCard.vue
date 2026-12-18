@@ -62,6 +62,10 @@
           </div>
         </div>
         <div class="flex flex-wrap items-center gap-1.5">
+          <button v-if="storageHa.can_failback_ssd" type="button" @click="triggerSsdFailback(true)" :disabled="busyFailback"
+            class="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold disabled:opacity-45">
+            {{ busyFailback ? $t('正在檢查並切回 SSD...') : $t('🚀 一鍵安全切回主 NVMe SSD') }}
+          </button>
           <button type="button" @click="triggerSdSync('fast')" :disabled="busySdSync || !storageHa.can_sync_sd"
             class="px-2.5 py-1 rounded-lg rm-btn-primary text-[11px] font-semibold disabled:opacity-45">
             {{ busySdSync ? $t('冷同步中...') : $t('⚡ 立即冷同步 SD (快速)') }}
@@ -211,6 +215,7 @@ const busyDownsample = ref(false)
 const lastDownsampleMsg = ref('')
 const busyDrill = ref(false)
 const busySdSync = ref(false)
+const busyFailback = ref(false)
 const lastSdSyncMsg = ref('')
 
 const logNode = ref('master_pi')
@@ -278,6 +283,26 @@ async function triggerSdSync(mode = 'fast') {
     emit('toast', e.message || t('備援 SD 同步失敗'), 'error')
   } finally {
     busySdSync.value = false
+  }
+}
+
+async function triggerSsdFailback(syncBack = true) {
+  const model = storageHa.value.primary_ssd_model || 'NVMe SSD'
+  const dev = storageHa.value.primary_ssd_device || '/dev/sda2'
+  if (!window.confirm(`${t('確定要檢查主 SSD 並安全切回？')}\n(${model} · ${dev})`)) return
+  busyFailback.value = true
+  lastSdSyncMsg.value = ''
+  try {
+    const res = await apiFetch('/api/v12/storage-ha/failback-ssd', {
+      method: 'POST',
+      body: { sync_back: syncBack },
+    })
+    lastSdSyncMsg.value = `🚀 ${t('已完成 SSD 檢查與資料回補，Pi 4 將於 2 秒後重啟切回主 NVMe SSD（約 40 秒後自動恢復連線）')} (${res.target_device || dev})`
+    emit('toast', t('已完成 SSD 檢查與資料回補，Pi 4 將於 2 秒後重啟切回主 NVMe SSD（約 40 秒後自動恢復連線）'), 'success')
+  } catch (e) {
+    emit('toast', e.message || t('切回主 SSD 失敗'), 'error')
+  } finally {
+    busyFailback.value = false
   }
 }
 

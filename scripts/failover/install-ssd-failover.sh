@@ -63,9 +63,10 @@ StandardError=journal
 WantedBy=multi-user.target
 EOF
 
-echo "=== [3/6] Installing Atomic Standby SD Cold-Mirror & Systemd Timers ==="
+echo "=== [3/6] Installing Atomic Standby SD Cold-Mirror, SSD Failback & Systemd Timers ==="
 cp -f "${SCRIPT_DIR}/rack-sd-mirror.sh" /usr/local/sbin/rack-sd-mirror.sh
-chmod 755 /usr/local/sbin/rack-sd-mirror.sh
+cp -f "${SCRIPT_DIR}/rack-ssd-failback.sh" /usr/local/sbin/rack-ssd-failback.sh
+chmod 755 /usr/local/sbin/rack-sd-mirror.sh /usr/local/sbin/rack-ssd-failback.sh
 
 cat > /etc/systemd/system/rack-sd-mirror-fast.service <<'EOF'
 [Unit]
@@ -130,9 +131,9 @@ for mp in $(lsblk -nr -o MOUNTPOINT /dev/mmcblk0 2>/dev/null | awk 'NF'); do
   fi
 done
 
-echo "=== [5/6] Configuring Narrow Sudoers Allowlist for UI Cold-Sync Button ==="
+echo "=== [5/6] Configuring Narrow Sudoers Allowlist for UI Cold-Sync & Failback Buttons ==="
 cat > /etc/sudoers.d/rack-sd-mirror <<'EOF'
-nono-pi4-4g-02 ALL=(root) NOPASSWD: /usr/local/sbin/rack-sd-mirror.sh fast, /usr/local/sbin/rack-sd-mirror.sh full
+nono-pi4-4g-02 ALL=(root) NOPASSWD: /usr/local/sbin/rack-sd-mirror.sh fast, /usr/local/sbin/rack-sd-mirror.sh full, /usr/local/sbin/rack-ssd-failback.sh sync, /usr/local/sbin/rack-ssd-failback.sh nosync
 EOF
 chmod 440 /etc/sudoers.d/rack-sd-mirror
 visudo -cf /etc/sudoers.d/rack-sd-mirror

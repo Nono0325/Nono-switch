@@ -282,3 +282,34 @@ class AlertService:
                    VALUES (?, ?, ?, ?, ?, ?, ?, 0)""",
                 (now, severity, target_key, rule["id"], title, message, notified),
             )
+
+    def record_custom_event(
+        self,
+        rule_id: str,
+        severity: str,
+        title: str,
+        message: str,
+        node_id: str = "master_pi",
+        allow_push: bool = True,
+    ):
+        """同步記錄系統自訂告警事件（如容災切換、備份演練異常）並依設定推播"""
+        now = time.time()
+        notified = 0
+        try:
+            silenced = self.get_silence_status()["active"]
+            if allow_push and not silenced:
+                for ch in self.list_channels(include_secrets=True):
+                    if ch.get("enabled"):
+                        try:
+                            self.send_via_channel(ch, title, message)
+                            notified = 1
+                        except Exception as e:
+                            logger.warning(f"自訂告警推播失敗 ({ch['name']}): {e}")
+        except Exception:
+            pass
+        with self.db._lock, self.db._connect() as conn:
+            conn.execute(
+                """INSERT INTO alert_events (ts, severity, device_id, rule_id, title, message, notified, acknowledged)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, 0)""",
+                (now, severity, node_id, rule_id, title, message, notified),
+            )

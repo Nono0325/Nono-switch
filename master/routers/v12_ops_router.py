@@ -64,4 +64,16 @@ def create_v12_ops_router(listener) -> APIRouter:
         except RuntimeError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    @router.post("/storage-ha/failback-ssd")
+    async def trigger_v12_ssd_failback(payload: dict = None):
+        p = payload or {}
+        sync_back = bool(p.get("sync_back", True))
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.v12_ops.trigger_ssd_failback, sync_back)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except RuntimeError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     return router

@@ -2227,4 +2227,9 @@ export default {
   '尚未執行': 'Not yet run',
   '備援 SD 卡冷同步完成（已自動卸載保護）': 'Standby SD cold mirror completed & unmounted safely',
   '備援 SD 同步失敗': 'Standby SD cold mirror failed',
+  '正在檢查並切回 SSD...': 'Checking SSD & failing back...',
+  '🚀 一鍵安全切回主 NVMe SSD': '🚀 One-Click Failback to Primary NVMe SSD',
+  '確定要檢查主 SSD 並安全切回？': 'Verify primary NVMe SSD, sync latest SD database back, and reboot onto SSD?',
+  '已完成 SSD 檢查與資料回補，Pi 4 將於 2 秒後重啟切回主 NVMe SSD（約 40 秒後自動恢復連線）': 'SSD verified & data synced back. Pi 4 will reboot onto primary NVMe SSD in 2s (~40s to reconnect).',
+  '切回主 SSD 失敗': 'Failback to primary SSD failed',
 }
