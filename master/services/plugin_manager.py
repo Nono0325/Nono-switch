@@ -357,6 +357,22 @@ OFFICIAL_CATALOG: List[Dict[str, Any]] = [
         "source": "official",
         "config": {"default_model": "auto:deep", "remind_days": [7, 3, 1]},
     },
+    # --- v12.3 原生插件 (Femme Soule Discord AI 陪聊設定中樞) ---
+    {
+        "id": "addon_femme_soule_bot",
+        "tab_id": "femme_soule",
+        "name": "Femme Soule 陪聊機器人",
+        "icon": "🍷",
+        "group": "ai",
+        "version": "1.0.0",
+        "description": "《酒鬼女神的酒詭》病嬌酒鬼女神 Discord AI 陪聊控制中心：服務啟停、機櫃本地模型切換、病嬌度與自訂人設熱更新、常客好感與日誌檢視",
+        "tier": "community",
+        "core": False,
+        "removable": True,
+        "enabled": True,
+        "source": "official",
+        "config": {},
+    },
 ]
 
 # Plugin SDK v2：一鍵容器化插件目錄 (P5–P10)，支援安裝前資源防呆、SSH TOFU 部署與安全卸載

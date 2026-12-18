@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import os
 import re
 import time
 from typing import Dict, List, Optional
@@ -16,6 +17,7 @@ from ai.persona import (
     format_status_snapshot,
     get_affection_title,
     get_tipsiness_stage,
+    load_runtime_settings,
 )
 from ai.router import HybridAIRouter, split_discord_message
 from config import BotConfig
@@ -44,11 +46,20 @@ class FemmeSouleCompanion(commands.Cog):
         self._user_last_ts: Dict[str, float] = {}
         self._ai_sem = asyncio.Semaphore(cfg.max_concurrent_ai)
         self._tavern_channels = self.db.list_tavern_channels()
+        self._settings_path = os.path.join(os.path.dirname(os.path.abspath(self.db.db_path)), "runtime_settings.json")
+
+    def _get_rt(self) -> Dict:
+        rt = load_runtime_settings(self._settings_path)
+        self.ai.cfg.temperature = max(0.1, min(1.3, float(rt.get("temperature", self.cfg.temperature))))
+        self.db.decay_per_hour = max(0.0, float(rt.get("tipsiness_decay_per_hour", self.cfg.tipsiness_decay_per_hour)))
+        return rt
 
     def _check_cooldown(self, user_id: str) -> float:
+        rt = self._get_rt()
+        cd = max(1.0, float(rt.get("cooldown_sec", self.cfg.cooldown_sec)))
         now = time.monotonic()
         last = self._user_last_ts.get(user_id, 0.0)
-        rem = self.cfg.cooldown_sec - (now - last)
+        rem = cd - (now - last)
         if rem > 0:
             return rem
         self._user_last_ts[user_id] = now
@@ -63,6 +74,8 @@ class FemmeSouleCompanion(commands.Cog):
         affection_delta: int = 2,
         drinks_delta: int = 0,
     ) -> str:
+        rt = self._get_rt()
+        max_turns = max(4, min(30, int(rt.get("max_history_turns", self.cfg.max_history_turns))))
         prof = self.db.get_profile(user_id, display_name)
         projected_tipsy = max(0.0, min(100.0, prof["tipsiness"] + tipsiness_delta))
         projected_aff = max(0, prof["affection"] + affection_delta)
@@ -73,8 +86,9 @@ class FemmeSouleCompanion(commands.Cog):
             tipsiness=projected_tipsy,
             affection=projected_aff,
             drinks_offered=projected_drinks,
+            runtime_settings=rt,
         )
-        history = self.db.get_recent_messages(user_id, max_turns=self.cfg.max_history_turns)
+        history = self.db.get_recent_messages(user_id, max_turns=max_turns)
         messages = [{"role": "system", "content": sys_prompt}] + history + [{"role": "user", "content": user_text}]
 
         async with self._ai_sem:
@@ -88,7 +102,7 @@ class FemmeSouleCompanion(commands.Cog):
             tipsiness_delta=tipsiness_delta,
             affection_delta=affection_delta,
             drinks_delta=drinks_delta,
-            max_history_turns=self.cfg.max_history_turns,
+            max_history_turns=max_turns,
         )
         return res.text
 
@@ -102,6 +116,7 @@ class FemmeSouleCompanion(commands.Cog):
 
         is_dm = message.guild is None
         is_mentioned = self.bot.user in message.mentions
+        self._tavern_channels = self.db.list_tavern_channels()
         is_tavern_ch = str(message.channel.id) in self._tavern_channels
         is_reply_to_bot = False
         if message.reference and message.reference.resolved:

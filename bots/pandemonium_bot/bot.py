@@ -13,6 +13,7 @@ BOT_DIR = os.path.dirname(os.path.abspath(__file__))
 if BOT_DIR not in sys.path:
     sys.path.insert(0, BOT_DIR)
 
+from ai.persona import load_runtime_settings
 from ai.router import HybridAIRouter
 from cogs.companion import FemmeSouleCompanion
 from config import BotConfig
@@ -57,10 +58,13 @@ class PandemoniumBot(commands.Bot):
                 logger.info("Synced %d slash commands to Discord.", len(synced))
             except Exception as e:
                 logger.warning("Slash command sync skipped/delayed: %s", e)
+        rt_path = os.path.join(os.path.dirname(os.path.abspath(self.db.db_path)), "runtime_settings.json")
+        rt = load_runtime_settings(rt_path)
+        status_txt = str(rt.get("status_text") or "群魔殿的微醺夜話 | /chat")[:120]
         await self.change_presence(
             activity=discord.Activity(
                 type=discord.ActivityType.listening,
-                name="群魔殿的微醺夜話 | /chat",
+                name=status_txt,
             )
         )
 

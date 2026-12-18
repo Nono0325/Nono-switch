@@ -18,6 +18,9 @@ fi
 ./venv/bin/pip install -q -r requirements.txt
 
 sudo cp -f deploy/pandemonium-bot.service /etc/systemd/system/pandemonium-bot.service
+echo 'nono-pi4-4g-02 ALL=(root) NOPASSWD: /usr/bin/systemctl start pandemonium-bot.service, /usr/bin/systemctl stop pandemonium-bot.service, /usr/bin/systemctl restart pandemonium-bot.service' | sudo tee /etc/sudoers.d/rack-femme-bot >/dev/null
+sudo chmod 440 /etc/sudoers.d/rack-femme-bot
+sudo visudo -cf /etc/sudoers.d/rack-femme-bot
 sudo systemctl daemon-reload
 sudo systemctl enable --now pandemonium-bot.service
 sudo systemctl status pandemonium-bot.service --no-pager -l

@@ -336,6 +336,11 @@
           @toast="showToast"
         />
 
+        <!-- v12.3 原生插件 (Femme Soule 病嬌酒鬼女神 Discord AI 陪聊設定中心) -->
+        <FemmeSouleBotView v-else-if="currentTab === 'femme_soule'"
+          @toast="showToast"
+        />
+
         <!-- 使用者自訂插件工作台 -->
         <div v-else-if="activeCustomPlugin" class="rm-card p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -457,6 +462,7 @@ const TAB_LOADERS = {
   web_clipper: () => import('./views/PluginAppsView.vue'),
   net_diag: () => import('./views/PluginAppsView.vue'),
   cs_grad: () => import('./views/CSGradAssistantView.vue'),
+  femme_soule: () => import('./views/FemmeSouleBotView.vue'),
   openwebui: () => import('./views/EmbeddedWorkspaceView.vue'),
   openclaw: () => import('./views/EmbeddedWorkspaceView.vue')
 }
@@ -484,6 +490,7 @@ const SettingsOtaView = defineAsyncComponent(TAB_LOADERS.settings)
 const V5OperationsSuiteCard = defineAsyncComponent(TAB_LOADERS.tft)
 const PluginAppsView = defineAsyncComponent(TAB_LOADERS.voice_notes)
 const CSGradAssistantView = defineAsyncComponent(TAB_LOADERS.cs_grad)
+const FemmeSouleBotView = defineAsyncComponent(TAB_LOADERS.femme_soule)
 const EmbeddedWorkspaceView = defineAsyncComponent(TAB_LOADERS.openwebui)
 
 const { t, td } = useI18n()
@@ -644,6 +651,7 @@ const navGroups = computed(() => {
       items: [
         { id: 'courses', icon: '🎓', label: t('課程講義秒查') },
         { id: 'cs_grad', icon: '🎓', label: t('資工碩班書審雷達') },
+        { id: 'femme_soule', icon: '🍷', label: t('Femme Soule 陪聊機器人') },
         { id: 'voice_notes', icon: '🎙️', label: t('語音轉文字 AI 筆記') },
         { id: 'web_clipper', icon: '🔖', label: t('AI 網頁剪藏庫') },
         { id: 'openwebui', icon: '💬', label: t('Open WebUI 對話') },
