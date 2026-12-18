@@ -1,0 +1,18 @@
+[Unit]
+Description=Pandemonium Bot - Femme Soule AI Companion Discord Bot
+After=network-online.target rack-master.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nono-pi4-4g-02
+WorkingDirectory=/home/nono-pi4-4g-02/rack-master/bots/pandemonium_bot
+EnvironmentFile=/home/nono-pi4-4g-02/rack-master/bots/pandemonium_bot/.env
+ExecStart=/home/nono-pi4-4g-02/rack-master/bots/pandemonium_bot/venv/bin/python /home/nono-pi4-4g-02/rack-master/bots/pandemonium_bot/bot.py
+Restart=always
+RestartSec=5
+UMask=0077
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

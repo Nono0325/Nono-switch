@@ -1,0 +1,144 @@
+import asyncio
+import os
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime
+from unittest.mock import AsyncMock, patch
+
+BOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if BOT_DIR not in sys.path:
+    sys.path.insert(0, BOT_DIR)
+
+from ai.persona import (
+    FAN_GUIDELINE_SUMMARY,
+    build_system_prompt,
+    get_affection_title,
+    get_tipsiness_stage,
+)
+from ai.router import AIResponse, HybridAIRouter, clean_model_reply, split_discord_message
+from config import BotConfig
+from storage.db import CompanionDB
+
+
+class TestPandemoniumBot(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.db_path = os.path.join(self.tmp.name, "test_pandemonium.db")
+        self.db = CompanionDB(db_path=self.db_path, tipsiness_decay_per_hour=10.0)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_four_stage_tipsiness_and_system_prompt(self):
+        self.assertEqual(get_tipsiness_stage(10)[0], "sober")
+        self.assertEqual(get_tipsiness_stage(50)[0], "tipsy")
+        self.assertEqual(get_tipsiness_stage(85)[0], "drunk")
+        self.assertEqual(get_tipsiness_stage(98)[0], "wasted")
+
+        p_night = build_system_prompt(
+            user_display_name="Nono",
+            tipsiness=80,
+            affection=120,
+            drinks_offered=5,
+            now=datetime(2026, 12, 18, 23, 30),
+        )
+        self.assertIn("法姆・蘇爾", p_night)
+        self.assertIn("Nono", p_night)
+        self.assertIn("深夜", p_night)
+        self.assertIn("開場影片", p_night)
+        self.assertIn("開場影片", FAN_GUIDELINE_SUMMARY)
+        self.assertEqual(get_affection_title(220), "💍 群魔殿永恆契約・頭號達令")
+
+    def test_clean_model_reply_strips_think_blocks(self):
+        raw = "<think>我應該用病嬌語氣回答達令</think>\n呼呼～達令今晚怎麼這麼晚才來群魔殿呢♡"
+        self.assertEqual(clean_model_reply(raw), "呼呼～達令今晚怎麼這麼晚才來群魔殿呢♡")
+        raw_unclosed = "達令別走嘛♡<think>internal reasoning..."
+        self.assertEqual(clean_model_reply(raw_unclosed), "達令別走嘛♡")
+
+    def test_sqlite_memory_affection_decay_and_channels(self):
+        prof = self.db.get_profile("u1", "Nono")
+        self.assertEqual(prof["tipsiness"], 20.0)
+        self.assertEqual(prof["affection"], 0)
+
+        prof2 = self.db.record_interaction(
+            user_id="u1",
+            display_name="Nono",
+            user_msg="法姆晚安",
+            bot_reply="呼呼～達令晚安♡",
+            tipsiness_delta=35.0,
+            affection_delta=10,
+            drinks_delta=1,
+            max_history_turns=6,
+        )
+        self.assertEqual(prof2["tipsiness"], 55.0)
+        self.assertEqual(prof2["affection"], 10)
+        self.assertEqual(prof2["drinks_offered"], 1)
+
+        hist = self.db.get_recent_messages("u1", max_turns=6)
+        self.assertEqual(len(hist), 2)
+        self.assertEqual(hist[0]["role"], "user")
+        self.assertEqual(hist[1]["role"], "assistant")
+
+        # Verify natural sobering decay after simulated 2 hours
+        with self.db._lock, self.db._connect() as conn:
+            conn.execute("UPDATE user_profiles SET last_interaction_ts = ? WHERE user_id = 'u1'", (time.time() - 7200,))
+        prof_decayed = self.db.get_profile("u1", "Nono")
+        self.assertLess(prof_decayed["tipsiness"], 40.0)
+
+        # Verify clear_history preserves affection
+        cleared = self.db.clear_history("u1")
+        self.assertEqual(cleared, 2)
+        self.assertEqual(self.db.get_recent_messages("u1"), [])
+        self.assertEqual(self.db.get_profile("u1")["affection"], 10)
+
+        # Verify tavern channels CRUD
+        self.db.add_tavern_channel(123456, 999)
+        self.assertIn("123456", self.db.list_tavern_channels())
+        self.assertTrue(self.db.remove_tavern_channel(123456))
+        self.assertNotIn("123456", self.db.list_tavern_channels())
+
+    def test_hybrid_router_model_selection_and_cloud_fallback(self):
+        cfg = BotConfig(
+            ai_provider="auto",
+            ollama_model="qwen2.5:14b",
+            ollama_fallback_models=["qwen3:8b", "gemma3:4b"],
+            gemini_api_key="fake_key_for_mock_test",
+        )
+        router = HybridAIRouter(cfg)
+        self.assertEqual(router._pick_ollama_model(["gemma3:4b", "qwen3:8b"]), "qwen3:8b")
+        self.assertEqual(router._pick_ollama_model(["nomic-embed-text", "llama3:8b"]), "llama3:8b")
+
+        async def _run():
+            with patch.object(router, "_call_ollama", new=AsyncMock(side_effect=RuntimeError("offline"))), \
+                 patch.object(
+                     router,
+                     "_call_gemini",
+                     new=AsyncMock(
+                         return_value=AIResponse(
+                             text="達令～即使停電我也在這裡等你♡",
+                             provider="gemini",
+                             model="gemini-2.5-flash",
+                             endpoint="gemini",
+                             latency_ms=120,
+                         )
+                     ),
+                 ):
+                return await router.generate([{"role": "user", "content": "嗨"}])
+
+        res = asyncio.run(_run())
+        self.assertEqual(res.provider, "gemini")
+        self.assertIn("達令", res.text)
+        self.assertEqual(router.get_status()["last_provider"], "gemini")
+
+    def test_split_discord_message_chunking(self):
+        long_txt = ("呼呼～達令今晚陪我喝一杯嘛♡。" * 150)
+        chunks = split_discord_message(long_txt, limit=1800)
+        self.assertGreater(len(chunks), 1)
+        for ch in chunks:
+            self.assertLessEqual(len(ch), 1800)
+
+
+if __name__ == "__main__":
+    unittest.main()

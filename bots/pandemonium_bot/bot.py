@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Pandemonium Bot - Femme Soule (法姆・蘇爾) AI Companion Discord Bot Entrypoint."""
+
+import logging
+import os
+import sys
+
+import discord
+from discord.ext import commands
+
+# Ensure local bot package imports work regardless of CWD
+BOT_DIR = os.path.dirname(os.path.abspath(__file__))
+if BOT_DIR not in sys.path:
+    sys.path.insert(0, BOT_DIR)
+
+from ai.router import HybridAIRouter
+from cogs.companion import FemmeSouleCompanion
+from config import BotConfig
+from storage.db import CompanionDB
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+logger = logging.getLogger("PandemoniumBot")
+
+
+class PandemoniumBot(commands.Bot):
+    def __init__(self, cfg: BotConfig):
+        intents = discord.Intents.default()
+        intents.message_content = True  # Required for @mention, reply & tavern channel chat
+        super().__init__(command_prefix="!", intents=intents)
+        self.cfg = cfg
+        db_abs = cfg.db_path if os.path.isabs(cfg.db_path) else os.path.join(BOT_DIR, cfg.db_path)
+        self.db = CompanionDB(db_path=db_abs, tipsiness_decay_per_hour=cfg.tipsiness_decay_per_hour)
+        self.ai = HybridAIRouter(cfg)
+
+    async def setup_hook(self) -> None:
+        await self.add_cog(FemmeSouleCompanion(self, self.cfg, self.db, self.ai))
+        synced = await self.tree.sync()
+        logger.info("Synced %d slash commands to Discord.", len(synced))
+
+    async def on_ready(self) -> None:
+        logger.info(
+            "Logged in as %s (ID: %s) | AI mode=%s | Ollama endpoints=%s",
+            self.user,
+            self.user.id if self.user else "?",
+            self.cfg.ai_provider,
+            self.cfg.ollama_endpoints,
+        )
+        await self.change_presence(
+            activity=discord.Activity(
+                type=discord.ActivityType.listening,
+                name="群魔殿的微醺夜話 | /chat",
+            )
+        )
+
+
+def main() -> None:
+    cfg = BotConfig.from_env()
+    if not cfg.discord_token:
+        logger.error(
+            "Missing DISCORD_BOT_TOKEN! Please copy .env.example to .env and fill in your Discord Bot Token."
+        )
+        sys.exit(1)
+    bot = PandemoniumBot(cfg)
+    bot.run(cfg.discord_token, log_handler=None)
+
+
+if __name__ == "__main__":
+    main()
