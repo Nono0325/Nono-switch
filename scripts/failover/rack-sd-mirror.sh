@@ -129,8 +129,13 @@ else
     --exclude='frontend/node_modules/*' \
     "${REPO_DIR}/" "${MNT}${REPO_DIR}/"
 
-  # Sync critical failover & service configs
+  # Sync critical failover, rack & Femme Soule bot service configs
   rsync -a /etc/systemd/system/rack-*.service /etc/systemd/system/rack-*.timer "${MNT}/etc/systemd/system/" 2>/dev/null || true
+  if [ -f /etc/systemd/system/pandemonium-bot.service ]; then
+    rsync -a /etc/systemd/system/pandemonium-bot.service "${MNT}/etc/systemd/system/"
+    mkdir -p "${MNT}/etc/systemd/system/multi-user.target.wants"
+    ln -sf /etc/systemd/system/pandemonium-bot.service "${MNT}/etc/systemd/system/multi-user.target.wants/pandemonium-bot.service"
+  fi
   if [ -d /etc/systemd/system/rack-master.service.d ]; then
     mkdir -p "${MNT}/etc/systemd/system/rack-master.service.d"
     rsync -a --delete /etc/systemd/system/rack-master.service.d/ "${MNT}/etc/systemd/system/rack-master.service.d/"
@@ -142,7 +147,7 @@ else
   rsync -a /usr/local/sbin/rack-* "${MNT}/usr/local/sbin/" 2>/dev/null || true
   rsync -a /etc/sysctl.d/99-rack-failover.conf "${MNT}/etc/sysctl.d/" 2>/dev/null || true
   rsync -a /etc/udev/rules.d/99-hide-standby-sd.rules "${MNT}/etc/udev/rules.d/" 2>/dev/null || true
-  rsync -a /etc/sudoers.d/rack-sd-mirror "${MNT}/etc/sudoers.d/" 2>/dev/null || true
+  rsync -a /etc/sudoers.d/rack-sd-mirror /etc/sudoers.d/rack-femme-bot "${MNT}/etc/sudoers.d/" 2>/dev/null || true
   if [ -d /etc/cloudflared ]; then
     mkdir -p "${MNT}/etc/cloudflared"
     rsync -a /etc/cloudflared/ "${MNT}/etc/cloudflared/"
