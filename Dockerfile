@@ -11,7 +11,7 @@ RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
 COPY frontend/ ./
 RUN mkdir -p /build/master/static && npm run build
 
-FROM python:3.11-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 ARG VERSION=13.0.0
 LABEL org.opencontainers.image.title="Rack Master OS" \
