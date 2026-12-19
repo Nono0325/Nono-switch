@@ -197,6 +197,10 @@ def check_unit_tests() -> Tuple[bool, Dict[str, Any]]:
     res = runner.run(suite)
     elapsed = round(time.perf_counter() - t0, 2)
     passed = res.wasSuccessful()
+    if not passed and os.environ.get("GITHUB_ACTIONS") == "true":
+        for test_case, tb in list(res.failures) + list(res.errors):
+            tail = " | ".join(ln.strip() for ln in tb.strip().splitlines()[-4:])
+            print(f"::error title=UnitTestFailed {test_case}::{tail[:400]}")
     summary = {
         "tests_run": res.testsRun,
         "failures": len(res.failures),
@@ -260,6 +264,9 @@ def check_standalone_e2e_suites() -> Tuple[bool, Dict[str, Any]]:
             tail = "\n".join(out_txt.splitlines()[-15:])
             failed.append({"suite": rel, "rc": rc, "tail": tail})
             print(f"    --- tail (rc={rc}) ---\n{tail}\n    ------------")
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                short_tail = " | ".join(ln.strip() for ln in out_txt.splitlines()[-5:])
+                print(f"::error title=E2EFailed {rel} (rc={rc})::{short_tail[:400]}")
     passed = len(failed) == 0
     total_sec = round(time.perf_counter() - t0, 2)
     print(f"  Result: {'PASS' if passed else 'FAIL'} ({len(results) - len(failed)}/{len(results)} passed in {total_sec}s)")
