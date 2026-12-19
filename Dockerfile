@@ -3,7 +3,7 @@
 #  Stage 1: Build Vue 3 + Vite static frontend offline bundle
 #  Stage 2: Hardened Python 3.11 runtime (non-root user, zero hardcoded secrets)
 # ==============================================================================
-FROM node:20-alpine AS frontend-builder
+FROM node:25-alpine AS frontend-builder
 
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json* ./
