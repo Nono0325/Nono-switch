@@ -7,11 +7,11 @@
           <div class="flex items-center gap-2 flex-wrap">
             <span class="text-base sm:text-lg font-bold text-white">{{ $t('📈 Rack Quant · OKX 自我學習量化模擬中心') }}</span>
             <span class="text-[11px] px-2.5 py-0.5 rounded-full border font-bold"
-              :class="isLockedDown ? 'bg-rose-600/30 text-rose-200 border-rose-400' : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'">
-              {{ isLockedDown ? $t('🛑 風控鎖死 / 急停生效中') : (overview.execution_mode === 'okx_demo' ? $t('🧪 OKX 官方模擬盤 (x-simulated-trading: 1)') : $t('🧪 本地即時紙上模擬 (零資金風險)')) }}
+              :class="isLockedDown ? 'bg-rose-600/30 text-rose-200 border-rose-400' : (overview.execution_mode === 'live' ? 'bg-amber-500/20 text-amber-300 border-amber-400/50' : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40')">
+              {{ isLockedDown ? $t('🛑 風控鎖死 / 急停生效中') : (overview.execution_mode === 'live' ? $t('⚡ OKX 實盤模式 (現貨 1x)') : (overview.execution_mode === 'okx_demo' ? $t('🧪 OKX 官方模擬盤 (x-simulated-trading: 1)') : $t('🧪 本地即時紙上模擬 (零資金風險)'))) }}
             </span>
             <span class="text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-mono">
-              {{ $t('僅限現貨 1x · 實盤物理鎖定中') }}
+              {{ overview.live_unlock?.eligible ? $t('僅限現貨 1x · 實盤門檻已解鎖') : $t('僅限現貨 1x · 實盤物理鎖定中') }}
             </span>
           </div>
           <p class="text-xs text-slate-300">
@@ -85,6 +85,53 @@
         <div class="text-xs font-mono text-slate-400">
           {{ $t('上限 {cap}% · 勝率 {wr}% ({count} 筆)', { cap: ((riskCfg.max_total_exposure_pct || 0.6) * 100).toFixed(0), wr: pf.win_rate_pct ?? 0, count: pf.closed_trades ?? 0 }) }}
         </div>
+      </div>
+    </div>
+
+    <!-- OKX 交易所帳戶即時狀態卡片（已設定 OKX API 憑證時顯示） -->
+    <div v-if="overview.has_okx_credentials || overview.okx_account"
+      class="bg-rack-panel border border-sky-500/35 rounded-2xl p-4 sm:p-5 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2 flex-wrap">
+          <h3 class="text-sm font-bold text-white">{{ $t('🏦 OKX 交易所帳戶即時狀態') }}</h3>
+          <span v-if="overview.okx_account" class="text-[10px] px-2 py-0.5 rounded-full font-bold border"
+            :class="overview.okx_account.key_env === 'live' ? 'bg-amber-500/20 text-amber-300 border-amber-400/40' : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'">
+            {{ overview.okx_account.key_env === 'live' ? $t('LIVE 實盤帳戶') : $t('DEMO 模擬盤帳戶') }}
+          </span>
+          <span v-if="overview.okx_account?.ip_whitelist" class="text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-mono">
+            IP: {{ overview.okx_account.ip_whitelist }}
+          </span>
+          <span v-if="overview.okx_account && !overview.okx_account.has_withdraw" class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+            {{ $t('無提幣權限') }}
+          </span>
+        </div>
+        <div class="flex items-center gap-3">
+          <div v-if="overview.okx_account" class="text-right">
+            <div class="text-[10px] text-slate-400">{{ $t('OKX 總資產估值 (USD)') }}</div>
+            <div class="text-lg font-bold font-mono text-white">${{ formatNum(overview.okx_account.total_eq_usd) }}</div>
+          </div>
+          <button @click="testOkxDemo" :disabled="busy"
+            class="px-3 py-1.5 rounded-lg bg-sky-600/80 hover:bg-sky-500 text-white text-xs font-semibold transition">
+            {{ $t('🔄 刷新 OKX 餘額') }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="overview.okx_account?.balances?.length" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+        <div v-for="b in overview.okx_account.balances" :key="b.ccy"
+          class="bg-slate-900/80 border border-slate-800 rounded-xl p-3 space-y-1">
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-white font-mono">{{ b.ccy }}</span>
+            <span class="text-[11px] font-mono text-emerald-400">${{ formatNum(b.eq_usd) }}</span>
+          </div>
+          <div class="text-xs font-mono text-slate-200">{{ Number(b.eq).toFixed(b.eq >= 1 ? 4 : 6) }}</div>
+          <div class="text-[10px] font-mono text-slate-400">
+            {{ $t('可用 {avail}', { avail: Number(b.avail_bal).toFixed(b.avail_bal >= 1 ? 4 : 6) }) }}
+          </div>
+        </div>
+      </div>
+      <div v-else class="text-xs text-slate-400">
+        {{ $t('尚未抓取 OKX 帳戶餘額，請點擊右側「刷新 OKX 餘額」進行唯讀連線查詢。') }}
       </div>
     </div>
 
@@ -444,7 +491,9 @@
             <select v-model="form.execution_mode" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none">
               <option value="paper">{{ $t('🧪 本地即時紙上模擬 (免 API Key)') }}</option>
               <option value="okx_demo">{{ $t('🧪 OKX 官方模擬盤 (x-simulated-trading: 1)') }}</option>
-              <option value="live" :disabled="!overview.live_unlock?.eligible">{{ $t('🔒 實盤模式 (未達 5 道安全門檻，物理鎖定)') }}</option>
+              <option value="live" :disabled="!overview.live_unlock?.eligible">
+                {{ overview.live_unlock?.eligible ? $t('🔓 OKX 實盤模式 (5 道門檻已解鎖 · 僅現貨 1x)') : $t('🔒 實盤模式 (未達 5 道安全門檻，物理鎖定)') }}
+              </option>
             </select>
           </label>
           <label class="space-y-1">

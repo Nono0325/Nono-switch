@@ -83,6 +83,10 @@ class QuantTradingEngine:
         self.last_api_audit: Optional[Dict[str, Any]] = (
             self.public_cfg.get("last_api_audit") if isinstance(self.public_cfg.get("last_api_audit"), dict) else None
         )
+        self.okx_account_cache: Optional[Dict[str, Any]] = (
+            self.public_cfg.get("okx_account_snapshot") if isinstance(self.public_cfg.get("okx_account_snapshot"), dict) else None
+        )
+        self._last_okx_account_sync_ts: float = float((self.okx_account_cache or {}).get("updated_ts") or 0.0)
 
         # Xavier 自我學習工作狀態
         self.training_status: Dict[str, Any] = {
@@ -956,7 +960,9 @@ class QuantTradingEngine:
                     self.secrets_cfg[sec_key] = new_val
             if creds_changed:
                 self.last_api_audit = None
+                self.okx_account_cache = None
                 self.public_cfg.pop("last_api_audit", None)
+                self.public_cfg.pop("okx_account_snapshot", None)
 
             self._save_config()
             return self.get_overview()
@@ -968,6 +974,18 @@ class QuantTradingEngine:
             res = await client.verify_connection(force_demo=True, allow_live_fallback=True)
             self.last_api_audit = res.get("audit")
             self.public_cfg["last_api_audit"] = self.last_api_audit
+            now_ts = time.time()
+            self.okx_account_cache = {
+                "key_env": res.get("key_env", "demo" if res.get("simulated_header") else "live"),
+                "total_eq_usd": res.get("total_eq_usd", 0.0),
+                "balances": res.get("balances") or [],
+                "perms": (res.get("audit") or {}).get("perms") or [],
+                "ip_whitelist": (res.get("audit") or {}).get("ip_whitelist") or "",
+                "has_withdraw": bool((res.get("audit") or {}).get("has_withdraw", False)),
+                "updated_ts": now_ts,
+            }
+            self._last_okx_account_sync_ts = now_ts
+            self.public_cfg["okx_account_snapshot"] = self.okx_account_cache
             self._save_config()
             return res
         except DangerousApiKeyError as e:
@@ -1789,6 +1807,7 @@ class QuantTradingEngine:
                 "passphrase": "********" if self.secrets_cfg.get("passphrase") else "",
             },
             "last_api_audit": self.last_api_audit,
+            "okx_account": self.okx_account_cache,
             "last_tick_ts": self.last_tick_ts,
             "last_error": self.last_error,
             "portfolio": {
