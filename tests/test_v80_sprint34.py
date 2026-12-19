@@ -41,10 +41,11 @@ class TestV80Sprint34NetSec(unittest.TestCase):
         self.mock_fw.block_ip.assert_called_once()
         self.mock_alerts.record_event.assert_called_once()
 
-        # Rack Master own IP must NEVER be auto-blocked even if probed
+        # Registered rack node IP must NEVER be auto-blocked even if probed
+        self.db.upsert_device({"id": "master_pi", "name": "Master", "ip": "192.0.2.10", "type": "master"})
         self.mock_fw.block_ip.reset_mock()
         r2 = self.svc.record_honeypot_hit({
-            "source_ip": "192.168.50.105",
+            "source_ip": "192.0.2.10",
             "source_port": 55555,
             "decoy_port": 2222,
             "decoy_name": "ssh-decoy",

@@ -21,16 +21,19 @@ import subprocess
 from typing import Dict, Any, List, Optional
 
 from core.database import DatabaseManager
+from core.net_env import detect_local_cidr
 
 logger = logging.getLogger("RackMaster.Firewall")
 
+_DEFAULT_LAN_CIDR = detect_local_cidr()
+
 ANTI_LOCKOUT_CORE_RULES = [
-    ("core_ssh_lan", "區網 SSH 安全管理 (防爆破限速)", "in", "limit", "22", "tcp", "192.168.50.0/24"),
-    ("core_web_lan", "Rack Master Web 主控台", "in", "allow", "8080", "tcp", "192.168.50.0/24"),
-    ("core_agent_lan", "機櫃節點 Agent 監控通訊", "in", "allow", "9100", "tcp", "192.168.50.0/24"),
-    ("core_beacon_lan", "UDP 節點自動發現信標", "in", "allow", "9102", "udp", "192.168.50.0/24"),
-    ("core_dns_lan", "Pi-hole 區網 DNS 解析", "in", "allow", "53", "any", "192.168.50.0/24"),
-    ("core_mdns_lan", "mDNS 零配置廣播 (rackmaster.local)", "in", "allow", "5353", "udp", "192.168.50.0/24"),
+    ("core_ssh_lan", "區網 SSH 安全管理 (防爆破限速)", "in", "limit", "22", "tcp", _DEFAULT_LAN_CIDR),
+    ("core_web_lan", "Rack Master Web 主控台", "in", "allow", "8080", "tcp", _DEFAULT_LAN_CIDR),
+    ("core_agent_lan", "機櫃節點 Agent 監控通訊", "in", "allow", "9100", "tcp", _DEFAULT_LAN_CIDR),
+    ("core_beacon_lan", "UDP 節點自動發現信標", "in", "allow", "9102", "udp", _DEFAULT_LAN_CIDR),
+    ("core_dns_lan", "Pi-hole 區網 DNS 解析", "in", "allow", "53", "any", _DEFAULT_LAN_CIDR),
+    ("core_mdns_lan", "mDNS 零配置廣播 (rackmaster.local)", "in", "allow", "5353", "udp", _DEFAULT_LAN_CIDR),
     ("core_tailscale", "Tailscale 異地救援虛擬內網", "in", "allow", "any", "any", "100.64.0.0/10"),
 ]
 
@@ -62,7 +65,7 @@ class FirewallService:
             "bruteforce_window_secs": 300,
             "bruteforce_ban_minutes": 30,
             "confirm_window_secs": 30,
-            "lan_subnet": "192.168.50.0/24",
+            "lan_subnet": detect_local_cidr(),
             "tailscale_subnet": "100.64.0.0/10",
             "ufw_managed": False,
         }
@@ -279,12 +282,13 @@ class FirewallService:
         proto = payload.get("proto", "tcp")
         if proto not in ("tcp", "udp", "any"):
             proto = "tcp"
-        source_cidr = str(payload.get("source_cidr") or "192.168.50.0/24").strip()
+        lan_cidr = str(self.cfg.get("lan_subnet") or detect_local_cidr()).strip()
+        source_cidr = str(payload.get("source_cidr") or lan_cidr).strip()
         if source_cidr.lower() != "any":
             ipaddress.ip_network(source_cidr, strict=False)
 
         # 防鎖死檢核：禁止建立 deny 規則去封鎖區網 22 或 8080
-        if direction == "in" and action == "deny" and port in ("22", "8080", "any") and source_cidr in ("any", "192.168.50.0/24"):
+        if direction == "in" and action == "deny" and port in ("22", "8080", "any") and source_cidr in ("any", lan_cidr):
             raise PermissionError(f"防鎖死保護：禁止建立封鎖區網管理埠 ({port}) 的規則！")
 
         rid = f"rule_{uuid.uuid4().hex[:8]}"

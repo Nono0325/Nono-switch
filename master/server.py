@@ -37,6 +37,8 @@ from routers.ai_watchdog_router import create_ai_watchdog_router
 from routers.plugin_router import create_plugin_router
 from routers.plugin_apps_router import create_plugin_apps_router
 from routers.cs_grad_router import create_cs_grad_router
+from core.demo_sandbox import build_demo_snapshot, is_demo_mode, seed_demo_database
+from core.net_env import detect_default_user, detect_local_ip, find_node_ip
 from routers.v12_ops_router import create_v12_ops_router
 from routers.femme_bot_router import create_femme_bot_router
 from core.licensing import LicenseManager
@@ -63,7 +65,7 @@ PUBLIC_API_PATHS = {
 TRUSTED_PROXY_IPS = {
     ip.strip()
     for ip in (
-        os.environ.get("RACKMASTER_TRUSTED_PROXIES", "127.0.0.1,::1,localhost,testclient,192.168.50.12,192.168.50.239")
+        os.environ.get("RACKMASTER_TRUSTED_PROXIES", "127.0.0.1,::1,localhost,testclient")
     ).split(",")
     if ip.strip()
 }
@@ -236,7 +238,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 
     _enable_docs = os.environ.get("RACKMASTER_ENABLE_DOCS", "").strip().lower() in ("1", "true", "yes")
     app = FastAPI(
-        title="Rack Master v11.0 | Modular Edge AI, NAS & Rack OS",
+        title="Rack Master | Modular Edge AI, NAS & Rack OS",
         description="模組化微核心邊緣 AI、私有雲 NAS 與企業級資安機櫃作業系統",
         version=listener.ota.get_local_version(),
         lifespan=lifespan,
@@ -388,9 +390,18 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     # ==========================================================================
     # 1. 健康檢查、首次開機設定精靈 (Onboarding Wizard) 與登入驗證 API
     # ==========================================================================
+    # 若啟用零硬體 Demo 沙盒模式，自動初始化虛擬 6 節點與示範帳號
+    if is_demo_mode():
+        seed_demo_database(listener.db, legal_version=LEGAL_NOTICE_VERSION)
+
     @app.get("/api/health")
     def api_health():
-        return {"ok": True, "version": listener.ota.get_local_version(), "setup_completed": listener.db.is_setup_completed()}
+        return {
+            "ok": True,
+            "version": listener.ota.get_local_version(),
+            "setup_completed": listener.db.is_setup_completed(),
+            "demo_mode": is_demo_mode(),
+        }
 
     @app.get("/api/setup/status")
     def get_setup_status():
@@ -407,6 +418,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             "legal_version": LEGAL_NOTICE_VERSION,
             "legal_accepted": listener.db.get_meta("legal_accepted_version", "") == LEGAL_NOTICE_VERSION,
             "legal_accepted_at": listener.db.get_meta("legal_accepted_at", ""),
+            "demo_mode": is_demo_mode(),
         }
 
     @app.get("/api/legal/status")
@@ -703,6 +715,8 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         snap["license"] = listener.get_license_status()
         snap["rack_name"] = listener.db.get_meta("rack_name", "Rack Master 智慧機櫃")
         snap["storage_ha"] = listener.v12_ops.get_storage_ha_status()
+        if is_demo_mode():
+            snap = build_demo_snapshot(snap)
         return snap
 
     @app.get("/api/ha/status")
@@ -754,6 +768,14 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     @app.post("/api/control/{device_id}/{action}")
     async def control_device(device_id: str, action: str, request: Request, payload: dict = None):
         actor = (getattr(request.state, "user", None) or {}).get("sub", "admin")
+        if is_demo_mode():
+            return {
+                "status": "simulated",
+                "demo_mode": True,
+                "device_id": device_id,
+                "action": action,
+                "message": f"Demo 沙盒模式：已安全模擬 {device_id} 的 {action} 操作，不會異動真實硬體。",
+            }
         try:
             res = await listener.execute_control(device_id, action, payload)
             listener.audit_2fa.record(actor, f"device_{action}", device_id, "success", str(payload or ""), ip=_extract_client_ip(request))
@@ -803,8 +825,8 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         device = listener.db.get_device(device_id, include_secrets=False) or await listener.registry.get_device(device_id)
         if not device and device_id != "master_pi":
             raise HTTPException(status_code=404, detail="設備不存在")
-        host = device.get("ip") if device else "192.168.50.105"
-        username = device.get("ssh_user", "root") if device else "nono-pi4-4g-02"
+        host = device.get("ip") if device else detect_local_ip()
+        username = device.get("ssh_user", "root") if device else detect_default_user()
         rdp_content = (
             f"full address:s:{host}:3389\nprompt for credentials:i:1\n"
             f"administrative session:i:1\nusername:s:{username}\nscreen mode id:i:2\nuse multimon:i:0\nsession bpp:i:32\n"
@@ -854,7 +876,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     @app.post("/api/ai/generate")
     async def ai_generate_proxy(payload: dict):
         snap = await listener.get_latest_snapshot()
-        xavier_ip = (snap.get("nodes", {}).get("jetson_agx") or {}).get("ip", "192.168.50.253")
+        xavier_ip = find_node_ip(snap.get("nodes"), ("jetson_agx", "xavier", "ollama"), fallback=os.environ.get("RACKMASTER_OLLAMA_HOST", "127.0.0.1"))
         model = payload.get("model", "qwen2.5:1.5b")
         prompt = payload.get("prompt", "你好")
         import httpx
@@ -886,7 +908,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     @app.post("/api/ai/pull")
     async def ai_pull_proxy(payload: dict):
         snap = await listener.get_latest_snapshot()
-        xavier_ip = (snap.get("nodes", {}).get("jetson_agx") or {}).get("ip", "192.168.50.253")
+        xavier_ip = find_node_ip(snap.get("nodes"), ("jetson_agx", "xavier", "ollama"), fallback=os.environ.get("RACKMASTER_OLLAMA_HOST", "127.0.0.1"))
         model_name = payload.get("name")
         if not model_name:
             raise HTTPException(status_code=400, detail="請指定模型名稱")
@@ -1059,6 +1081,8 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             while True:
                 data = await listener.get_latest_snapshot()
                 data["license"] = listener.get_license_status()
+                if is_demo_mode():
+                    data = build_demo_snapshot(data)
                 await websocket.send_json(data)
                 await asyncio.sleep(interval)
         except (WebSocketDisconnect, Exception):
@@ -1082,7 +1106,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         if device_id == "master_pi":
             master_sec = listener.db.get_service_config("master", include_secrets=True)
             target_ip = "127.0.0.1"
-            eff_user = username if (username and username != "root") else (master_sec.get("ssh_user") or (dev or {}).get("ssh_user") or "nono-pi4-4g-02")
+            eff_user = username if (username and username != "root") else (master_sec.get("ssh_user") or (dev or {}).get("ssh_user") or detect_default_user())
             eff_pass = password or master_sec.get("ssh_pass") or (dev or {}).get("ssh_pass") or ""
         else:
             if not dev:

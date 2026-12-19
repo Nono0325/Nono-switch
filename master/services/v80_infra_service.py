@@ -201,12 +201,14 @@ class V80InfraService:
     #  #4 AdGuard Home 全屋去廣告 DNS ＋ HA Cloudflare Tunnel 監控
     # ==================================================================
     def _get_adguard_creds(self) -> Dict[str, str]:
-        url = (self.db.get_meta("adguard_url", "http://192.168.50.239:3080") or "http://192.168.50.239:3080").rstrip("/")
-        user = self.db.get_meta("adguard_user", "Nono") or "Nono"
+        from core.net_env import detect_default_user, detect_local_ip
+        kali = self._find_node_ssh("kali", detect_local_ip("127.0.0.1"), detect_default_user())
+        default_url = f"http://{kali.get('ip') or '127.0.0.1'}:3080"
+        url = (self.db.get_meta("adguard_url", default_url) or default_url).rstrip("/")
+        user = self.db.get_meta("adguard_user", "admin") or "admin"
         enc = self.db.get_meta("adguard_pass_enc", "") or ""
         pw = self.db.security.decrypt_secret(enc) if enc else ""
         if not pw:
-            kali = self._find_node_ssh("kali", "192.168.50.239", "nono-pi4-8g")
             pw = kali.get("password") or ""
         return {"url": url, "user": user, "password": pw}
 
@@ -242,7 +244,7 @@ class V80InfraService:
             if cached is not None:
                 return cached
         cfg = self._get_adguard_creds()
-        host_ip = urllib.parse.urlparse(cfg["url"]).hostname or "192.168.50.239"
+        host_ip = urllib.parse.urlparse(cfg["url"]).hostname or "127.0.0.1"
         result: Dict[str, Any] = {
             "online": False,
             "admin_url": cfg["url"],
@@ -309,13 +311,17 @@ class V80InfraService:
             if cached is not None:
                 return cached
         connectors = []
+        from core.net_env import detect_default_user
+        _du = detect_default_user()
         targets = [
-            ("Pi4-HA (主通道)", "pi4-ha", "192.168.50.12", "nono-pi4-4g"),
-            ("Kali Pi4 (HA 備援)", "kali", "192.168.50.239", "nono-pi4-8g"),
+            ("Primary HA Tunnel", "pi4-ha", "", _du),
+            ("Standby Tunnel", "kali", "", _du),
         ]
         active_count = 0
         for label, kw, fb_ip, fb_user in targets:
             cfg = self._find_node_ssh(kw, fb_ip, fb_user)
+            if not cfg.get("ip"):
+                continue
             entry = {"label": label, "ip": cfg["ip"], "active": False, "version": "", "uptime": ""}
             try:
                 code, out, _ = self._ssh_exec(
@@ -455,12 +461,16 @@ class V80InfraService:
         ts_str = time.strftime("%Y%m%d_%H%M%S", time.localtime())
         results = {}
         try:
+            from core.net_env import detect_default_user
+            _du = detect_default_user()
             targets = [
-                ("agx", "192.168.50.253", "mark", "/mnt/Xavier/rack-backups"),
-                ("kali", "192.168.50.239", "nono-pi4-8g", "/home/nono-pi4-8g/rack-db-backups"),
+                ("agx", "", _du, os.environ.get("RACKMASTER_AGX_BACKUP_DIR", "/mnt/Xavier/rack-backups")),
+                ("kali", "", _du, os.environ.get("RACKMASTER_STANDBY_BACKUP_DIR", "~/rack-db-backups")),
             ]
             for kw, fb_ip, fb_user, remote_dir in targets:
                 cfg = self._find_node_ssh(kw, fb_ip, fb_user)
+                if not cfg.get("ip"):
+                    continue
                 try:
                     from core.ssh_security import create_hardened_ssh_client
                     c = create_hardened_ssh_client(db=self.db)
@@ -492,7 +502,7 @@ class V80InfraService:
                 cached["last_job"] = self._last_snapshot_job
                 cached["r2"] = self.get_r2_settings(include_secret=False)
                 return cached
-        agx = self._find_node_ssh("xavier", "192.168.50.253", "mark")
+        agx = self._find_node_ssh("xavier", "", "root")
         res: Dict[str, Any] = {
             "repo": "/mnt/nas_ssd1t/rack_snapshots",
             "source_disk": "/mnt/Xavier (Samsung 970 EVO Plus 1TB)",
@@ -560,7 +570,7 @@ class V80InfraService:
         def _worker():
             try:
                 db_sync = self._sync_db_to_cluster_nodes()
-                agx = self._find_node_ssh("xavier", "192.168.50.253", "mark")
+                agx = self._find_node_ssh("xavier", "", "root")
                 if scope == "fast":
                     cmd = (
                         "export RESTIC_REPOSITORY=/mnt/nas_ssd1t/rack_snapshots; "
@@ -609,7 +619,7 @@ class V80InfraService:
         clean_path = (path or "/").strip()
         if ".." in clean_path or "\x00" in clean_path:
             raise ValueError("無效的路徑")
-        agx = self._find_node_ssh("xavier", "192.168.50.253", "mark")
+        agx = self._find_node_ssh("xavier", "", "root")
         cmd = (
             "export RESTIC_REPOSITORY=/mnt/nas_ssd1t/rack_snapshots; "
             "export RESTIC_PASSWORD_FILE=/etc/rack-master/restic.pass; "
@@ -645,7 +655,7 @@ class V80InfraService:
         if not clean_target.startswith("/mnt/Xavier/") or ".." in clean_target or "\x00" in clean_target:
             raise ValueError("僅允許還原 /mnt/Xavier/ 下的備份路徑")
         dest = f"/mnt/Xavier/nas_shares/Public/_restored/{snap_id}_{int(time.time())}"
-        agx = self._find_node_ssh("xavier", "192.168.50.253", "mark")
+        agx = self._find_node_ssh("xavier", "", "root")
         cmd = (
             "export RESTIC_REPOSITORY=/mnt/nas_ssd1t/rack_snapshots; "
             "export RESTIC_PASSWORD_FILE=/etc/rack-master/restic.pass; "
@@ -703,7 +713,7 @@ class V80InfraService:
             cached = self._cache_get("agx_nvp", 30.0)
             if cached is not None:
                 return cached
-        agx = self._find_node_ssh("xavier", "192.168.50.253", "mark")
+        agx = self._find_node_ssh("xavier", "", "root")
         res = {"mode_id": self._thermal_state["current_nvp_mode"], "mode_name": self._thermal_state["current_nvp_name"], "online": False}
         try:
             code, out, _ = self._ssh_exec(agx, "sudo -n /usr/sbin/nvpmodel -q 2>/dev/null", timeout=8)
@@ -723,7 +733,7 @@ class V80InfraService:
         mode_id = int(mode_id)
         if mode_id not in NVP_MODES:
             raise ValueError(f"不支援的 nvpmodel ID: {mode_id}")
-        agx = self._find_node_ssh("xavier", "192.168.50.253", "mark")
+        agx = self._find_node_ssh("xavier", "", "root")
         code, out, err = self._ssh_exec(agx, f"sudo -n /usr/sbin/nvpmodel -m {mode_id}", timeout=12)
         if code != 0:
             raise RuntimeError(f"切換 AGX 功耗模式失敗: {err[-180:]}")

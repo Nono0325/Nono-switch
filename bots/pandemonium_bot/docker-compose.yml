@@ -1,0 +1,21 @@
+services:
+  femme-soule-bot:
+    build: .
+    image: ghcr.io/nono0325/femme-soule-bot:latest
+    container_name: femme-soule-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      # Persist SQLite multi-guild affection/memory & hot-reloaded runtime_settings.json
+      - ./data:/app/data
+      # Mount your own authorized or original sticker/portrait pack here
+      - ./assets/moods/custom:/app/assets/moods/custom
+    extra_hosts:
+      # Allow reaching host-machine Ollama via http://host.docker.internal:11434
+      - "host.docker.internal:host-gateway"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

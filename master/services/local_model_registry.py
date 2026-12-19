@@ -9,6 +9,7 @@
 
 import asyncio
 import logging
+import os
 import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -142,14 +143,15 @@ class LocalModelRegistry:
                 "node_online_hint": bool(ln.get("online", True)) if ln else True,
             })
 
-        # 保底確保 AGX Xavier 一定在候選名單中
-        if not any(h["node_id"] == "jetson_agx" for h in hosts):
+        # 若沒有註冊任何 Ollama 節點，使用本機預設 Ollama 位址作為保底候選
+        if not hosts:
+            fallback_url = os.environ.get("RACKMASTER_BASE_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
             hosts.append({
-                "node_id": "jetson_agx",
-                "node_name": "Jetson AGX Xavier",
-                "ip": "192.168.50.253",
-                "port": 11435,
-                "ollama_url": "http://192.168.50.253:11435",
+                "node_id": "local_ollama",
+                "node_name": "Local Ollama",
+                "ip": "127.0.0.1",
+                "port": 11434,
+                "ollama_url": fallback_url,
                 "role": "base_cluster",
                 "priority": 50,
                 "yielding": False,
@@ -358,7 +360,9 @@ class LocalModelRegistry:
 
         # 所有節點皆離線時的最後保底位址
         xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
-        return f"http://{xavier_dev.get('ip') or '192.168.50.253'}:11435", (raw.split("::")[-1] or "qwen2.5:7b"), "Jetson AGX Xavier"
+        if xavier_dev.get("ip"):
+            return f"http://{xavier_dev['ip']}:{int(xavier_dev.get('ollama_port') or 11435)}", (raw.split("::")[-1] or "qwen2.5:7b"), xavier_dev.get("name") or "Jetson AGX Xavier"
+        return os.environ.get("RACKMASTER_BASE_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/"), (raw.split("::")[-1] or "qwen2.5:7b"), "Local Ollama"
 
     async def generate_text(
         self,

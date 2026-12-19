@@ -58,14 +58,8 @@ CANARY_ORDER_HINTS = (
 
 
 def _detect_local_lan_ip() -> str:
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        s.connect(("192.168.50.1", 80))
-        ip = s.getsockname()[0]
-        s.close()
-        return ip
-    except Exception:
-        return "192.168.50.105"
+    from core.net_env import detect_local_ip
+    return detect_local_ip("127.0.0.1")
 
 
 class OTAManager:

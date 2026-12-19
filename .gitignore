@@ -17,7 +17,8 @@ env/
 venv/
 ENV/
 
-# Rack Master v2.0 runtime encrypted vault (never commit!)
+# Rack Master v2.0 runtime encrypted vault & local config (never commit!)
+master/config.yaml
 master/data/
 data/
 *.db
@@ -52,15 +53,16 @@ scripts/*
 !scripts/restore-master.sh
 !scripts/install-tft-service.sh
 !scripts/run_full_check.py
+!scripts/sync_version.py
+!scripts/export_femme_bot_repo.sh
 !scripts/failover/
 !scripts/failover/*
 
-# Media and screenshots
+# Media and screenshots (keep public Git repo lean & third-party copyright clean)
 *.png
 *.jpg
 *.jpeg
-!bots/pandemonium_bot/assets/moods/*.jpg
-!bots/pandemonium_bot/assets/moods/*.gif
+*.gif
 bots/pandemonium_bot/assets/moods/custom/
 
 # OS & Editor

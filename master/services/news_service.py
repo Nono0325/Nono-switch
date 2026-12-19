@@ -9,6 +9,7 @@
 #    4. 每日晨報自動推播至 Telegram / Discord / LINE，並支援複製交給 OpenClaw 深度追問
 # ==============================================================================
 
+import os
 import re
 import html
 import time
@@ -190,7 +191,7 @@ class NewsService:
             "daily_briefing_time": "08:00",
             "briefing_model": "",
             "auto_sync_interval_mins": 60,
-            "openclaw_url": "http://192.168.50.229:18789",
+            "openclaw_url": os.environ.get("RACKMASTER_OPENCLAW_URL", "http://127.0.0.1:18789"),
             "last_briefing_date": "",
             "focus_keywords": "",
             "exclude_keywords": "",
@@ -437,7 +438,7 @@ class NewsService:
                 raw_txt = res_gen["text"]
             else:
                 xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
-                xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
+                xavier_ip = xavier_dev.get("ip") or os.environ.get("RACKMASTER_OLLAMA_HOST", "127.0.0.1")
                 model_name = model_sel or "qwen2.5:7b"
                 async with httpx.AsyncClient(timeout=60.0) as client:
                     r = await client.post(
@@ -562,7 +563,7 @@ class NewsService:
                     return
 
                 xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
-                xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
+                xavier_ip = xavier_dev.get("ip") or os.environ.get("RACKMASTER_OLLAMA_HOST", "127.0.0.1")
                 async with httpx.AsyncClient(timeout=90.0) as client:
                     tags_r = await client.get(f"http://{xavier_ip}:11435/api/tags", timeout=3.0)
                     if tags_r.status_code == 200:

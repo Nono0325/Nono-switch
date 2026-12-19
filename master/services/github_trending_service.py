@@ -14,6 +14,7 @@ import datetime
 import html as html_lib
 import json
 import logging
+import os
 import re
 import time
 import urllib.parse
@@ -850,7 +851,10 @@ class GithubTrendingService:
     # ------------------------------------------------------------------
     async def _pick_ollama_endpoint(self, requested_model: str = "") -> Tuple[str, str]:
         xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
-        base = f"http://{xavier_dev.get('ip') or '192.168.50.253'}:11435"
+        if xavier_dev.get("ip"):
+            base = f"http://{xavier_dev['ip']}:{int(xavier_dev.get('ollama_port') or 11435)}"
+        else:
+            base = os.environ.get("RACKMASTER_BASE_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
         if self.compute_pool is not None:
             try:
                 ep = self.compute_pool.get_active_ollama_url()

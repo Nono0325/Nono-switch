@@ -38,24 +38,33 @@ class UptimeMonitorService:
             d = self.db.get_device(nid, include_secrets=False)
             return (d or {}).get("ip") or fallback
 
-        xavier_ip = _ip("jetson_agx", "192.168.50.253")
-        nano_ip = _ip("jetson_nano", "192.168.50.229")
-        ha_ip = _ip("rpi_4g_ha", "192.168.50.12")
-        kali_ip = _ip("kali_pi4_8g", "192.168.50.239")
+        xavier_ip = _ip("jetson_agx", "")
+        nano_ip = _ip("jetson_nano", "")
+        ha_ip = _ip("rpi_4g_ha", "")
+        kali_ip = _ip("kali_pi4_8g", "")
 
-        return [
-            {"id": "ollama", "name": "Ollama GPU 推論", "host": xavier_ip, "node_id": "jetson_agx", "url": f"http://{xavier_ip}:11435/api/tags"},
-            {"id": "open_webui", "name": "Open WebUI", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:3000/"},
-            {"id": "openclaw", "name": "OpenClaw 代理", "host": nano_ip, "node_id": "jetson_nano", "url": f"http://{nano_ip}:18789/"},
-            {"id": "home_assistant", "name": "Home Assistant", "host": ha_ip, "node_id": "rpi_4g_ha", "url": f"http://{ha_ip}:8123/"},
-            {"id": "matter_hub", "name": "Google Home Matter", "host": ha_ip, "node_id": "rpi_4g_ha", "url": f"http://{ha_ip}:8482/api/matter/bridges"},
+        targets = [
             {"id": "nas_portal", "name": "Cloud NAS 雲端", "host": "127.0.0.1", "node_id": "master_pi", "url": "http://127.0.0.1:8090/"},
-            {"id": "adguard_dns", "name": "AdGuard 去廣告 DNS", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:3080/"},
-            {"id": "uptime_kuma", "name": "Uptime Kuma 看板", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:3001/"},
-            {"id": "memos_notes", "name": "Memos 私有筆記", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:5230/"},
-            {"id": "n8n_auto", "name": "n8n 自動化引擎", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:5678/"},
-            {"id": "okx_api", "name": "OKX 行情閘道", "host": "www.okx.com", "node_id": "external", "url": "https://www.okx.com/api/v5/public/time"},
         ]
+        if xavier_ip:
+            targets.append({"id": "ollama", "name": "Ollama GPU 推論", "host": xavier_ip, "node_id": "jetson_agx", "url": f"http://{xavier_ip}:11435/api/tags"})
+        if kali_ip:
+            targets.extend([
+                {"id": "open_webui", "name": "Open WebUI", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:3000/"},
+                {"id": "adguard_dns", "name": "AdGuard 去廣告 DNS", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:3080/"},
+                {"id": "uptime_kuma", "name": "Uptime Kuma 看板", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:3001/"},
+                {"id": "memos_notes", "name": "Memos 私有筆記", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:5230/"},
+                {"id": "n8n_auto", "name": "n8n 自動化引擎", "host": kali_ip, "node_id": "kali_pi4_8g", "url": f"http://{kali_ip}:5678/"},
+            ])
+        if nano_ip:
+            targets.append({"id": "openclaw", "name": "OpenClaw 代理", "host": nano_ip, "node_id": "jetson_nano", "url": f"http://{nano_ip}:18789/"})
+        if ha_ip:
+            targets.extend([
+                {"id": "home_assistant", "name": "Home Assistant", "host": ha_ip, "node_id": "rpi_4g_ha", "url": f"http://{ha_ip}:8123/"},
+                {"id": "matter_hub", "name": "Google Home Matter", "host": ha_ip, "node_id": "rpi_4g_ha", "url": f"http://{ha_ip}:8482/api/matter/bridges"},
+            ])
+        targets.append({"id": "okx_api", "name": "OKX 行情閘道", "host": "www.okx.com", "node_id": "external", "url": "https://www.okx.com/api/v5/public/time"})
+        return targets
 
     async def _probe_one(self, client: httpx.AsyncClient, target: Dict[str, str]) -> Dict[str, Any]:
         t0 = time.perf_counter()

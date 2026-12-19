@@ -18,7 +18,7 @@ class CM754Driver(BaseNetworkDriver):
     device_kind = "switch"
     tier = "community"
     fields_schema = [
-        {"key": "ip", "label": "交換機 IP", "type": "text", "default": "192.168.50.8"},
+        {"key": "ip", "label": "交換機 IP", "type": "text", "default": "192.168.1.2"},
         {"key": "username", "label": "帳號", "type": "text", "default": "admin"},
         {"key": "password", "label": "密碼", "type": "password"},
     ]
@@ -26,8 +26,8 @@ class CM754Driver(BaseNetworkDriver):
     def __init__(self, config: Dict[str, Any]):
         super().__init__(config)
         self._probe = CM754Probe(
-            self.ip or "192.168.50.8",
-            self.config.get("username", "Nono_Switch"),
+            self.ip or "192.168.1.2",
+            self.config.get("username", "admin"),
             self.config.get("password", ""),
         )
 
@@ -49,7 +49,7 @@ class AsusRouterDriver(BaseNetworkDriver):
     device_kind = "router"
     tier = "community"
     fields_schema = [
-        {"key": "ip", "label": "路由器 IP", "type": "text", "default": "192.168.50.1"},
+        {"key": "ip", "label": "路由器 IP", "type": "text", "default": "192.168.1.1"},
         {"key": "username", "label": "管理員帳號", "type": "text", "default": "admin"},
         {"key": "password", "label": "密碼", "type": "password"},
     ]
@@ -57,7 +57,7 @@ class AsusRouterDriver(BaseNetworkDriver):
     def __init__(self, config: Dict[str, Any]):
         super().__init__(config)
         self._probe = AsusRouterProbe(
-            self.ip or "192.168.50.1",
+            self.ip or "192.168.1.1",
             self.config.get("username", "admin"),
             self.config.get("password", ""),
         )

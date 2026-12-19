@@ -97,13 +97,15 @@ class TestV80Sprint1(unittest.TestCase):
         full = self.infra.get_r2_settings(include_secret=True)
         self.assertEqual(full["secret_access_key"], "SUPER_SECRET_R2_KEY")
 
-    def test_04_trusted_proxy_includes_both_ha_tunnel_nodes(self):
+    def test_04_trusted_proxy_defaults_to_loopback_only(self):
         import server
         from routers import nas_portal_router
-        self.assertIn("192.168.50.12", server.TRUSTED_PROXY_IPS)
-        self.assertIn("192.168.50.239", server.TRUSTED_PROXY_IPS)
-        self.assertIn("192.168.50.12", nas_portal_router.TRUSTED_PROXY_IPS)
-        self.assertIn("192.168.50.239", nas_portal_router.TRUSTED_PROXY_IPS)
+        self.assertIn("127.0.0.1", server.TRUSTED_PROXY_IPS)
+        self.assertIn("::1", server.TRUSTED_PROXY_IPS)
+        self.assertNotIn("192.168.50.12", server.TRUSTED_PROXY_IPS)
+        self.assertNotIn("192.168.50.239", server.TRUSTED_PROXY_IPS)
+        self.assertIn("127.0.0.1", nas_portal_router.TRUSTED_PROXY_IPS)
+        self.assertNotIn("192.168.50.12", nas_portal_router.TRUSTED_PROXY_IPS)
 
 
 if __name__ == "__main__":

@@ -82,7 +82,8 @@ fi
 MNT="/mnt/failback_ssd"
 TMP_DB="/tmp/rackmaster_failback_snapshot.db"
 SSD_FSTAB_BAK=""
-REPO_DIR="/home/nono-pi4-4g-02/rack-master"
+RACK_USER="${RACK_USER:-$(awk -F= '/^User=/{print $2; exit}' /etc/systemd/system/rack-master.service 2>/dev/null || echo pi)}"
+REPO_DIR="${RACK_REPO_DIR:-$(awk -F= '/^WorkingDirectory=/{sub(/\/master$/, "", $2); print $2; exit}' /etc/systemd/system/rack-master.service 2>/dev/null || echo "/home/${RACK_USER}/rack-master")}"
 DB_SRC="${REPO_DIR}/master/data/rackmaster.db"
 PY_BIN="${REPO_DIR}/venv/bin/python"
 [ -x "$PY_BIN" ] || PY_BIN="/usr/bin/python3"
@@ -144,7 +145,7 @@ assert chk == 'ok', f'SQLite quick_check failed: {chk}'
     mkdir -p "${MNT}${REPO_DIR}/master/data"
     rm -f "${MNT}${DB_SRC}-wal" "${MNT}${DB_SRC}-shm"
     cp -f "$TMP_DB" "${MNT}${DB_SRC}"
-    chown nono-pi4-4g-02:nono-pi4-4g-02 "${MNT}${DB_SRC}"
+    chown "${RACK_USER}:${RACK_USER}" "${MNT}${DB_SRC}"
     chmod 600 "${MNT}${DB_SRC}"
   fi
 

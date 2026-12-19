@@ -1766,7 +1766,7 @@ export default {
   '複製失敗，請手動選取': 'Copy failed, please select manually',
   '已複製 git clone 指令': 'Copied git clone command',
   '正在載入 Rack Master...': 'Loading Rack Master...',
-  'Rack Master v9.1 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議': 'Rack Master v9.1 · MIT License · For research, simulation & authorized hardware management only; not investment advice',
+  'Rack Master v{version} · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議': 'Rack Master v{version} · MIT License · For research, simulation & authorized hardware management only; not investment advice',
   '🤖 本地 AI 離線守護與安全自動修復 (AI Watchdog)': '🤖 Local AI Offline Watchdog & Safe Auto-Healer',
   '安全自動修復 + 告警': 'Safe Auto-Heal + Alert',
   '僅 AI 診斷告警': 'AI Diagnose & Alert Only',
@@ -2321,4 +2321,6 @@ export default {
   '還原立繪失敗': 'Failed to reset portrait',
   '張貼圖': 'stickers',
   '預覽此情緒的下一張貼圖': 'Preview next sticker in this mood pool',
+  '🧪 DEMO 沙盒體驗模式：': '🧪 DEMO Sandbox Mode:',
+  '目前展示虛擬 6 節點即時遙測，所有關機、重啟與破壞性控制均安全模擬，不會異動真實硬體。': 'Displaying live telemetry from 6 virtual nodes; all power/reboot controls are safely simulated without touching real hardware.',
 }

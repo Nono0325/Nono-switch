@@ -1,64 +1,131 @@
-# Rack Master v11.1 — Modular Edge AI, Cloud NAS & Rack OS
+# Rack Master OS v13.0 — Modular Edge AI, Cloud NAS & Heterogeneous Rack OS
 
-專為 **異質多機迷你伺服器機櫃（Raspberry Pi + NVIDIA Jetson + Windows RTX PC + 網通設備）** 打造的軟硬整合集中控制作業系統，採用 **極簡主義（Minimalism）** 雙主題設計（**極簡曜石黑 Obsidian**／**瑞士極簡白 Swiss Light**，繁體中文／English／日本語 100% 離線零 CDN），整合 **微核心插件化市集（Plugin SDK v2）**、**Auto-OTA v2 自動滾動更新**、**獨立 Cloud NAS**、**本地 AI 彈性算力池** 與 **企業級資安加固**。
+[![CI & DevSecOps](https://github.com/Nono0325/Nono-switch/actions/workflows/ci.yml/badge.svg)](https://github.com/Nono0325/Nono-switch/actions/workflows/ci.yml)
+[![Release](https://github.com/Nono0325/Nono-switch/actions/workflows/release.yml/badge.svg)](https://github.com/Nono0325/Nono-switch/actions/workflows/release.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![Arch: amd64 | arm64](https://img.shields.io/badge/arch-amd64%20%7C%20arm64-brightgreen.svg)](./Dockerfile)
 
----
+**Language:** **English** | [繁體中文 (Traditional Chinese)](./README.zh-TW.md)
 
-## 核心功能與微核心插件生態（v11.1）
+**Rack Master OS** is a local-first, zero-telemetry operating dashboard and automation controller built for **heterogeneous home server racks & edge AI clusters** (Raspberry Pi 4/5, NVIDIA Jetson Nano/Xavier/Orin, Windows RTX GPU workstations, managed switches, and routers).
 
-| 類別 | 模組 / 插件 | 核心能力 |
-| :--- | :--- | :--- |
-| **核心 OS (受保護)** | 總覽 · Cloud NAS · 網安 · 能源 · 系統設定 | 全機櫃 8 節點即時卡片與專案進度、獨立 Cloud NAS (`:8090`, OTP/QR 分享/PCIe & USB 掛載)、雙層防火牆 + AdGuard + Canary 蜜罐、電費精算與夜間省電、AI 維運看門狗與 Kali SQLite 熱備援 |
-| **原生輕量插件 (`P1`–`P4`)** | 🎙️ 語音轉文字 AI 筆記 · 📦 訂閱與保固管家 · 🔖 AI 網頁剪藏庫 · 📡 網路診斷工具箱 | 零額外容器常駐記憶體；支援音檔/逐字稿本地 AI 重點摘要、訂閱與硬體保固到期前 3 天推播、SSRF 防護離線網頁存檔、Ping / DNS AdGuard 驗證 / 埠口掃描 / 內網測速 / WoL |
-| **容器插件商店 (`P5`–`P10`)** | 📄 Stirling-PDF · 🔐 Vaultwarden · 📸 Immich · 📥 AriaNg · 📚 Kavita · 🎬 Jellyfin | **Plugin SDK v2** 一鍵部署：安裝前自動檢查可用記憶體防 OOM、透過 SSH TOFU 安全部署、自動放行區網 UFW、自動註冊側邊欄、支援一鍵卸載（保留或清除資料夾） |
-| **AI 與工作台外掛** | 🎓 課程講義秒查 · 🔥 模型雷達與算力池 · 🛠️ AI 開發工廠 · 💬 Open WebUI · 🤖 OpenClaw · 🐙 GitHub 熱門專案 · 📰 每日國際新聞 | 全機櫃本地模型自動搜尋、`auto:fast` / `auto:deep` 智慧雙機分流（RTX 4070 休眠自動 WoL 喚醒 + 遊戲自動讓出 GPU）、PPT/PDF 自動分類與 AI 秒查、每週 GitHub Trending 與自訂新聞晨報 |
-| **實體硬體與智慧家庭** | 🖥️ 2.8 吋實體觸控螢幕 · 🏡 Home Assistant & Matter | ILI9341 SPI0 + XPT2046 觸控儀表板（遠端畫面/亮度/息屏控制 + 異常一鍵 AI 修復）、IPv6 Matter Bridge 直連 Google Home、GPIO 繼電器電源控制 |
-| **自動維運 (Auto-OTA v2)** | 全機櫃節點版本自動更新 | Linux SSH + Windows HTTP Pull-OTA 雙模派送、版本 + `SHA256` + `Ed25519` 簽章校驗、每日維護窗金絲雀滾動升級、忙碌順延與 15 秒健康檢查自動回滾 |
-
-> 所有非核心官方外掛與使用者自訂插件皆可在 **「系統設定與 OTA → 🧩 插件市集與模組」** 自由 **啟用／停用、修改名稱／圖示／分組／JSON 組態、刪除卸載、或一鍵重新安裝**。
+Featuring a minimalist dual-theme UI (**Obsidian Dark** / **Swiss Light**, 100% offline **繁體中文 / English / 日本語** with zero CDN dependencies), **Plugin SDK v2**, **Elastic Local Ollama GPU Pool**, **Standalone Cloud NAS**, **5-Layer NVMe SSD → microSD Auto-Failover**, and **Enterprise Security Hardening**.
 
 ---
 
-## 企業級資安架構（詳見 [SECURITY.md](./SECURITY.md)）
+## Try in 30 Seconds — Zero-Hardware Demo Sandbox
 
-- **非對稱 Ed25519 離線授權 (`RMPRO2-`) & OTA 程式碼簽章**：開源碼僅嵌入 Ed25519 公鑰，支援 `RACKMASTER_STRICT_ED25519=1` 商業嚴格模式。
-- **SSH TOFU 主機金鑰指紋釘選 + 安全 Stdin Sudo**：全面淘汰 `AutoAddPolicy()` 與 `echo <pw> | sudo -S`，防範區網 MITM 與命令列密碼側錄。
-- **零硬編碼去個人化設計**：所有網域、主金鑰與 Token 皆透過環境變數或 SQLite Fernet 加密庫載入。
-- **OWASP Web 防護**：完整 `CSP`、`HSTS`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: SAMEORIGIN`、JWT `HttpOnly` Cookie、TOTP 2FA、RBAC 權限與 API 速率限制。
-
----
-
-## 快速安裝與自動化測試
+No Raspberry Pi or Jetson on hand? Spin up a live **6-node virtual cluster** right on your laptop:
 
 ```bash
-# Docker Compose 一鍵啟動（支援環境變數注入主金鑰、CORS 與 Ed25519 嚴格模式）
+docker run --rm -p 8080:8080 -e RACKMASTER_DEMO_MODE=1 ghcr.io/nono0325/rack-master:latest
+```
+
+Open `http://localhost:8080` and sign in with `demo` / `rackmaster-demo`. All telemetry streams live and all destructive controls are safely simulated.
+
+---
+
+## Quick Start (Production)
+
+### Option 1: Docker Compose (Recommended — `amd64` & `arm64`)
+
+```bash
+git clone https://github.com/Nono0325/Nono-switch.git rack-master
+cd rack-master
 docker compose up -d
 ```
 
+For automatic HTTPS (Let's Encrypt or LAN TLS via Caddy):
+
 ```bash
-# Linux / 樹莓派 / Jetson 一鍵部署
+RACK_DOMAIN=rackmaster.local docker compose -f docker-compose.https.yml up -d
+```
+
+### Option 2: Native Linux / Raspberry Pi / Jetson One-Liner
+
+```bash
+# Install Master Controller
 curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install.sh | bash
+
+# Install Edge Node Agent on worker Pi / Jetson
 curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install-agent.sh | bash
 ```
 
-Windows 工作站無黑窗開機自啟動（支援 Pull-OTA 與彈性 GPU 算力池）：
+Windows GPU Workstation Agent (background service with Wake-on-LAN & automatic gaming GPU yield):
+
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install-agent.ps1
 ```
 
-執行自動化驗證與資安閘門測試：
-```bash
-python tests/test_v111_plugin_ecosystem.py
-python tests/test_v110_product_security_plugins.py
-python tests/test_v101_node_audit_ota.py
-python tests/test_v10_upgrades.py
-python tests/test_v33_i18n.py
+---
+
+## Architecture Overview
+
+```mermaid
+flowchart TB
+    UI["Vue 3 + Vite Offline UI<br/>(Obsidian Dark / Swiss Light · ZH/EN/JA)"] --> API["FastAPI Control Plane (:8080)<br/>RBAC · 2FA · WAF · Plugin SDK v2"]
+    API --> NAS["Standalone Cloud NAS Portal (:8090)<br/>Share Links · QR Codes · Drag-and-Drop"]
+    API --> POOL["Elastic Local Ollama Pool<br/>(/api/ollama-pool · Auto-Discovery · WoL)"]
+    API --> HA["5-Layer Storage HA<br/>(NVMe SSD Boot + RAM-Locked Guard + Cold SD Mirror)"]
+    API --> OTA["Auto-OTA v2<br/>(SHA256 + Ed25519 Signed + 15s Rollback)"]
+    POOL --> GPU["Windows RTX GPU / Jetson AGX / Nano"]
+    API --> EDGE["Raspberry Pi Workers · Managed Switch · Router · Matter HA"]
 ```
 
 ---
 
-## 法律聲明、免責條款與開源授權
+## Key Capabilities (v13.0)
 
-- **開源授權**：本專案採用 **[MIT License](./LICENSE)** 釋出，100% 地端運行、零雲端遙測追蹤。
-- **安全通報**：請參閱 **[SECURITY.md](./SECURITY.md)**。
-- **免責聲明**：使用前請詳閱 **[DISCLAIMER.md](./DISCLAIMER.md)**（選裝量化模組僅供模擬研究與教學演練，不構成任何投資建議）。
+| Category | Modules | Highlights |
+| :--- | :--- | :--- |
+| **Core Rack OS** | Overview · Cloud NAS · NetSec · Energy · System | Live node cards & workload progress, standalone Cloud NAS (`:8090`, QR/OTP folder shares), dual-layer UFW + App WAF + Canary Honeypot, electricity cost tracking & night eco-mode |
+| **Storage HA (v12.2)** | NVMe SSD → SD Auto-Failover | BCM2835 HW Watchdog + RAM-locked dual-thread C daemon (`rack_ssd_guard`) + atomic online SQLite cold mirror to standby SD + one-click failback |
+| **Elastic Edge AI** | Ollama Pool · Model Radar · AI Watchdog · Course Hub · Dev Studio | Cluster-wide local model auto-discovery, RTX GPU WoL & auto-yield during gaming, offline AI root-cause diagnostics & whitelisted auto-healing, PPT/PDF smart classifier |
+| **Plugin Ecosystem** | Native Plugins (`P1`–`P11`) & Container Store (`P5`–`P10`) | Voice AI Notes, Subscription/Warranty Tracker, Web Clipper, Network Diagnostics, one-click OOM-safe Docker deployment (Stirling-PDF, Vaultwarden, Immich, Jellyfin, Kavita, AriaNg) |
+| **Physical Hardware** | 2.8" SPI TFT Touch Console · Matter & Home Assistant | Remote screen switcher, backlight/sleep control, GPIO relay power control, IPv6 Matter Bridge |
+| **Auto-OTA v2** | Fleet Rolling Upgrades | Linux SSH TOFU + Windows Pull-OTA, `SHA256` + `Ed25519` signature verification, canary rollout & automatic healthcheck rollback |
+
+---
+
+## Hardware Compatibility
+
+| Platform | Role | Status |
+| :--- | :--- | :---: |
+| **Raspberry Pi 4 / 5** (Raspberry Pi OS 64-bit) | Master Controller / Worker / NVMe SSD Failover | Verified |
+| **NVIDIA Jetson AGX Xavier / Orin / Nano** | Edge AI Ollama Node / PWM Fan Control / NAS Storage | Verified |
+| **x86_64 Linux** (Debian / Ubuntu / Docker) | Master Controller / Worker / Demo Sandbox | Verified |
+| **Windows 10 / 11** (NVIDIA RTX GPU) | Elastic GPU Compute Node (WoL + Auto-Yield) | Verified |
+
+---
+
+## Companion Fan Project (Decoupled Standalone Bot)
+
+This repository also includes the source for **[Femme Soule Discord AI Companion](./bots/pandemonium_bot/README.md)** (an independent, 100% free unofficial fan project inspired by *Pandemonium*, featuring multi-guild SQLite isolation, 4-stage tipsiness persona, hybrid Ollama/Gemini/OpenAI routing, and standalone Docker deployment).
+
+To export it into its own clean standalone GitHub repository:
+
+```bash
+bash scripts/export_femme_bot_repo.sh ../femme-soule-bot
+```
+
+---
+
+## Security & Verification
+
+Read [SECURITY.md](./SECURITY.md) for our local-first privacy commitment, Ed25519 signing architecture, SSH TOFU host-key pinning, and vulnerability disclosure SLA.
+
+Run the full offline verification & DevSecOps suite locally:
+
+```bash
+python scripts/sync_version.py --check
+python scripts/run_full_check.py --offline
+python -m unittest bots.pandemonium_bot.tests.test_pandemonium_bot -v
+```
+
+---
+
+## License & Disclaimer
+
+- **License:** Released under the **[MIT License](./LICENSE)** — 100% local execution, zero cloud telemetry.
+- **Contributing:** See **[CONTRIBUTING.md](./CONTRIBUTING.md)** and **[CHANGELOG.md](./CHANGELOG.md)**.
+- **Disclaimer:** Read **[DISCLAIMER.md](./DISCLAIMER.md)** before using optional simulation/research modules.

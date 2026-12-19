@@ -33,35 +33,27 @@ class DeviceRegistry:
         async with self.lock:
             ip = info.get("ip")
 
-            # 1. 雙網卡與已知種子設備 IP 自動防抖動矯正
-            if ip == "192.168.50.253" or (
-                not self.strict_pairing
-                and ("xavier" in str(info.get("name", "")).lower() or "xavier" in str(dev_id).lower())
-            ):
+            # 1. 已知類型節點防抖動歸一化（完全依據設備 ID / 名稱與已註冊設定，零硬編碼個人 IP）
+            name_low = str(info.get("name", "")).lower()
+            id_low = str(dev_id).lower()
+            if not self.strict_pairing and ("xavier" in name_low or "xavier" in id_low):
                 if "jetson_agx" in self.devices or not self.strict_pairing:
                     dev_id = "jetson_agx"
                     info["id"] = "jetson_agx"
                     info.setdefault("name", "Jetson AGX Xavier Developer Kit")
                     info["category"] = "算力"
                     info["type"] = "jetson"
-            elif ip in ("192.168.50.229", "192.168.50.31") or (
-                not self.strict_pairing
-                and (("nano" in str(info.get("name", "")).lower() or "nano" in str(dev_id).lower()) and ip != "192.168.50.253")
-            ):
+            elif not self.strict_pairing and ("nano" in name_low or "nano" in id_low):
                 if "jetson_nano" in self.devices or not self.strict_pairing:
                     dev_id = "jetson_nano"
                     info["id"] = "jetson_nano"
-                    info.setdefault("name", "Nono-Jetson_Nano")
+                    info.setdefault("name", "Jetson Nano")
                     info["category"] = "算力"
                     info["type"] = "jetson"
-                    if ip == "192.168.50.31" and self.devices.get("jetson_nano", {}).get("ip") == "192.168.50.229":
-                        info["ip"] = "192.168.50.229"
-                        ip = "192.168.50.229"
-            elif ip == "192.168.50.13" and self.devices.get("rpi_4g_ha", {}).get("ip") == "192.168.50.12":
-                dev_id = "rpi_4g_ha"
-                info["id"] = "rpi_4g_ha"
-                info["ip"] = "192.168.50.12"
-                ip = "192.168.50.12"
+                    known_nano_ip = (self.devices.get("jetson_nano") or {}).get("ip")
+                    if known_nano_ip:
+                        info["ip"] = known_nano_ip
+                        ip = known_nano_ip
 
             # 2. 檢查是否為已核准配對設備 (依 ID 或 IP 匹配)
             target_id = dev_id

@@ -1,0 +1,15 @@
+# Rack Master Web Console (HTTPS :443)
+{$RACK_DOMAIN:localhost} {
+	encode gzip zstd
+	reverse_proxy rack-master:8080 {
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+# Rack Master Standalone Cloud NAS Portal (HTTPS :8443)
+{$RACK_DOMAIN:localhost}:8443 {
+	encode gzip zstd
+	reverse_proxy rack-master:8090 {
+		header_up X-Real-IP {remote_host}
+	}
+}

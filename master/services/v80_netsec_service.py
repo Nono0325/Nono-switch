@@ -8,6 +8,7 @@
 import hmac
 import json
 import logging
+import os
 import socket
 import statistics
 import threading
@@ -81,6 +82,8 @@ class V80NetSecService:
         return bool(expected) and hmac.compare_digest(expected, provided.strip())
 
     def get_honeypot_settings(self) -> Dict[str, Any]:
+        from core.net_env import find_node_ip
+        sensor_ip = find_node_ip(self.db.list_devices(include_secrets=False), ("kali", "sensor", "ids"), fallback="127.0.0.1")
         return {
             "auto_block": self.db.get_meta("honeypot_auto_block", "false") == "true",
             "token_configured": bool(self.db.get_meta("canary_honeypot_token_enc", "")),
@@ -89,7 +92,7 @@ class V80NetSecService:
                 {"port": 2222, "name": "ssh-decoy", "desc": "假 OpenSSH 誘餌"},
                 {"port": 8088, "name": "admin-http-decoy", "desc": "假管理介面 HTTP 誘餌"},
             ],
-            "sensor_ip": "192.168.50.239",
+            "sensor_ip": sensor_ip,
         }
 
     def save_honeypot_settings(self, auto_block: bool) -> Dict[str, Any]:
@@ -109,8 +112,12 @@ class V80NetSecService:
             raise ValueError("無效的蜜罐事件")
 
         auto_blocked = 0
-        # 保護自身機櫃主機 IP 不會被誤封
-        protected_ips = {"127.0.0.1", "::1", "192.168.50.105", "192.168.50.253", "192.168.50.12", "192.168.50.239"}
+        # 保護自身機櫃所有已註冊主機 IP 不會被誤封
+        from core.net_env import detect_local_ip
+        protected_ips = {"127.0.0.1", "::1", detect_local_ip("127.0.0.1")}
+        for _d in self.db.list_devices(include_secrets=False):
+            if _d.get("ip"):
+                protected_ips.add(str(_d["ip"]).strip())
         if self.get_honeypot_settings()["auto_block"] and src_ip not in protected_ips and self.firewall is not None:
             try:
                 self.firewall.block_ip(src_ip, reason=f"Canary Honeypot hit on :{decoy_port} ({decoy_name})")
@@ -314,12 +321,12 @@ class V80NetSecService:
             import paramiko
 
             devices = self.db.list_devices(include_secrets=True)
-            kali = next((d for d in devices if d.get("ip") == "192.168.50.239" or "kali" in str(d.get("name", "")).lower()), None)
+            kali = next((d for d in devices if "kali" in str(d.get("id", "")).lower() or "kali" in str(d.get("name", "")).lower()), None)
             if not kali:
                 return ""
             from core.ssh_security import create_hardened_ssh_client
             c = create_hardened_ssh_client(db=self.db)
-            c.connect(kali["ip"], username=kali.get("ssh_user") or "nono-pi4-8g", password=kali.get("ssh_pass") or None, timeout=6)
+            c.connect(kali["ip"], username=kali.get("ssh_user") or "kali", password=kali.get("ssh_pass") or None, timeout=6)
             _, o, _ = c.exec_command("cat /opt/rack-stack/rustdesk/id_ed25519.pub 2>/dev/null || true", timeout=5)
             pub = o.read().decode("utf-8", "replace").strip()
             c.close()
@@ -333,7 +340,11 @@ class V80NetSecService:
         if not force and self._apps_cache and (time.time() - self._apps_cache[0]) < 20.0:
             return self._apps_cache[1]
 
-        host = "192.168.50.239"
+        from core.net_env import detect_local_ip, find_node_ip
+        host = find_node_ip(self.db.list_devices(include_secrets=False), ("kali", "security"), fallback=detect_local_ip("127.0.0.1"))
+        base_domain = (self.db.get_meta("public_base_domain", "") or os.environ.get("RACKMASTER_PUBLIC_DOMAIN", "")).strip().lstrip(".")
+        def _pub(sub: str) -> str:
+            return f"https://{sub}.{base_domain}" if base_domain else ""
         apps = [
             {
                 "id": "uptime_kuma",
@@ -341,7 +352,7 @@ class V80NetSecService:
                 "tag": "#13",
                 "desc": "全域服務健康、SSL 憑證到期監控與郵件警報",
                 "lan_url": f"http://{host}:3001",
-                "public_url": "https://status.nono.me.uk",
+                "public_url": _pub("status"),
                 "access_protected": True,
                 "online": self._tcp_probe(host, 3001),
             },
@@ -351,7 +362,7 @@ class V80NetSecService:
                 "tag": "#23",
                 "desc": "輕量 Markdown 靈感筆記、圖片與待辦知識庫",
                 "lan_url": f"http://{host}:5230",
-                "public_url": "https://notes.nono.me.uk",
+                "public_url": _pub("notes"),
                 "access_protected": True,
                 "online": self._tcp_probe(host, 5230),
             },
@@ -361,7 +372,7 @@ class V80NetSecService:
                 "tag": "#26",
                 "desc": "視覺化串接 Ollama、Home Assistant、NAS 與 Gmail",
                 "lan_url": f"http://{host}:5678",
-                "public_url": "https://n8n.nono.me.uk",
+                "public_url": _pub("n8n"),
                 "access_protected": True,
                 "online": self._tcp_probe(host, 5678),
             },

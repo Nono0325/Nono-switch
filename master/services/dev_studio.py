@@ -6,6 +6,7 @@
 #    -> 產出 VERIFICATION_REPORT.md -> 人工一鍵審核 / 安全推送至 GitHub
 # ==============================================================================
 
+import os
 import re
 import json
 import time
@@ -370,7 +371,7 @@ class DevStudioService:
             return res["text"], f"{res['model']} ({res['node_name']})"
 
         xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
-        xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
+        xavier_ip = xavier_dev.get("ip") or os.environ.get("RACKMASTER_OLLAMA_HOST", "127.0.0.1")
         chosen_model = chosen_sel or "qwen2.5:7b"
 
         async with httpx.AsyncClient(timeout=httpx.Timeout(300.0, connect=10.0)) as client:

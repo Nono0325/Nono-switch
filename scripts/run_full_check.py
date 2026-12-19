@@ -8,10 +8,10 @@ Usage:
   Offline full check (syntax + security gate + OpenAPI zero-warning + all unit tests + static bundle):
     python scripts/run_full_check.py --offline
 
-  Full check + Live Pi 4 Master & NAS Portal sweep:
-    set RACKMASTER_CHECK_USER=Nono
+  Full check + Live Master & NAS Portal sweep:
+    set RACKMASTER_CHECK_USER=admin
     set RACKMASTER_CHECK_PASS=<password>
-    python scripts/run_full_check.py --live --host 192.168.50.105
+    python scripts/run_full_check.py --live --host 127.0.0.1
 """
 
 import argparse
@@ -383,10 +383,10 @@ def main():
     parser = argparse.ArgumentParser(description="Rack Master Full Project Health & Regression Check")
     parser.add_argument("--offline", action="store_true", help="Run offline checks only (default unless --live is set)")
     parser.add_argument("--live", action="store_true", help="Also run live cluster & API sweep against Pi 4 Master")
-    parser.add_argument("--host", default=os.environ.get("RACKMASTER_CHECK_HOST", "192.168.50.105"))
+    parser.add_argument("--host", default=os.environ.get("RACKMASTER_CHECK_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--nas-port", type=int, default=8090)
-    parser.add_argument("--user", default=os.environ.get("RACKMASTER_CHECK_USER", "Nono"))
+    parser.add_argument("--user", default=os.environ.get("RACKMASTER_CHECK_USER", "admin"))
     parser.add_argument("--password", default=os.environ.get("RACKMASTER_CHECK_PASS", ""))
     parser.add_argument("--json-out", default="", help="Optional path to write machine-readable JSON report")
     args = parser.parse_args()

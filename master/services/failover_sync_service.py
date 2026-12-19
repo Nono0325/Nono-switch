@@ -23,14 +23,17 @@ logger = logging.getLogger("RackMaster.FailoverSync")
 TAKEOVER_SCRIPT = """#!/usr/bin/env bash
 set -euo pipefail
 # ==============================================================================
-# Rack Master v10.0 — Kali Pi 4 (8GB) 中控一鍵故障接管腳本
-# 用法：當 Pi 4 Master (192.168.50.105) 故障時，於 Kali Pi 4 執行：
+# Rack Master v13.0 — 熱備援節點中控一鍵故障接管腳本
+# 用法：當 Master 節點故障時，於備援節點執行：
 #       sudo bash /opt/rack-failover/failover-takeover.sh
 # ==============================================================================
 
 BACKUP_DIR="/opt/rack-failover"
 APP_DIR="/opt/rack-master-standby"
-REPO_URL="https://github.com/Nono0325/Nono-switch.git"
+REPO_URL="${RACKMASTER_REPO_URL:-https://github.com/Nono0325/Nono-switch.git}"
+LAN_CIDR="${RACKMASTER_LAN_CIDR:-$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {split($(i+1),a,"."); print a[1]"."a[2]"."a[3]".0/24"; exit}}')}"
+LAN_CIDR="${LAN_CIDR:-192.168.1.0/24}"
+HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 
 echo "[1/5] 檢查備援資料庫快照..."
 if [ ! -f "$BACKUP_DIR/rackmaster.db" ]; then
@@ -78,13 +81,13 @@ RestartSec=3
 WantedBy=multi-user.target
 EOF
 
-ufw allow from 192.168.50.0/24 to any port 8080 proto tcp comment "Rack Standby Admin" || true
-ufw allow from 192.168.50.0/24 to any port 8090 proto tcp comment "Rack Standby NAS" || true
+ufw allow from "$LAN_CIDR" to any port 8080 proto tcp comment "Rack Standby Admin" || true
+ufw allow from "$LAN_CIDR" to any port 8090 proto tcp comment "Rack Standby NAS" || true
 systemctl daemon-reload
 systemctl enable --now rack-master-standby.service
 sleep 2
 systemctl is-active rack-master-standby.service
-echo "✓ 接管完成！請開啟 http://192.168.50.239:8080 進入備援中控台。"
+echo "✓ 接管完成！請開啟 http://${HOST_IP:-localhost}:8080 進入備援中控台。"
 """
 
 
@@ -102,9 +105,10 @@ class FailoverSyncService:
 
     def get_status(self) -> Dict[str, Any]:
         raw = self.db.get_meta("failover_sync_status", "")
+        kali_dev = self.db.get_device("kali_pi4_8g", include_secrets=False) or {}
         st = {
             "target_node_id": "kali_pi4_8g",
-            "target_ip": "192.168.50.239",
+            "target_ip": kali_dev.get("ip") or os.environ.get("RACKMASTER_STANDBY_IP", ""),
             "remote_dir": self.REMOTE_DIR,
             "last_sync_ts": 0.0,
             "last_status": "never",

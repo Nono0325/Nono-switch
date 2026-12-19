@@ -9,16 +9,20 @@ services:
       - ./rackmaster-data:/app/master/data
     environment:
       - TZ=${TZ:-Asia/Taipei}
-      # 可選：外部主金鑰注入（強烈建議生產環境設定 32+ 字元隨機金鑰）
+      # 零硬體即時體驗模式：設為 1 立即以 6 個虛擬節點啟動（登入帳密預設 demo / rackmaster-demo）
+      - RACKMASTER_DEMO_MODE=${RACKMASTER_DEMO_MODE:-0}
+      # 外部主金鑰注入（建議正式環境設定 32+ 字元隨機金鑰）
       - RACKMASTER_MASTER_KEY=${RACKMASTER_MASTER_KEY:-}
-      # 可選：自訂允許的外部網域 (逗號分隔，如 https://rack.example.com)
+      # 受信任反向代理 IP（逗號分隔，例如本機 Caddy 或 Cloudflare Tunnel 節點 IP）
+      - RACKMASTER_TRUSTED_PROXIES=${RACKMASTER_TRUSTED_PROXIES:-127.0.0.1,::1,localhost}
+      # 自訂允許的外部網域 (逗號分隔，如 https://rack.example.com)
       - RACKMASTER_CORS_ORIGINS=${RACKMASTER_CORS_ORIGINS:-}
       # 商業嚴格模式：設為 1 時僅接受 Ed25519 非對稱離線授權碼 (RMPRO2-)
       - RACKMASTER_STRICT_ED25519=${RACKMASTER_STRICT_ED25519:-0}
-      # 可選：自訂 Ed25519 授權驗證公鑰
+      # 自訂 Ed25519 授權驗證公鑰
       - RACKMASTER_LICENSE_PUBKEY=${RACKMASTER_LICENSE_PUBKEY:-}
     healthcheck:
-      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/setup/status', timeout=3)\""]
+      test: ["CMD-SHELL", "python3 -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3)\""]
       interval: 30s
       timeout: 5s
       retries: 3

@@ -453,17 +453,18 @@ class CreativeStudioService:
                     seen_urls.add(u)
             except Exception:
                 pass
-        # 補齊主力 RTX 4070 與常駐 AGX Xavier Ollama 備援（避免 snapshot 尚未刷新時只試單一節點）
-        for fb_url, fb_models in (
-            ("http://192.168.50.59:11434", ("qwen2.5:14b",)),
-            ("http://192.168.50.253:11435", ("qwen2.5:7b", "qwen2.5:1.5b")),
-        ):
-            if fb_url not in seen_urls:
-                for fm in fb_models:
-                    backends.append((fb_url, fm))
+        # 補齊資料庫已註冊 GPU / Jetson 節點 Ollama 備援（避免 snapshot 尚未刷新時只試單一節點）
+        for dev in (self.db.list_devices(include_secrets=False) if getattr(self, "db", None) else []):
+            dip = (dev.get("ip") or "").strip()
+            if not dip:
+                continue
+            oport = int(dev.get("ollama_port") or (11435 if dev.get("id") == "jetson_agx" else 11434))
+            fb_url = f"http://{dip}:{oport}"
+            if fb_url not in seen_urls and (dev.get("type") in ("jetson", "windows", "gpu") or dev.get("ollama_port")):
+                backends.append((fb_url, "qwen2.5:7b"))
                 seen_urls.add(fb_url)
-            elif fb_url == "http://192.168.50.253:11435":
-                backends.append((fb_url, "qwen2.5:1.5b"))
+        if not backends:
+            backends.append((os.environ.get("RACKMASTER_BASE_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/"), "qwen2.5:7b"))
 
         full_prompt = f"{system_prompt}\n\n使用者需求：{user_prompt}"
         for base_url, model in backends:

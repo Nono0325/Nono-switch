@@ -8,6 +8,7 @@
 # ==============================================================================
 
 import json
+import os
 import socket
 import time
 import logging
@@ -15,6 +16,7 @@ import urllib.request
 from typing import Dict, Any, List, Optional, Tuple
 
 import httpx
+from core.net_env import detect_local_ip
 
 logger = logging.getLogger("RackMaster.ComputePool")
 
@@ -48,14 +50,16 @@ class ElasticComputePoolService:
         return clean
 
     def _get_xavier_base(self) -> Tuple[str, str]:
+        from core.net_env import detect_local_ip
         devs = self.db.list_devices(include_secrets=False)
         for d in devs:
             if d.get("id") == "jetson_agx" or "xavier" in (d.get("name") or "").lower():
                 port = int(d.get("ollama_port") or 11435)
                 if port == 11434 and d.get("id") == "jetson_agx":
                     port = 11435
-                return d.get("id", "jetson_agx"), f"http://{d.get('ip', '192.168.50.253')}:{port}"
-        return "jetson_agx", "http://192.168.50.253:11435"
+                return d.get("id", "jetson_agx"), f"http://{d.get('ip') or detect_local_ip()}:{port}"
+        fallback_ollama = os.environ.get("RACKMASTER_BASE_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+        return "jetson_agx", fallback_ollama
 
     def _probe_ollama_tags(self, base_url: str, ttl: float = 4.0) -> Tuple[bool, List[Dict[str, Any]]]:
         now = time.time()
@@ -171,7 +175,7 @@ class ElasticComputePoolService:
                 "models": x_models,
             },
             "recommended_models": RECOMMENDED_PC_MODELS,
-            "pool_proxy_url": "http://192.168.50.105:8080/api/ollama-pool",
+            "pool_proxy_url": f"http://{detect_local_ip()}:8080/api/ollama-pool",
             "routing_mode": self.get_routing_mode(),
             "ab_summary": self.db.get_scheduler_ab_summary(),
         }

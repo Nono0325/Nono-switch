@@ -8,5 +8,5 @@
 ```bash
 cd agents/rust_agent
 cargo build --release
-RACK_MASTER_ALLOW_IP=192.168.50.105 AGENT_ID=jetson_nano ./target/release/rack-agent-rs
+RACK_MASTER_ALLOW_IP=192.168.1.100 AGENT_ID=jetson_nano ./target/release/rack-agent-rs
 ```

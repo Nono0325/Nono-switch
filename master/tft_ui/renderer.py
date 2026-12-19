@@ -579,9 +579,12 @@ def render_screen(
 
     if screen == "qr":
         _draw_top_bar(d, pal, m)
+        from core.net_env import detect_local_ip
+        master_ip = m.get("master_ip") or detect_local_ip("127.0.0.1")
+        webui_ip = m.get("webui_ip") or master_ip
         targets = [
-            ("Rack Master 主控台", "http://192.168.50.105:8080"),
-            ("Open WebUI AI 對話", "http://192.168.50.239:3000"),
+            ("Rack Master 主控台", f"http://{master_ip}:8080"),
+            ("Open WebUI AI 對話", f"http://{webui_ip}:3000"),
         ]
         label, url = targets[m["qr_target"] % len(targets)]
         _draw_qr_matrix(d, url, 18, 40, box_px=124)

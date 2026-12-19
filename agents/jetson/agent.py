@@ -261,7 +261,7 @@ def detect_jetson_model():
         dev_id = "jetson_orin"
         modes = conf_modes or ORIN_DEFAULT_MODES
     elif any(k in combined_info for k in ("nano", "t210", "tegra210", "p3448", "p3449")):
-        model_name = "Nono-Jetson_Nano"
+        model_name = "NVIDIA Jetson Nano"
         dev_id = "jetson_nano"
         modes = conf_modes or NANO_DEFAULT_MODES
     elif "ubuntu" in HOSTNAME.lower() or os.environ.get("USER") == "mark":
@@ -271,7 +271,7 @@ def detect_jetson_model():
         modes = conf_modes or XAVIER_DEFAULT_MODES
     else:
         # 通用兜底
-        model_name = "Jetson AGX Xavier Developer Kit" if "ubuntu" in HOSTNAME.lower() else "Nono-Jetson_Nano"
+        model_name = "Jetson AGX Xavier Developer Kit" if "ubuntu" in HOSTNAME.lower() else "NVIDIA Jetson Nano"
         dev_id = "jetson_agx" if "ubuntu" in HOSTNAME.lower() else "jetson_nano"
         modes = conf_modes or (XAVIER_DEFAULT_MODES if dev_id == "jetson_agx" else NANO_DEFAULT_MODES)
 

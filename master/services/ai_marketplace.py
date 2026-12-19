@@ -122,10 +122,12 @@ class AIMarketplaceService:
             return False
 
     def get_live_status(self, nodes: Optional[Dict[str, Any]] = None, is_pro: bool = True) -> Dict[str, Any]:
+        from core.net_env import detect_local_ip
         nodes = nodes or {}
-        xavier_ip = self._find_node_ip(nodes, "jetson_agx", "192.168.50.253")
-        nano_ip = self._find_node_ip(nodes, "jetson_nano", "192.168.50.229")
-        kali_ip = self._find_node_ip(nodes, "kali_pi4_8g", "192.168.50.239")
+        fallback_ip = os.environ.get("RACKMASTER_OLLAMA_HOST", detect_local_ip("127.0.0.1"))
+        xavier_ip = self._find_node_ip(nodes, "jetson_agx", fallback_ip)
+        nano_ip = self._find_node_ip(nodes, "jetson_nano", fallback_ip)
+        kali_ip = self._find_node_ip(nodes, "kali_pi4_8g", fallback_ip)
 
         # 1. Probe Ollama
         ollama_info = {"online": False, "models": [], "running": [], "host": f"http://{xavier_ip}:11435", "node_id": "jetson_agx"}

@@ -222,14 +222,8 @@ class MetricsCollector:
 
         caps = ["controller", "nas_manager", "gpio", "pihole", "tailscale", "homeassistant", "ssh", "remote_desktop"]
 
-        local_ip = "127.0.0.1"
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.connect(("8.8.8.8", 80))
-            local_ip = s.getsockname()[0]
-            s.close()
-        except Exception:
-            local_ip = "192.168.50.105"
+        from core.net_env import detect_default_user, detect_local_ip
+        local_ip = detect_local_ip("127.0.0.1")
 
         return {
             "id": "master_pi",
@@ -248,7 +242,7 @@ class MetricsCollector:
                 "novnc_url": f"http://{local_ip}:6080/vnc.html?autoconnect=true&resize=remote",
                 "rdp_port": 3389,
                 "vnc_port": 5900,
-                "username": self.config.get("master", {}).get("ssh_user", "nono-pi4-4g-02")
+                "username": self.config.get("master", {}).get("ssh_user", detect_default_user())
             },
             "cpu_percent": cpu_percent,
             "memory": {

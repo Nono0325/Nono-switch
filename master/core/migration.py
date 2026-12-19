@@ -17,7 +17,7 @@ def bootstrap_or_migrate(db: DatabaseManager, config_path: str) -> Dict[str, Any
     """
     啟動時自動判斷：
     1. 若 SQLite 已完成初始化 (setup_completed=true)，直接從加密 SQLite 組裝執行期設定。
-    2. 若偵測到舊版 config.yaml 含有既有設備 (如現有機櫃 192.168.50.105)，自動無感遷移至加密 SQLite：
+    2. 若偵測到舊版 config.yaml 含有既有設備，自動無感遷移至加密 SQLite：
        - 從 config.yaml 或環境變數建立初始管理員帳號
        - 簽發預設 Pro 旗艦永久授權碼
        - 加密匯入所有設備 SSH 帳密、GPIO 腳位、路由器/交換機/HA Token 與夜間模式設定
@@ -122,12 +122,15 @@ def _migrate_legacy_yaml_to_db(db: DatabaseManager, cfg: Dict[str, Any]):
         )
 
     # 5. 匯入外部整合服務設定 (加密儲存密碼與 Token)
+    from core.net_env import detect_default_gateway, detect_local_cidr
+    _gw = detect_default_gateway()
+    _cidr = detect_local_cidr()
     sw = cfg.get("switch", {})
     if sw:
         db.set_service_config(
             "switch",
             sw.get("enabled", True),
-            {"id": sw.get("id", "cm754"), "name": sw.get("name", "Nono-Switch"), "ip": sw.get("ip", "192.168.50.8"), "driver": sw.get("driver", "cm754"), "username": sw.get("username", "")},
+            {"id": sw.get("id", "cm754"), "name": sw.get("name", "Managed Switch"), "ip": sw.get("ip", ""), "driver": sw.get("driver", "cm754"), "username": sw.get("username", "")},
             {"password": str(sw.get("password", ""))},
         )
 
@@ -136,7 +139,7 @@ def _migrate_legacy_yaml_to_db(db: DatabaseManager, cfg: Dict[str, Any]):
         db.set_service_config(
             "router",
             rt.get("enabled", True),
-            {"id": rt.get("id", "asus_router"), "name": rt.get("name", "ASUS 路由器"), "ip": rt.get("ip", "192.168.50.1"), "driver": rt.get("driver", "asus_router"), "username": rt.get("username", "")},
+            {"id": rt.get("id", "asus_router"), "name": rt.get("name", "ASUS 路由器"), "ip": rt.get("ip", _gw), "driver": rt.get("driver", "asus_router"), "username": rt.get("username", "")},
             {"password": str(rt.get("password", ""))},
         )
 
@@ -145,7 +148,7 @@ def _migrate_legacy_yaml_to_db(db: DatabaseManager, cfg: Dict[str, Any]):
         db.set_service_config(
             "homeassistant",
             ha.get("enabled", True),
-            {"url": ha.get("url", "http://192.168.50.12:8123")},
+            {"url": ha.get("url", "http://homeassistant.local:8123")},
             {"access_token": str(ha.get("access_token", ""))},
         )
 
@@ -163,7 +166,7 @@ def _migrate_legacy_yaml_to_db(db: DatabaseManager, cfg: Dict[str, Any]):
         db.set_service_config(
             "tailscale",
             ts.get("enabled", True),
-            {"subnet_route": ts.get("subnet_route", "192.168.50.0/24"), "enable_tailscale_ssh": ts.get("enable_tailscale_ssh", True)},
+            {"subnet_route": ts.get("subnet_route", _cidr), "enable_tailscale_ssh": ts.get("enable_tailscale_ssh", True)},
             {},
         )
 

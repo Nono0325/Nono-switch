@@ -55,7 +55,11 @@ MNT="/mnt/standby_sd"
 TMP_DB="/tmp/rackmaster_sd_snapshot.db"
 STATE_DIR="/var/lib/rack-failover"
 STATE_FILE="${STATE_DIR}/last_sync.json"
-REPO_DIR="/home/nono-pi4-4g-02/rack-master"
+RACK_USER="${RACK_USER:-$(stat -c '%U' /etc/systemd/system/rack-master.service 2>/dev/null || true)}"
+if [ -z "$RACK_USER" ] || [ "$RACK_USER" = "root" ]; then
+  RACK_USER="$(awk -F= '/^User=/{print $2; exit}' /etc/systemd/system/rack-master.service 2>/dev/null || echo pi)"
+fi
+REPO_DIR="${RACK_REPO_DIR:-$(awk -F= '/^WorkingDirectory=/{sub(/\/master$/, "", $2); print $2; exit}' /etc/systemd/system/rack-master.service 2>/dev/null || echo "/home/${RACK_USER}/rack-master")}"
 DB_SRC="${REPO_DIR}/master/data/rackmaster.db"
 PY_BIN="${REPO_DIR}/venv/bin/python"
 [ -x "$PY_BIN" ] || PY_BIN="/usr/bin/python3"
@@ -117,7 +121,7 @@ if [ "$MODE" = "full" ]; then
     --exclude='/var/log/*' \
     --exclude='/var/cache/*' \
     --exclude='/var/lib/rack-ssd-guard/*' \
-    --exclude='/home/nono-pi4-4g-02/rack-master/master/data/rackmaster.db*' \
+    --exclude="${REPO_DIR}/master/data/rackmaster.db*" \
     / "${MNT}/"
 else
   echo "=== [rack-sd-mirror] Running FAST incremental sync (Rack Master + SQLite + /etc) ==="
@@ -159,7 +163,7 @@ if [ -f "$TMP_DB" ]; then
   mkdir -p "${MNT}${REPO_DIR}/master/data"
   rm -f "${MNT}${DB_SRC}-wal" "${MNT}${DB_SRC}-shm"
   cp -f "$TMP_DB" "${MNT}${DB_SRC}"
-  chown nono-pi4-4g-02:nono-pi4-4g-02 "${MNT}${DB_SRC}"
+  chown "${RACK_USER}:${RACK_USER}" "${MNT}${DB_SRC}"
   chmod 600 "${MNT}${DB_SRC}"
 fi
 

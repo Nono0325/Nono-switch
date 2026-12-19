@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "note": "Copy or customize this manifest for your own authorized fan-art or original sticker pack. Public releases intentionally omit third-party copyrighted media.",
+  "moods": {
+    "smug": ["smug.gif"],
+    "happy": ["happy.gif"],
+    "tipsy": ["tipsy.gif"],
+    "yandere": ["yandere.gif"],
+    "drunk": ["drunk.gif"],
+    "pout": ["pout.gif"],
+    "gentle": ["gentle.gif"],
+    "surprise": ["surprise.gif"]
+  }
+}

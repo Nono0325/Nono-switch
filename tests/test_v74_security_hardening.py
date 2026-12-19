@@ -86,8 +86,10 @@ class TestV74SecurityHardening(unittest.TestCase):
         self.assertEqual(r_xff.status_code, 403)
 
     def test_05_trusted_proxy_ip_extraction(self):
-        self.assertTrue(_is_trusted_proxy("192.168.50.12"))
+        # By default (v13.0+ zero-hardcode security), only loopback proxies are trusted unless RACKMASTER_TRUSTED_PROXIES is set
         self.assertTrue(_is_trusted_proxy("127.0.0.1"))
+        self.assertTrue(_is_trusted_proxy("::1"))
+        self.assertFalse(_is_trusted_proxy("192.168.50.12"))
         self.assertFalse(_is_trusted_proxy("192.168.50.99"))
         self.assertFalse(_is_trusted_proxy("8.8.8.8"))
 

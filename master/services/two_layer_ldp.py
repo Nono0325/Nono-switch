@@ -203,7 +203,7 @@ class TwoLayerLDPEngine:
     async def extract_local_ner_entities(
         self,
         text: str,
-        ollama_url: str = "http://192.168.50.253:11435",
+        ollama_url: str = "http://127.0.0.1:11434",
         model: str = "qwen2.5:1.5b",
         timeout: float = 2.5,
     ) -> List[Dict[str, Any]]:

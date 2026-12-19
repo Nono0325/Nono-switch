@@ -451,7 +451,7 @@ class DatabaseManager:
                     action TEXT NOT NULL DEFAULT 'allow',
                     port TEXT NOT NULL,
                     proto TEXT NOT NULL DEFAULT 'tcp',
-                    source_cidr TEXT NOT NULL DEFAULT '192.168.50.0/24',
+                    source_cidr TEXT NOT NULL DEFAULT '192.168.1.0/24',
                     protected INTEGER DEFAULT 0,
                     enabled INTEGER DEFAULT 1,
                     created_at REAL NOT NULL

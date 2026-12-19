@@ -132,8 +132,9 @@ for mp in $(lsblk -nr -o MOUNTPOINT /dev/mmcblk0 2>/dev/null | awk 'NF'); do
 done
 
 echo "=== [5/6] Configuring Narrow Sudoers Allowlist for UI Cold-Sync & Failback Buttons ==="
-cat > /etc/sudoers.d/rack-sd-mirror <<'EOF'
-nono-pi4-4g-02 ALL=(root) NOPASSWD: /usr/local/sbin/rack-sd-mirror.sh fast, /usr/local/sbin/rack-sd-mirror.sh full, /usr/local/sbin/rack-ssd-failback.sh sync, /usr/local/sbin/rack-ssd-failback.sh nosync
+RACK_USER="${RACK_USER:-${SUDO_USER:-$(logname 2>/dev/null || echo pi)}}"
+cat > /etc/sudoers.d/rack-sd-mirror <<EOF
+${RACK_USER} ALL=(root) NOPASSWD: /usr/local/sbin/rack-sd-mirror.sh fast, /usr/local/sbin/rack-sd-mirror.sh full, /usr/local/sbin/rack-ssd-failback.sh sync, /usr/local/sbin/rack-ssd-failback.sh nosync
 EOF
 chmod 440 /etc/sudoers.d/rack-sd-mirror
 visudo -cf /etc/sudoers.d/rack-sd-mirror

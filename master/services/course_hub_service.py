@@ -305,21 +305,22 @@ class CourseHubService:
             )
 
     def _find_agx_node(self) -> Dict[str, Any]:
+        from core.net_env import detect_default_user, detect_local_ip
         for d in self.db.list_devices(include_secrets=True):
             hay = f"{d.get('id', '')} {d.get('name', '')} {d.get('ip', '')}".lower()
-            if "xavier" in hay or "agx" in hay or d.get("ip") == "192.168.50.253":
+            if "xavier" in hay or "agx" in hay:
                 return {
                     "id": d.get("id") or "jetson_agx",
                     "name": d.get("name") or "Jetson AGX Xavier",
-                    "ip": d.get("ip") or "192.168.50.253",
-                    "user": d.get("ssh_user") or "mark",
+                    "ip": d.get("ip") or detect_local_ip(),
+                    "user": d.get("ssh_user") or detect_default_user(),
                     "password": d.get("ssh_pass") or d.get("ssh_password") or "",
                     "port": int(d.get("ssh_port") or 22),
                 }
-        return {"id": "jetson_agx", "name": "Jetson AGX Xavier", "ip": "192.168.50.253", "user": "mark", "password": "", "port": 22}
+        return {"id": "jetson_agx", "name": "Compute Storage Node", "ip": os.environ.get("RACKMASTER_STORAGE_NODE_IP", detect_local_ip()), "user": detect_default_user(), "password": "", "port": 22}
 
     def _ensure_courses_nas_share(self):
-        """自動將 AGX SSD 上的 Courses 註冊為獨立 NAS 共享資料夾，方便從 nas.nono.me.uk 直接整批上傳"""
+        """自動將儲存節點 SSD 上的 Courses 註冊為獨立 NAS 共享資料夾，方便透過 Cloud NAS 直接整批上傳"""
         try:
             with self.db._lock, self.db._connect() as conn:
                 tbl = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='nas_shares'").fetchone()
@@ -820,7 +821,7 @@ class CourseHubService:
         if raw.lower() == "auto":
             raw = ""
 
-        base = "http://192.168.50.253:11435"
+        base = os.environ.get("RACKMASTER_BASE_OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
         if self.compute_pool is not None:
             try:
                 ep = self.compute_pool.get_active_ollama_url()

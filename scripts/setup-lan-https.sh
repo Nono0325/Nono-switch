@@ -3,13 +3,14 @@
 #  Rack Master v4.1 - 區網 HTTPS 一鍵啟用腳本 (消除 Chrome「不安全」提示)
 #  支援兩種模式：
 #    模式 1 (--tailscale): 使用 Tailscale MagicDNS 官方免費 Let's Encrypt 憑證
-#    模式 2 (--caddy):     本機安裝 Caddy 並對 192.168.50.105 / rackmaster.local
+#    模式 2 (--caddy):     本機安裝 Caddy 並對目前區網 IP / rackmaster.local
 #                          啟用內網 TLS 反向代理 (含可匯入的 Root CA 憑證)
 # ==============================================================================
 set -euo pipefail
 
 MODE="${1:---caddy}"
-LAN_IP="${2:-192.168.50.105}"
+AUTO_LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+LAN_IP="${2:-${AUTO_LAN_IP:-127.0.0.1}}"
 UPSTREAM="127.0.0.1:8080"
 
 echo "============================================================"

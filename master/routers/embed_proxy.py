@@ -288,11 +288,17 @@ def create_embed_proxy_router(listener) -> APIRouter:
             _shared_client_box["client"] = cli
         return cli
 
-    def _resolve_target(app_id: str) -> Tuple[str, int]:
+    def _resolve_workspace_ips() -> Tuple[str, str]:
+        from core.net_env import detect_local_ip, find_node_ip
+        all_devs = listener.db.list_devices(include_secrets=False) or []
         nano = listener.db.get_device("jetson_nano", include_secrets=False) or {}
-        nano_ip = nano.get("ip") or "192.168.50.229"
+        nano_ip = nano.get("ip") or find_node_ip(all_devs, ("nano", "openclaw"), fallback=detect_local_ip())
         kali = listener.db.get_device("kali_pi4_8g", include_secrets=False) or {}
-        kali_ip = kali.get("ip") or "192.168.50.239"
+        kali_ip = kali.get("ip") or find_node_ip(all_devs, ("kali", "webui"), fallback=detect_local_ip())
+        return nano_ip, kali_ip
+
+    def _resolve_target(app_id: str) -> Tuple[str, int]:
+        nano_ip, kali_ip = _resolve_workspace_ips()
         if app_id == "openclaw":
             return nano_ip, 18789
         if app_id == "openwebui":
@@ -301,10 +307,7 @@ def create_embed_proxy_router(listener) -> APIRouter:
 
     @router.get("/api/workspace/embed-config")
     def get_embed_config():
-        nano = listener.db.get_device("jetson_nano", include_secrets=False) or {}
-        nano_ip = nano.get("ip") or "192.168.50.229"
-        kali = listener.db.get_device("kali_pi4_8g", include_secrets=False) or {}
-        kali_ip = kali.get("ip") or "192.168.50.239"
+        nano_ip, kali_ip = _resolve_workspace_ips()
         return {
             "nano_ip": nano_ip,
             "kali_ip": kali_ip,

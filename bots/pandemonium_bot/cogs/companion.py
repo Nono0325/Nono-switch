@@ -45,6 +45,7 @@ class FemmeSouleCompanion(commands.Cog):
         self.db = db
         self.ai = ai
         self._user_last_ts: Dict[str, float] = {}
+        self._user_minute_hits: Dict[str, List[float]] = {}
         self._ai_sem = asyncio.Semaphore(cfg.max_concurrent_ai)
         self._tavern_channels = self.db.list_tavern_channels()
         self._settings_path = os.path.join(os.path.dirname(os.path.abspath(self.db.db_path)), "runtime_settings.json")
@@ -72,19 +73,34 @@ class FemmeSouleCompanion(commands.Cog):
     def _check_cooldown(self, user_id: str) -> float:
         rt = self._get_rt()
         cd = max(1.0, float(rt.get("cooldown_sec", self.cfg.cooldown_sec)))
+        max_per_min = max(4, int(rt.get("max_msgs_per_minute", 12)))
         now = time.monotonic()
         last = self._user_last_ts.get(user_id, 0.0)
         rem = cd - (now - last)
         if rem > 0:
             return rem
+        hits = [t for t in self._user_minute_hits.get(user_id, []) if (now - t) < 60.0]
+        if len(hits) >= max_per_min:
+            return max(1.0, 60.0 - (now - hits[0]))
+        hits.append(now)
+        self._user_minute_hits[user_id] = hits
+        if len(self._user_minute_hits) > 4096:
+            # Bound memory for large multi-guild public deployments
+            cutoff = now - 120.0
+            self._user_minute_hits = {k: v for k, v in self._user_minute_hits.items() if v and v[-1] > cutoff}
         self._user_last_ts[user_id] = now
         return 0.0
+
+    @staticmethod
+    def _scope_guild(guild: Optional[discord.Guild]) -> str:
+        return str(guild.id) if guild else "DM"
 
     async def _generate_companion_reply(
         self,
         user_id: str,
         display_name: str,
         user_text: str,
+        guild_id: str = "DM",
         tipsiness_delta: float = 2.0,
         affection_delta: int = 2,
         drinks_delta: int = 0,
@@ -93,7 +109,7 @@ class FemmeSouleCompanion(commands.Cog):
         rt = self._get_rt()
         max_turns = max(4, min(30, int(rt.get("max_history_turns", self.cfg.max_history_turns))))
         reply_length = str(rt.get("reply_length") or "medium")
-        prof = self.db.get_profile(user_id, display_name)
+        prof = self.db.get_profile(user_id, display_name, guild_id=guild_id)
         projected_tipsy = max(0.0, min(100.0, prof["tipsiness"] + tipsiness_delta))
         projected_aff = max(0, prof["affection"] + affection_delta)
         projected_drinks = prof["drinks_offered"] + max(0, drinks_delta)
@@ -105,7 +121,7 @@ class FemmeSouleCompanion(commands.Cog):
             drinks_offered=projected_drinks,
             runtime_settings=rt,
         )
-        history = self.db.get_recent_messages(user_id, max_turns=max_turns)
+        history = self.db.get_recent_messages(user_id, max_turns=max_turns, guild_id=guild_id)
         messages = [{"role": "system", "content": sys_prompt}] + history + [{"role": "user", "content": user_text}]
 
         async with self._ai_sem:
@@ -122,6 +138,7 @@ class FemmeSouleCompanion(commands.Cog):
             affection_delta=affection_delta,
             drinks_delta=drinks_delta,
             max_history_turns=max_turns,
+            guild_id=guild_id,
         )
         return res.text, mood_id
 
@@ -176,11 +193,13 @@ class FemmeSouleCompanion(commands.Cog):
                 await sent_msg.edit(content=preview)
 
         try:
+            gid = self._scope_guild(message.guild)
             async with message.channel.typing():
                 reply_text, mood_id = await self._generate_companion_reply(
                     user_id=uid,
                     display_name=message.author.display_name,
                     user_text=content[:1200],
+                    guild_id=gid,
                     on_chunk=_stream_edit,
                 )
             chunks = split_discord_message(reply_text, self.cfg.max_reply_chars)
@@ -230,10 +249,12 @@ class FemmeSouleCompanion(commands.Cog):
             await interaction.edit_original_response(content=partial[: self.cfg.max_reply_chars] + " ▍")
 
         try:
+            gid = self._scope_guild(interaction.guild)
             reply_text, mood_id = await self._generate_companion_reply(
                 user_id=uid,
                 display_name=interaction.user.display_name,
                 user_text=message[:1200],
+                guild_id=gid,
                 on_chunk=_stream_slash,
             )
             chunks = split_discord_message(reply_text, self.cfg.max_reply_chars)
@@ -273,16 +294,18 @@ class FemmeSouleCompanion(commands.Cog):
         delta = DRINK_CATALOG.get(chosen, 16.0)
         await interaction.response.defer(thinking=True)
         try:
+            gid = self._scope_guild(interaction.guild)
             prompt_msg = f"（遞給你一杯「{chosen}」並微笑舉杯）法姆，這杯請你喝，乾杯！"
             reply_text, mood_id = await self._generate_companion_reply(
                 user_id=uid,
                 display_name=interaction.user.display_name,
                 user_text=prompt_msg,
+                guild_id=gid,
                 tipsiness_delta=delta,
                 affection_delta=5,
                 drinks_delta=1,
             )
-            prof = self.db.get_profile(uid, interaction.user.display_name)
+            prof = self.db.get_profile(uid, interaction.user.display_name, guild_id=gid)
             _, stage_label, _ = get_tipsiness_stage(prof["tipsiness"])
             embed = discord.Embed(
                 title=f"🥂 乾杯！「{chosen}」",
@@ -306,15 +329,17 @@ class FemmeSouleCompanion(commands.Cog):
     async def cmd_sober(self, interaction: discord.Interaction):
         uid = str(interaction.user.id)
         await interaction.response.defer(thinking=True)
+        gid = self._scope_guild(interaction.guild)
         try:
             reply_text, mood_id = await self._generate_companion_reply(
                 user_id=uid,
                 display_name=interaction.user.display_name,
                 user_text="（遞上一杯冰鎮蜂蜜檸檬醒酒水）法姆，喝點水稍微醒一下酒好不好？",
+                guild_id=gid,
                 tipsiness_delta=-30.0,
                 affection_delta=3,
             )
-            prof = self.db.get_profile(uid, interaction.user.display_name)
+            prof = self.db.get_profile(uid, interaction.user.display_name, guild_id=gid)
             _, stage_label, _ = get_tipsiness_stage(prof["tipsiness"])
             embed = discord.Embed(
                 title="🧊 醒酒時間",
@@ -330,12 +355,13 @@ class FemmeSouleCompanion(commands.Cog):
                 await interaction.followup.send(embed=embed)
         except Exception as e:
             logger.exception("/sober error: %s", e)
-            prof = self.db.adjust_tipsiness(uid, interaction.user.display_name, -30.0, affection_delta=2)
+            prof = self.db.adjust_tipsiness(uid, interaction.user.display_name, -30.0, affection_delta=2, guild_id=gid)
             await interaction.followup.send(f"🧊 已遞上醒酒水！法姆目前醉意降至 `{prof['tipsiness']:.0f}%`。")
 
     @app_commands.command(name="profile", description="查看你與法姆・蘇爾的關係階級、好感度與目前醉意狀態")
     async def cmd_profile(self, interaction: discord.Interaction):
-        prof = self.db.get_profile(str(interaction.user.id), interaction.user.display_name)
+        gid = self._scope_guild(interaction.guild)
+        prof = self.db.get_profile(str(interaction.user.id), interaction.user.display_name, guild_id=gid)
         embed = discord.Embed(
             title=f"🍷 群魔殿常客檔案 · {interaction.user.display_name}",
             description=format_status_snapshot(prof),
@@ -347,7 +373,8 @@ class FemmeSouleCompanion(commands.Cog):
 
     @app_commands.command(name="rank", description="查看本群組的「頭號達令」好感度排行榜")
     async def cmd_rank(self, interaction: discord.Interaction):
-        rows = self.db.list_top_darlings(limit=10)
+        gid = self._scope_guild(interaction.guild)
+        rows = self.db.list_top_darlings(limit=10, guild_id=gid)
         if not rows:
             await interaction.response.send_message("群魔殿吧台今晚剛開門，還沒人跟法姆聊過天呢♡")
             return
@@ -360,7 +387,7 @@ class FemmeSouleCompanion(commands.Cog):
                 f"{prefix} **{r['display_name']}** — 好感 `{r['affection']}` · 請酒 `{r['drinks_offered']}` 杯 · {title}"
             )
         embed = discord.Embed(
-            title="🖤 群魔殿・頭號達令排行榜",
+            title="🖤 群魔殿・本伺服器頭號達令排行榜",
             description="\n".join(lines),
             color=EMBED_COLOR_CRIMSON,
         )
@@ -368,7 +395,8 @@ class FemmeSouleCompanion(commands.Cog):
 
     @app_commands.command(name="forget", description="清除法姆對你的短期對話記憶（保留好感度）")
     async def cmd_forget(self, interaction: discord.Interaction):
-        deleted = self.db.clear_history(str(interaction.user.id))
+        gid = self._scope_guild(interaction.guild)
+        deleted = self.db.clear_history(str(interaction.user.id), guild_id=gid)
         await interaction.response.send_message(
             f"🍷 好嘛～我把剛才那 `{deleted}` 則醉話都忘掉囉……不過達令的樣子，我這輩子都不會忘記的♡",
             ephemeral=True,

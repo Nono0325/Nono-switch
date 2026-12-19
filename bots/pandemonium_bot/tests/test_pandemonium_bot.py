@@ -169,6 +169,61 @@ class TestPandemoniumBot(unittest.TestCase):
         for ch in chunks:
             self.assertLessEqual(len(ch), 1800)
 
+    def test_multi_guild_isolation_and_legacy_v1_migration(self):
+        # 1. Separate guilds must NOT leak /rank or memory across servers
+        self.db.record_interaction("u1", "AliceA", "hi A", "reply A", affection_delta=50, guild_id="guild_A")
+        self.db.record_interaction("u2", "BobB", "hi B", "reply B", affection_delta=80, guild_id="guild_B")
+        rank_a = self.db.list_top_darlings(limit=10, guild_id="guild_A")
+        rank_b = self.db.list_top_darlings(limit=10, guild_id="guild_B")
+        self.assertEqual([r["user_id"] for r in rank_a], ["u1"])
+        self.assertEqual([r["user_id"] for r in rank_b], ["u2"])
+
+        # Same user in different guilds has independent history & affection
+        self.db.record_interaction("u1", "AliceB", "hi in B", "reply in B", affection_delta=5, guild_id="guild_B")
+        self.assertEqual(self.db.get_profile("u1", guild_id="guild_A")["affection"], 50)
+        self.assertEqual(self.db.get_profile("u1", guild_id="guild_B")["affection"], 5)
+        self.db.clear_history("u1", guild_id="guild_A")
+        self.assertEqual(self.db.get_recent_messages("u1", guild_id="guild_A"), [])
+        self.assertEqual(len(self.db.get_recent_messages("u1", guild_id="guild_B")), 2)
+
+        # 2. Legacy v1 DB without guild_id auto-migrates cleanly without data loss
+        import sqlite3
+        legacy_path = os.path.join(self.tmp.name, "legacy_v1.db")
+        with sqlite3.connect(legacy_path) as conn:
+            conn.executescript(
+                """
+                CREATE TABLE user_profiles (
+                    user_id TEXT PRIMARY KEY,
+                    display_name TEXT DEFAULT '',
+                    tipsiness REAL NOT NULL DEFAULT 20.0,
+                    affection INTEGER NOT NULL DEFAULT 0,
+                    drinks_offered INTEGER NOT NULL DEFAULT 0,
+                    total_messages INTEGER NOT NULL DEFAULT 0,
+                    last_interaction_ts REAL NOT NULL DEFAULT 0
+                );
+                INSERT INTO user_profiles VALUES ('legacy_u', 'OldDarling', 42.0, 99, 3, 12, 1700000000);
+                CREATE TABLE chat_history (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    ts REAL NOT NULL
+                );
+                INSERT INTO chat_history (user_id, role, content, ts) VALUES ('legacy_u', 'user', 'hello', 1700000000);
+                """
+            )
+        migrated = CompanionDB(db_path=legacy_path, tipsiness_decay_per_hour=0.0)
+        p = migrated.get_profile("legacy_u", guild_id="global")
+        self.assertEqual(p["affection"], 99)
+        self.assertEqual(p["drinks_offered"], 3)
+        self.assertEqual(len(migrated.get_recent_messages("legacy_u", guild_id="global")), 1)
+
+    def test_empty_mood_assets_graceful_fallback(self):
+        from ai.mood import resolve_mood_image_path
+        empty_dir = os.path.join(self.tmp.name, "empty_moods")
+        os.makedirs(empty_dir, exist_ok=True)
+        self.assertIsNone(resolve_mood_image_path(empty_dir, "yandere"))
+
 
 if __name__ == "__main__":
     unittest.main()

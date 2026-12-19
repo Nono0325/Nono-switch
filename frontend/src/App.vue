@@ -217,6 +217,16 @@
           </div>
         </div>
 
+        <!-- 零硬體 Demo 沙盒體驗模式提示橫幅 -->
+        <div v-if="demoMode"
+          class="mb-4 rm-card px-5 py-3 border-sky-500/40 bg-sky-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="text-xs rm-text leading-relaxed">
+            <strong class="text-sky-400">{{ $t('🧪 DEMO 沙盒體驗模式：') }}</strong>
+            {{ $t('目前展示虛擬 6 節點即時遙測，所有關機、重啟與破壞性控制均安全模擬，不會異動真實硬體。') }}
+          </div>
+          <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 shrink-0">RACKMASTER_DEMO_MODE=1</span>
+        </div>
+
         <!-- 首次法律與免責聲明確認橫幅（已同意後自動隱藏） -->
         <div v-if="legalStatus && legalStatus.accepted === false"
           class="mb-6 rm-card px-5 py-3.5 border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -381,7 +391,7 @@
           <!-- 極簡法律與免責頁尾 -->
           <footer class="border-t border-rack-border bg-rack-dark/80 mt-6">
             <div class="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] rm-text-muted">
-              <span>{{ $t('Rack Master v9.1 · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議') }}</span>
+              <span>{{ $t('Rack Master v{version} · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議', { version: appVersion }) }}</span>
               <div class="flex items-center gap-3">
                 <span v-if="legalStatus?.accepted" class="font-mono">{{ $t('已同意條款 v{version}', { version: legalStatus.version }) }}</span>
                 <button @click="legalModalOpen = true" class="underline underline-offset-4 hover:rm-text transition">
@@ -499,7 +509,8 @@ const setupInfo = ref({})
 const currentUser = ref(null)
 const license = ref({})
 const rackName = ref('Rack Master 智慧機櫃')
-const appVersion = ref('9.1')
+const appVersion = ref('13.0.0')
+const demoMode = ref(false)
 const currentTab = ref('rack')
 const sidebarCollapsed = ref(localStorage.getItem('rm_sidebar_collapsed') === '1')
 const mobileNavOpen = ref(false)
@@ -782,8 +793,12 @@ function showToast(msg, type = 'info') {
 
 async function checkBootState() {
   try {
-    apiFetch('/api/health').then(h => { if (h?.version) appVersion.value = String(h.version).replace(/\.0$/, '') }).catch(() => {})
+    apiFetch('/api/health').then(h => {
+      if (h?.version) appVersion.value = String(h.version).replace(/\.0$/, '')
+      if (h?.demo_mode) demoMode.value = true
+    }).catch(() => {})
     const st = await apiFetch('/api/setup/status')
+    if (st?.demo_mode) demoMode.value = true
     setupInfo.value = st
     rackName.value = st.rack_name || rackName.value
     legalStatus.value = {

@@ -96,11 +96,14 @@ else
     git clone "${REPO_URL}" "${INSTALL_DIR}"
 fi
 
-# 若有備份的設定檔，還原它
+# 若有備份的設定檔，還原它；否則以乾淨範本初始化
 if [ -f "$TEMP_CONFIG" ]; then
     echo -e "${GREEN}  已成功還原您的原有個性化設定 (config.yaml)！${NC}"
     cp "$TEMP_CONFIG" "${INSTALL_DIR}/master/config.yaml"
     rm -f "$TEMP_CONFIG"
+elif [ ! -f "${INSTALL_DIR}/master/config.yaml" ] && [ -f "${INSTALL_DIR}/master/config.example.yaml" ]; then
+    cp "${INSTALL_DIR}/master/config.example.yaml" "${INSTALL_DIR}/master/config.yaml"
+    echo -e "${GREEN}  已由 config.example.yaml 建立全新零硬編碼設定檔！${NC}"
 fi
 
 echo -e "\n${BLUE}[3/5] 建立專屬 Python 虛擬環境 (venv) 並安裝套件...${NC}"

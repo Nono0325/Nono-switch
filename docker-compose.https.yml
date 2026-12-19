@@ -1,0 +1,44 @@
+# ==============================================================================
+#  Rack Master + Caddy Automatic HTTPS Reverse Proxy
+#  Usage (LAN self-signed TLS or public Let's Encrypt):
+#    RACK_DOMAIN=rackmaster.local docker compose -f docker-compose.https.yml up -d
+#    RACK_DOMAIN=rack.yourdomain.com docker compose -f docker-compose.https.yml up -d
+# ==============================================================================
+services:
+  rack-master:
+    build: .
+    image: ghcr.io/nono0325/rack-master:latest
+    container_name: rack-master
+    restart: unless-stopped
+    volumes:
+      - ./rackmaster-data:/app/master/data
+    environment:
+      - TZ=${TZ:-Asia/Taipei}
+      - RACKMASTER_DEMO_MODE=${RACKMASTER_DEMO_MODE:-0}
+      - RACKMASTER_MASTER_KEY=${RACKMASTER_MASTER_KEY:-}
+      - RACKMASTER_TRUSTED_PROXIES=127.0.0.1,::1,localhost,caddy
+      - RACKMASTER_CORS_ORIGINS=${RACKMASTER_CORS_ORIGINS:-}
+    expose:
+      - "8080"
+      - "8090"
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: rack-master-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8443:8443"
+    environment:
+      - RACK_DOMAIN=${RACK_DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile.example:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - rack-master
+
+volumes:
+  caddy_data:
+  caddy_config:

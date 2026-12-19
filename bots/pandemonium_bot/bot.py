@@ -27,7 +27,7 @@ logging.basicConfig(
 logger = logging.getLogger("PandemoniumBot")
 
 
-class PandemoniumBot(commands.Bot):
+class PandemoniumBot(commands.AutoShardedBot):
     def __init__(self, cfg: BotConfig, message_content_intent: bool = True, sync_commands: bool = True):
         intents = discord.Intents.default()
         intents.message_content = message_content_intent

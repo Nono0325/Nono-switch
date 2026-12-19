@@ -128,7 +128,7 @@ class QuantTradingEngine:
             "daily_digest_enabled": True,
             "daily_digest_time": "21:30",
             "digest_model": "qwen2.5:1.5b",
-            "openclaw_url": "http://192.168.50.229:18789",
+            "openclaw_url": os.environ.get("RACKMASTER_OPENCLAW_URL", "http://127.0.0.1:18789"),
             "last_scheduled_digest_date": "",
             "risk_config": dict(DEFAULT_RISK_CONFIG),
         }
@@ -1221,7 +1221,7 @@ class QuantTradingEngine:
         ctx = self._build_digest_context()
         model_name = (model_override or self.public_cfg.get("digest_model") or "qwen2.5:1.5b").strip()
         xavier_dev = self.db.get_device("jetson_agx", include_secrets=False) or {}
-        xavier_ip = xavier_dev.get("ip") or "192.168.50.253"
+        xavier_ip = xavier_dev.get("ip") or os.environ.get("RACKMASTER_OLLAMA_HOST", "127.0.0.1")
 
         pos_brief = "; ".join(
             f"{p['inst_id']} 成本{p['entry']:.2f} 現價{p['mark']:.2f} 止損{p['stop_loss']:.2f} 盈虧{p['unrealized_pnl']:+.2f}U"
@@ -1338,7 +1338,7 @@ class QuantTradingEngine:
             "summary_md": summary_md,
             "metrics": ctx,
             "pushed": bool(pushed),
-            "openclaw_url": self.public_cfg.get("openclaw_url", "http://192.168.50.229:18789"),
+            "openclaw_url": self.public_cfg.get("openclaw_url", os.environ.get("RACKMASTER_OPENCLAW_URL", "http://127.0.0.1:18789")),
         }
 
     def list_daily_digests(self, limit: int = 10) -> List[Dict[str, Any]]:
@@ -1804,7 +1804,7 @@ class QuantTradingEngine:
                 "daily_digest_enabled": bool(self.public_cfg.get("daily_digest_enabled", True)),
                 "daily_digest_time": str(self.public_cfg.get("daily_digest_time", "21:30")),
                 "digest_model": str(self.public_cfg.get("digest_model", "qwen2.5:1.5b")),
-                "openclaw_url": str(self.public_cfg.get("openclaw_url", "http://192.168.50.229:18789")),
+                "openclaw_url": str(self.public_cfg.get("openclaw_url", os.environ.get("RACKMASTER_OPENCLAW_URL", "http://127.0.0.1:18789"))),
                 "last_scheduled_digest_date": str(self.public_cfg.get("last_scheduled_digest_date", "")),
             },
             "digests": self.list_daily_digests(8),
