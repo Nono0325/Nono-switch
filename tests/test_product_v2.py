@@ -228,6 +228,7 @@ async def main():
     try:
         os.unlink(tok_tmp.name)
         os.environ["AGENT_TOKEN_FILE"] = tok_tmp.name
+        os.environ["RACKMASTER_AGENT_DRY_RUN"] = "1"
         spec = importlib.util.spec_from_file_location("uni_agent_mod", os.path.join(BASE_DIR, "agents", "universal", "agent.py"))
         uni_mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(uni_mod)

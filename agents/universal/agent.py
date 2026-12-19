@@ -776,7 +776,13 @@ threading.Thread(target=udp_beacon_loop, daemon=True).start()
 
 
 def trigger_power(cmd_name: str):
-    if sys.platform == "win32":
+    if (
+        sys.platform == "win32"
+        or os.environ.get("RACKMASTER_AGENT_DRY_RUN", "").strip().lower() in ("1", "true", "yes")
+        or os.environ.get("CI", "").strip().lower() == "true"
+        or os.environ.get("GITHUB_ACTIONS", "").strip().lower() == "true"
+        or os.environ.get("PYTEST_CURRENT_TEST")
+    ):
         return {"status": cmd_name, "mock": True}
     subprocess.Popen(["bash", "-c", f"sleep 0.5 && sudo systemctl {cmd_name}"])
     return {"status": cmd_name}
