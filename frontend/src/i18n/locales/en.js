@@ -2334,4 +2334,11 @@ export default {
   '可用 {avail}': 'Avail {avail}',
   '尚未抓取 OKX 帳戶餘額，請點擊右側「刷新 OKX 餘額」進行唯讀連線查詢。': 'OKX balance not fetched yet. Click "Refresh OKX Balance" to perform a read-only sync.',
   '🔓 OKX 實盤模式 (5 道門檻已解鎖 · 僅現貨 1x)': '🔓 OKX Live Mode (All 5 Gates Unlocked · Spot 1x)',
+  '今日{verdict} {sign}${usd} ({sign}{pct}%)': 'Today {verdict} {sign}${usd} ({sign}{pct}%)',
+  '⏳ 統整分析中...': '⏳ Generating Report...',
+  '📊 立即生成今日 OKX 帳戶復盤': '📊 Generate Today OKX Review',
+  '近 24h 活動：成交 {fills} 筆（買 {buys} / 賣 {sells}）· 帳單異動 {bills} 筆 · 掛單 {open} 筆': '24h Activity: {fills} fills ({buys} buy / {sells} sell) · {bills} bills · {open} open orders',
+  '每日 {time} 自動統整並產出 AI 建議日報（可於下方歷史日報查閱）': 'Auto-summarizes daily at {time} with AI insights (viewable in Digest History below)',
+  '掛單': 'Open',
+  '✓ OKX 帳戶已更新：總資產 ${eq} USD · 近 24h 成交 {fills} 筆': '✓ OKX account refreshed: ${eq} USD · {fills} fill(s) in 24h',
 }

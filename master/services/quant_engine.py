@@ -967,6 +967,71 @@ class QuantTradingEngine:
             self._save_config()
             return self.get_overview()
 
+    def _record_okx_daily_equity(self, total_eq_usd: float) -> Dict[str, Any]:
+        """記錄 OKX 每日基準淨值並計算今日賺賠（與昨日收盤或今日首筆淨值比較）"""
+        today = datetime.date.today().isoformat()
+        hist = self.public_cfg.get("okx_daily_equity")
+        if not isinstance(hist, dict):
+            hist = {}
+        # 找昨日（或最近一個前日）收盤淨值作為今日盈虧基準
+        prev_dates = sorted(d for d in hist.keys() if d < today)
+        prev_close = float((hist[prev_dates[-1]] or {}).get("latest_eq_usd") or 0.0) if prev_dates else 0.0
+
+        rec = hist.get(today)
+        if not isinstance(rec, dict):
+            base_open = prev_close if prev_close > 0 else total_eq_usd
+            rec = {"open_eq_usd": round(base_open, 4), "latest_eq_usd": round(total_eq_usd, 4), "updated_ts": time.time()}
+        else:
+            if prev_close > 0 and float(rec.get("open_eq_usd") or 0) <= 0:
+                rec["open_eq_usd"] = round(prev_close, 4)
+            rec["latest_eq_usd"] = round(total_eq_usd, 4)
+            rec["updated_ts"] = time.time()
+        hist[today] = rec
+        # 只保留最近 90 天
+        for old_d in sorted(hist.keys())[:-90]:
+            hist.pop(old_d, None)
+        self.public_cfg["okx_daily_equity"] = hist
+
+        base_eq = float(rec.get("open_eq_usd") or total_eq_usd or 0.0)
+        delta_usd = round(total_eq_usd - base_eq, 2)
+        delta_pct = round((delta_usd / base_eq) * 100.0, 2) if base_eq > 0 else 0.0
+        if delta_usd > 0.01:
+            verdict = "獲利"
+        elif delta_usd < -0.01:
+            verdict = "虧損"
+        else:
+            verdict = "持平"
+        return {
+            "base_eq_usd": round(base_eq, 2),
+            "daily_delta_usd": delta_usd,
+            "daily_delta_pct": delta_pct,
+            "verdict": verdict,
+        }
+
+    async def sync_okx_account_activity(self, hours: int = 24) -> Optional[Dict[str, Any]]:
+        """唯讀同步 OKX 帳戶資產、近 24h 成交、帳單異動、掛單與今日賺賠統計"""
+        if not (self.secrets_cfg.get("api_key") and self.secrets_cfg.get("secret_key") and self.secrets_cfg.get("passphrase")):
+            return None
+        client = self._build_okx_client("okx_demo")
+        preferred_demo: Optional[bool] = None
+        if isinstance(self.last_api_audit, dict) and self.last_api_audit.get("key_env") in ("demo", "live"):
+            preferred_demo = self.last_api_audit["key_env"] == "demo"
+        act = await client.fetch_account_activity(force_demo=preferred_demo, hours=hours)
+        pnl_info = self._record_okx_daily_equity(float(act.get("total_eq_usd") or 0.0))
+        audit = self.last_api_audit if isinstance(self.last_api_audit, dict) else {}
+        merged = {
+            **act,
+            **pnl_info,
+            "perms": audit.get("perms") or [],
+            "ip_whitelist": audit.get("ip_whitelist") or "",
+            "has_withdraw": bool(audit.get("has_withdraw", False)),
+        }
+        self.okx_account_cache = merged
+        self._last_okx_account_sync_ts = float(merged.get("updated_ts") or time.time())
+        self.public_cfg["okx_account_snapshot"] = merged
+        self._save_config()
+        return merged
+
     async def test_okx_demo_connection(self) -> Dict[str, Any]:
         """測試 OKX API 連線並執行強制唯讀權限安檢 (含提幣權限立即拒絕；已啟用實體旗標時支援實盤 Key 唯讀安檢)"""
         client = self._build_okx_client("okx_demo")
@@ -974,19 +1039,27 @@ class QuantTradingEngine:
             res = await client.verify_connection(force_demo=True, allow_live_fallback=True)
             self.last_api_audit = res.get("audit")
             self.public_cfg["last_api_audit"] = self.last_api_audit
-            now_ts = time.time()
-            self.okx_account_cache = {
-                "key_env": res.get("key_env", "demo" if res.get("simulated_header") else "live"),
-                "total_eq_usd": res.get("total_eq_usd", 0.0),
-                "balances": res.get("balances") or [],
-                "perms": (res.get("audit") or {}).get("perms") or [],
-                "ip_whitelist": (res.get("audit") or {}).get("ip_whitelist") or "",
-                "has_withdraw": bool((res.get("audit") or {}).get("has_withdraw", False)),
-                "updated_ts": now_ts,
-            }
-            self._last_okx_account_sync_ts = now_ts
-            self.public_cfg["okx_account_snapshot"] = self.okx_account_cache
-            self._save_config()
+            try:
+                synced = await self.sync_okx_account_activity(hours=24)
+                if synced:
+                    res["account_activity"] = synced
+            except Exception as sync_err:
+                logger.debug(f"OKX activity follow-up sync skipped: {sync_err}")
+                pnl_info = self._record_okx_daily_equity(float(res.get("total_eq_usd") or 0.0))
+                now_ts = time.time()
+                self.okx_account_cache = {
+                    "key_env": res.get("key_env", "demo" if res.get("simulated_header") else "live"),
+                    "total_eq_usd": res.get("total_eq_usd", 0.0),
+                    "balances": res.get("balances") or [],
+                    "perms": (res.get("audit") or {}).get("perms") or [],
+                    "ip_whitelist": (res.get("audit") or {}).get("ip_whitelist") or "",
+                    "has_withdraw": bool((res.get("audit") or {}).get("has_withdraw", False)),
+                    "updated_ts": now_ts,
+                    **pnl_info,
+                }
+                self._last_okx_account_sync_ts = now_ts
+                self.public_cfg["okx_account_snapshot"] = self.okx_account_cache
+                self._save_config()
             return res
         except DangerousApiKeyError as e:
             self.last_api_audit = {"safe": False, "has_withdraw": True, "reason": str(e)}
@@ -1204,11 +1277,94 @@ class QuantTradingEngine:
             "challenger_model": (arena.get("challenger") or {}).get("model_id", ""),
             "challenger_note": arena.get("promotion_note", ""),
             "kill_switch_active": self.firewall.kill_switch_active,
+            "okx_exchange": self.okx_account_cache,
         }
 
     @staticmethod
     def _build_rule_fallback_digest(ctx: Dict[str, Any]) -> str:
-        """當 Jetson Xavier 處於夜間休眠無法推論時，自動產出結構化繁體中文覆盤日報 (零失敗保底)"""
+        """當本地 Ollama 休眠或離線時，自動產出結構化繁體中文交易所＋策略覆盤日報 (零失敗保底)"""
+        okx = ctx.get("okx_exchange") if isinstance(ctx.get("okx_exchange"), dict) else None
+        okx_section = ""
+        if okx:
+            env_tag = "LIVE 實盤帳戶" if okx.get("key_env") == "live" else "DEMO 模擬盤帳戶"
+            verdict = okx.get("verdict") or "持平"
+            d_usd = float(okx.get("daily_delta_usd") or 0.0)
+            d_pct = float(okx.get("daily_delta_pct") or 0.0)
+            tot_eq = float(okx.get("total_eq_usd") or 0.0)
+            r_pnl = float(okx.get("realized_pnl_24h") or 0.0)
+            fees = float(okx.get("fees_24h_usd") or 0.0)
+
+            act_lines = []
+            fills = okx.get("fills_24h") or []
+            if fills:
+                act_lines.append(
+                    f"- 成交紀錄：共 **{okx.get('fills_24h_count', len(fills))} 筆**（買入 {okx.get('buy_count_24h', 0)} 筆 / 賣出 {okx.get('sell_count_24h', 0)} 筆）"
+                )
+                for f in fills[:5]:
+                    act_lines.append(
+                        f"  - `{f.get('inst_id')}` {str(f.get('side','')).upper()} 數量 `{f.get('fill_sz')}` @ `${f.get('fill_px')}`（金額 `${f.get('notional')}` · 盈虧 `{float(f.get('fill_pnl') or 0):+.4f}`）"
+                    )
+            else:
+                act_lines.append("- 成交紀錄：近 24 小時無實際買賣成交。")
+
+            bills = okx.get("bills_24h") or []
+            if bills:
+                bill_types = {}
+                for b in bills:
+                    lbl = b.get("type_label") or "帳務異動"
+                    bill_types[lbl] = bill_types.get(lbl, 0) + 1
+                summary_b = "、".join(f"{k} {v} 筆" for k, v in bill_types.items())
+                act_lines.append(f"- 帳單異動（劃轉/理財/費用）：共 `{okx.get('bills_24h_count', len(bills))}` 筆（{summary_b}）")
+
+            open_ords = okx.get("open_orders") or []
+            if open_ords:
+                act_lines.append(f"- 當前未成交掛單：`{len(open_ords)}` 筆")
+                for o in open_ords[:4]:
+                    act_lines.append(f"  - `{o.get('inst_id')}` {str(o.get('side','')).upper()} 委託價 `${o.get('px')}` 數量 `{o.get('sz')}`")
+            else:
+                act_lines.append("- 當前未成交掛單：0 筆")
+
+            bal_lines = []
+            usdt_avail = 0.0
+            usdt_total = 0.0
+            top_ccy = None
+            for b in (okx.get("balances") or [])[:8]:
+                ccy = str(b.get("ccy") or "")
+                eq = float(b.get("eq") or 0)
+                av = float(b.get("avail_bal") or 0)
+                usd = float(b.get("eq_usd") or 0)
+                sh = float(b.get("share_pct") or 0)
+                if ccy.upper() == "USDT":
+                    usdt_avail = av
+                    usdt_total = eq
+                if top_ccy is None and ccy.upper() not in ("USDT", "USDC", "USDG"):
+                    top_ccy = (ccy, sh, usd)
+                bal_lines.append(f"- **{ccy}**：總額 `{eq:.6g}`（可用 `{av:.6g}` · 約 `${usd:.2f} USD` · 佔 `{sh:.1f}%`）")
+
+            advice = []
+            if usdt_total >= 5 and usdt_avail < 5:
+                advice.append(f"目前 USDT 總額約 `{usdt_total:.2f}` 但可用僅 `{usdt_avail:.4f}`，資金可能停留在掛單或理財帳戶；若欲讓自動化策略下單，請保留足夠可用 USDT 於交易帳戶。")
+            if top_ccy and top_ccy[1] >= 50.0:
+                advice.append(f"單一幣種 `{top_ccy[0]}` 佔總資產達 `{top_ccy[1]:.1f}%`，集中度偏高，建議留意波動風險並設定分批止盈／止損。")
+            if not fills and not open_ords:
+                advice.append("今日帳戶無主動交易與掛單，維持觀望狀態；可持續觀察大盤狀態（BTC/ETH/SOL）再決定是否調整倉位。")
+            advice.append("以上統整與建議僅供數據參考與風控輔助，不構成任何投資建議。")
+
+            okx_section = (
+                f"### 📋 1. 今日 OKX 交易所做了什麼（{env_tag}）\n"
+                + "\n".join(act_lines)
+                + "\n\n"
+                f"### 💹 2. 今日賺還是賠（{ctx['date']}）\n"
+                f"- 判定結果：**{verdict}**（今日淨值變化 `{d_usd:+.2f} USD / {d_pct:+.2f}%`，基準淨值 `${float(okx.get('base_eq_usd') or tot_eq):.2f}` → 最新 `${tot_eq:.2f}`）\n"
+                f"- 近 24h 已實現成交盈虧：`{r_pnl:+.4f} USD` · 手續費支出：`{fees:.4f} USD`\n\n"
+                f"### 💰 3. OKX 現在資產總覽（總估值 `${tot_eq:,.2f} USD`）\n"
+                + ("\n".join(bal_lines) if bal_lines else "- 暫無餘額資料")
+                + "\n\n"
+                f"### 💡 4. 今日帳戶建議與風控提醒\n"
+                + "\n".join(f"- {a}" for a in advice)
+                + "\n\n---\n\n"
+            )
+
         pos_lines = []
         for p in ctx.get("positions") or []:
             dist_sl = round(((p["mark"] - p["stop_loss"]) / p["mark"]) * 100.0, 2) if p["mark"] > 0 else 0.0
@@ -1224,19 +1380,12 @@ class QuantTradingEngine:
         mkt_block = "\n".join(mkt_lines) if mkt_lines else "- 尚待下一輪行情同步。"
 
         return (
-            f"### 📊 1. 今日模擬績效總結 ({ctx['date']})\n"
-            f"- 執行隔離模式：`{ctx['execution_mode'].upper()}`（實盤物理鎖定中，零真實資金風險）\n"
-            f"- 模擬總淨值：**{ctx['equity_usdt']:,.2f} USDT**（今日 `{ctx['daily_pnl_usdt']:+.2f} USDT / {ctx['daily_pnl_pct']:+.2f}%`，累計 `{ctx['total_return_pct']:+.2f}%`）\n"
-            f"- 當前倉位水位：`{ctx['exposure_pct']}%`（保留現金 `{ctx['cash_usdt']:,.2f} USDT`），目前最大回撤 `-{ctx['drawdown_pct']}%`。\n\n"
-            f"### 🛡️ 2. 持倉、止損安全距離與風控防火牆檢視\n"
+            f"{okx_section}"
+            f"### 📊 今日模擬績效總結 ({ctx['date']})\n"
+            f"- 執行模式：`{ctx['execution_mode'].upper()}` · 模擬總淨值：**{ctx['equity_usdt']:,.2f} USDT**（今日 `{ctx['daily_pnl_usdt']:+.2f} USDT / {ctx['daily_pnl_pct']:+.2f}%`，最大回撤 `-{ctx['drawdown_pct']}%`）\n"
+            f"- 現役 Champion：`{ctx['champion_model']}` · Challenger：`{ctx['challenger_model'] or '尚未部署'}`\n"
             f"{pos_block}\n"
-            f"- 近 24 小時委託：`{ctx['orders_24h_count']}` 筆（風控攔截拒單 `{ctx['rejected_24h_count']}` 筆），緊急急停：`{'已啟動' if ctx['kill_switch_active'] else '正常待命'}`。\n\n"
-            f"### 🧠 3. 自我學習模型擂台觀察\n"
-            f"- 現役 Champion：`{ctx['champion_model']}`\n"
-            f"- 影子考場 Challenger：`{ctx['challenger_model'] or '尚未部署'}`（{ctx['challenger_note']}）\n\n"
-            f"### 📌 4. 明日市場節奏與安全提醒\n"
-            f"{mkt_block}\n"
-            f"- 提醒：持續維持 1x 現貨與強制硬止損紀律，待模擬盤滿 14 天且回撤穩定低於 8% 再評估下一步。"
+            f"- 市場報價：\n{mkt_block}"
         )
 
     async def generate_daily_digest(
@@ -1245,9 +1394,16 @@ class QuantTradingEngine:
         model_override: Optional[str] = None,
         force_fallback: bool = False,
     ) -> Dict[str, Any]:
-        """串接 OpenClaw / Jetson Xavier Ollama 生成唯讀每日量化覆盤日報並寫入 SQLite 歷史"""
+        """串接本地 Ollama（優先 RTX 4070 / Xavier）生成唯讀每日 OKX 交易所＋策略覆盤日報並寫入 SQLite 歷史"""
         import httpx
         from core.zh_traditional import to_traditional_tw
+
+        # 若已綁定 OKX API Key，先即時唯讀同步近 24h 成交、帳單、掛單與今日淨值賺賠
+        if self.secrets_cfg.get("api_key") and self.secrets_cfg.get("secret_key"):
+            try:
+                await self.sync_okx_account_activity(hours=24)
+            except Exception as sync_err:
+                logger.info(f"[QuantDigest] OKX 帳戶即時同步略過（沿用快取）: {sync_err}")
 
         ctx = self._build_digest_context()
         model_name = (model_override or self.public_cfg.get("digest_model") or "qwen2.5:1.5b").strip()
@@ -1262,15 +1418,41 @@ class QuantTradingEngine:
             f"{m['inst_id']}={m['last']}({m['change_24h_pct']:+.1f}%,{m['regime']})"
             for m in (ctx.get("markets") or [])
         )
-        prompt = (
-            "你是唯讀量化風控覆盤助理(無下單權)。請嚴格使用【台灣繁體中文（正體中文）】（200字內、禁止任何簡體字）寫4點覆盤："
-            "1.績效總結 2.持倉止損檢視 3.影子擂台觀察 4.明日風險提醒。\n"
-            f"日期:{ctx['date']} 模式:{ctx['execution_mode']} 淨值:{ctx['equity_usdt']}U "
-            f"今日:{ctx['daily_pnl_usdt']:+.2f}U({ctx['daily_pnl_pct']:+.2f}%) 水位:{ctx['exposure_pct']}% 回撤:-{ctx['drawdown_pct']}%\n"
-            f"持倉:{pos_brief}\n行情:{mkt_brief}\n"
-            f"24h委託:{ctx['orders_24h_count']}筆 拒單:{ctx['rejected_24h_count']}筆 "
-            f"Champion:{ctx['champion_model']} Challenger:{ctx['challenger_model'] or '無'}"
-        )
+        okx = ctx.get("okx_exchange") if isinstance(ctx.get("okx_exchange"), dict) else None
+        if okx:
+            bal_brief = "; ".join(
+                f"{b['ccy']}={b['eq']:.6g}(可用{b['avail_bal']:.6g},約${b['eq_usd']:.2f},{b.get('share_pct',0):.1f}%)"
+                for b in (okx.get("balances") or [])[:6]
+            ) or "無餘額"
+            fill_brief = "; ".join(
+                f"{f['inst_id']} {f['side']} {f['fill_sz']}@{f['fill_px']}(盈虧{f['fill_pnl']:+.3f})"
+                for f in (okx.get("fills_24h") or [])[:5]
+            ) or "今日無成交"
+            ord_brief = f"{okx.get('open_orders_count', 0)}筆掛單"
+            bill_brief = f"{okx.get('bills_24h_count', 0)}筆帳單異動"
+            prompt = (
+                "你是唯讀 OKX 交易所帳戶覆盤助理（無下單權）。請嚴格使用【台灣繁體中文（正體中文）】（約320字內、禁止簡體字）"
+                "分成 4 個清楚標題撰寫今日統整報告：\n"
+                "### 📋 1. 今日交易所做了什麼\n### 💹 2. 賺還是賠\n### 💰 3. 現在資產\n### 💡 4. 操作與風控建議\n"
+                "務必根據下方真實數據作答，不可捏造數字，最後加一句「僅供數據參考，不構成投資建議」。\n"
+                f"日期:{ctx['date']} OKX帳戶環境:{okx.get('key_env','live')}\n"
+                f"今日判定:{okx.get('verdict','持平')} 淨值變化:{float(okx.get('daily_delta_usd') or 0):+.2f} USD ({float(okx.get('daily_delta_pct') or 0):+.2f}%)\n"
+                f"總資產估值:${float(okx.get('total_eq_usd') or 0):.2f} USD | 24h已實現盈虧:{float(okx.get('realized_pnl_24h') or 0):+.4f} USD | 手續費:{float(okx.get('fees_24h_usd') or 0):.4f} USD\n"
+                f"各幣種資產:{bal_brief}\n"
+                f"24h成交({okx.get('fills_24h_count',0)}筆):{fill_brief} | {bill_brief} | {ord_brief}\n"
+                f"大盤行情:{mkt_brief}\n"
+                f"本地策略對照:淨值{ctx['equity_usdt']}U 今日{ctx['daily_pnl_pct']:+.2f}% 持倉:{pos_brief}"
+            )
+        else:
+            prompt = (
+                "你是唯讀量化風控覆盤助理(無下單權)。請嚴格使用【台灣繁體中文（正體中文）】（220字內、禁止任何簡體字）寫4點覆盤："
+                "1.今日做了什麼 2.賺還是賠 3.現在資產 4.明日風險與建議。\n"
+                f"日期:{ctx['date']} 模式:{ctx['execution_mode']} 淨值:{ctx['equity_usdt']}U "
+                f"今日:{ctx['daily_pnl_usdt']:+.2f}U({ctx['daily_pnl_pct']:+.2f}%) 水位:{ctx['exposure_pct']}% 回撤:-{ctx['drawdown_pct']}%\n"
+                f"持倉:{pos_brief}\n行情:{mkt_brief}\n"
+                f"24h委託:{ctx['orders_24h_count']}筆 拒單:{ctx['rejected_24h_count']}筆 "
+                f"Champion:{ctx['champion_model']} Challenger:{ctx['challenger_model'] or '無'}"
+            )
 
         summary_md = ""
         engine_used = "rule_fallback"
@@ -1339,7 +1521,12 @@ class QuantTradingEngine:
 
         now = time.time()
         date_str = ctx["date"]
-        title = to_traditional_tw(f"📝 {date_str} OKX 量化模擬覆盤日報 ({ctx['daily_pnl_pct']:+.2f}%)")
+        if okx:
+            title = to_traditional_tw(
+                f"🏦 {date_str} OKX 帳戶每日復盤 ({okx.get('verdict','持平')} {float(okx.get('daily_delta_usd') or 0):+.2f} USD / ${float(okx.get('total_eq_usd') or 0):.2f})"
+            )
+        else:
+            title = to_traditional_tw(f"📝 {date_str} OKX 量化模擬覆盤日報 ({ctx['daily_pnl_pct']:+.2f}%)")
         pushed = 0
 
         if push_alert:

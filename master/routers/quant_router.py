@@ -30,7 +30,19 @@ def create_quant_router(listener) -> APIRouter:
         except DangerousApiKeyError as e:
             raise HTTPException(status_code=403, detail=str(e))
         except Exception as e:
-            raise HTTPException(status_code=400, detail=f"OKX 模擬盤連線測試失敗: {e}")
+            raise HTTPException(status_code=400, detail=f"OKX 連線測試失敗: {e}")
+
+    @router.post("/api/quant/okx-account/refresh")
+    async def refresh_okx_account_activity(hours: int = Query(24, ge=1, le=72)):
+        try:
+            data = await listener.quant.sync_okx_account_activity(hours=hours)
+            if data is None:
+                raise HTTPException(status_code=400, detail="尚未設定 OKX API 憑證")
+            return {"status": "ok", "okx_account": data}
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"刷新 OKX 帳戶明細失敗: {e}")
 
     @router.post("/api/quant/tick")
     async def trigger_quant_tick():

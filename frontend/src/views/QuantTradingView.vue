@@ -98,6 +98,10 @@
             :class="overview.okx_account.key_env === 'live' ? 'bg-amber-500/20 text-amber-300 border-amber-400/40' : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'">
             {{ overview.okx_account.key_env === 'live' ? $t('LIVE 實盤帳戶') : $t('DEMO 模擬盤帳戶') }}
           </span>
+          <span v-if="overview.okx_account?.verdict" class="text-[10px] px-2 py-0.5 rounded-full font-mono font-bold border"
+            :class="(overview.okx_account.daily_delta_usd || 0) > 0 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : ((overview.okx_account.daily_delta_usd || 0) < 0 ? 'bg-rose-500/15 text-rose-300 border-rose-500/35' : 'bg-slate-800 text-slate-300 border-slate-700')">
+            {{ $t('今日{verdict} {sign}${usd} ({sign}{pct}%)', { verdict: $td(overview.okx_account.verdict), sign: (overview.okx_account.daily_delta_usd || 0) >= 0 ? '+' : '', usd: Number(overview.okx_account.daily_delta_usd || 0).toFixed(2), pct: Number(overview.okx_account.daily_delta_pct || 0).toFixed(2) }) }}
+          </span>
           <span v-if="overview.okx_account?.ip_whitelist" class="text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-mono">
             IP: {{ overview.okx_account.ip_whitelist }}
           </span>
@@ -105,14 +109,18 @@
             {{ $t('無提幣權限') }}
           </span>
         </div>
-        <div class="flex items-center gap-3">
-          <div v-if="overview.okx_account" class="text-right">
+        <div class="flex items-center gap-2.5 flex-wrap">
+          <div v-if="overview.okx_account" class="text-right mr-1">
             <div class="text-[10px] text-slate-400">{{ $t('OKX 總資產估值 (USD)') }}</div>
             <div class="text-lg font-bold font-mono text-white">${{ formatNum(overview.okx_account.total_eq_usd) }}</div>
           </div>
-          <button @click="testOkxDemo" :disabled="busy"
+          <button @click="refreshOkxAccount" :disabled="busy"
             class="px-3 py-1.5 rounded-lg bg-sky-600/80 hover:bg-sky-500 text-white text-xs font-semibold transition">
             {{ $t('🔄 刷新 OKX 餘額') }}
+          </button>
+          <button @click="generateDigestNow" :disabled="digestBusy"
+            class="px-3 py-1.5 rounded-lg bg-violet-600/85 hover:bg-violet-500 text-white text-xs font-semibold transition">
+            {{ digestBusy ? $t('⏳ 統整分析中...') : $t('📊 立即生成今日 OKX 帳戶復盤') }}
           </button>
         </div>
       </div>
@@ -125,13 +133,40 @@
             <span class="text-[11px] font-mono text-emerald-400">${{ formatNum(b.eq_usd) }}</span>
           </div>
           <div class="text-xs font-mono text-slate-200">{{ Number(b.eq).toFixed(b.eq >= 1 ? 4 : 6) }}</div>
-          <div class="text-[10px] font-mono text-slate-400">
-            {{ $t('可用 {avail}', { avail: Number(b.avail_bal).toFixed(b.avail_bal >= 1 ? 4 : 6) }) }}
+          <div class="text-[10px] font-mono text-slate-400 flex items-center justify-between">
+            <span>{{ $t('可用 {avail}', { avail: Number(b.avail_bal).toFixed(b.avail_bal >= 1 ? 4 : 6) }) }}</span>
+            <span v-if="b.share_pct !== undefined">{{ b.share_pct }}%</span>
           </div>
         </div>
       </div>
       <div v-else class="text-xs text-slate-400">
         {{ $t('尚未抓取 OKX 帳戶餘額，請點擊右側「刷新 OKX 餘額」進行唯讀連線查詢。') }}
+      </div>
+
+      <div v-if="overview.okx_account" class="pt-2 border-t border-slate-800/80 space-y-2 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2 text-slate-300">
+          <span class="font-mono text-[11px]">
+            {{ $t('近 24h 活動：成交 {fills} 筆（買 {buys} / 賣 {sells}）· 帳單異動 {bills} 筆 · 掛單 {open} 筆', { fills: overview.okx_account.fills_24h_count ?? 0, buys: overview.okx_account.buy_count_24h ?? 0, sells: overview.okx_account.sell_count_24h ?? 0, bills: overview.okx_account.bills_24h_count ?? 0, open: overview.okx_account.open_orders_count ?? 0 }) }}
+          </span>
+          <span class="text-[11px] text-slate-400">
+            {{ $t('每日 {time} 自動統整並產出 AI 建議日報（可於下方歷史日報查閱）', { time: overview.schedules?.daily_digest_time || '21:30' }) }}
+          </span>
+        </div>
+        <div v-if="overview.okx_account.fills_24h?.length" class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+          <div v-for="(f, idx) in overview.okx_account.fills_24h.slice(0, 4)" :key="idx"
+            class="px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800/80 flex items-center justify-between font-mono text-[11px]">
+            <span :class="f.side === 'buy' ? 'text-emerald-300' : 'text-amber-300'">{{ f.inst_id }} {{ (f.side || '').toUpperCase() }}</span>
+            <span class="text-slate-300">{{ f.fill_sz }} @ ${{ f.fill_px }}</span>
+            <span :class="(f.fill_pnl || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'">{{ (f.fill_pnl || 0) >= 0 ? '+' : '' }}{{ f.fill_pnl }}</span>
+          </div>
+        </div>
+        <div v-if="overview.okx_account.open_orders?.length" class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+          <div v-for="(o, idx) in overview.okx_account.open_orders.slice(0, 4)" :key="'o'+idx"
+            class="px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-sky-800/50 flex items-center justify-between font-mono text-[11px]">
+            <span class="text-sky-300">{{ $t('掛單') }} {{ o.inst_id }} {{ (o.side || '').toUpperCase() }}</span>
+            <span class="text-slate-300">{{ o.sz }} @ ${{ o.px }}</span>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -960,6 +995,21 @@ async function saveSettings() {
       }
     })
     emit('toast', t('✓ 已透過 AES-GCM 加密儲存 OKX 設定與風控紅線'))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    busy.value = false
+  }
+}
+
+async function refreshOkxAccount() {
+  busy.value = true
+  try {
+    const res = await apiFetch('/api/quant/okx-account/refresh', { method: 'POST' })
+    const eq = res?.okx_account?.total_eq_usd ?? 0
+    const fills = res?.okx_account?.fills_24h_count ?? 0
+    emit('toast', t('✓ OKX 帳戶已更新：總資產 ${eq} USD · 近 24h 成交 {fills} 筆', { eq, fills }))
+    await fetchOverview()
   } catch (e) {
     emit('toast', e.message, 'error')
   } finally {

@@ -280,6 +280,144 @@ class OKXClient:
             "balances": details,
         }
 
+    async def fetch_account_activity(self, force_demo: Optional[bool] = None, hours: int = 24) -> Dict[str, Any]:
+        """唯讀查詢 OKX 帳戶完整現況：總資產、各幣種餘額、近 N 小時成交紀錄、帳單異動與當前掛單（絕不下單）"""
+        if not self.has_credentials():
+            raise ValueError("尚未填寫 OKX API Key / Secret / Passphrase")
+
+        used_demo = True if force_demo is None else bool(force_demo)
+        try:
+            bal_res = await self._private_request("GET", "/api/v5/account/balance", force_demo=used_demo)
+        except Exception as e:
+            err_s = str(e)
+            is_env_mismatch = any(k in err_s for k in ("HTTP 401", "50111", "50114", "Invalid OK-ACCESS-KEY"))
+            if used_demo and force_demo is None and is_env_mismatch and self.is_live_physically_unlocked():
+                used_demo = False
+                bal_res = await self._private_request("GET", "/api/v5/account/balance", force_demo=False)
+            else:
+                raise
+
+        bal_rows = bal_res.get("data") or [{}]
+        total_eq = float(bal_rows[0].get("totalEq") or 0.0)
+        balances: List[Dict[str, Any]] = []
+        for d in bal_rows[0].get("details") or []:
+            eq = float(d.get("eq") or 0)
+            eq_usd = float(d.get("eqUsd") or 0)
+            if eq > 0 or eq_usd > 0.0001:
+                balances.append({
+                    "ccy": d.get("ccy"),
+                    "eq": eq,
+                    "avail_bal": float(d.get("availBal") or 0),
+                    "frozen_bal": float(d.get("frozenBal") or 0),
+                    "eq_usd": round(eq_usd, 4),
+                    "share_pct": round((eq_usd / total_eq) * 100.0, 1) if total_eq > 0 else 0.0,
+                })
+        balances.sort(key=lambda x: -x["eq_usd"])
+
+        cutoff_ms = int((time.time() - max(1, int(hours)) * 3600) * 1000)
+
+        # 1. 近 24 小時實際成交明細 (/api/v5/trade/fills)
+        fills: List[Dict[str, Any]] = []
+        realized_pnl_24h = 0.0
+        fees_24h_usd = 0.0
+        buy_count = 0
+        sell_count = 0
+        try:
+            fills_res = await self._private_request("GET", "/api/v5/trade/fills", params={"limit": "50"}, force_demo=used_demo)
+            for row in fills_res.get("data") or []:
+                ts_ms = int(row.get("ts") or 0)
+                if ts_ms < cutoff_ms:
+                    continue
+                px = float(row.get("fillPx") or 0)
+                sz = float(row.get("fillSz") or 0)
+                pnl = float(row.get("fillPnl") or 0)
+                fee = float(row.get("fee") or 0)
+                fee_ccy = str(row.get("feeCcy") or "")
+                side = str(row.get("side") or "").lower()
+                if side == "buy":
+                    buy_count += 1
+                elif side == "sell":
+                    sell_count += 1
+                realized_pnl_24h += pnl
+                if fee_ccy.upper() in ("USDT", "USDC", "USD", "USDG"):
+                    fees_24h_usd += abs(fee)
+                fills.append({
+                    "inst_id": row.get("instId", ""),
+                    "side": side,
+                    "fill_px": px,
+                    "fill_sz": sz,
+                    "notional": round(px * sz, 4),
+                    "fill_pnl": round(pnl, 4),
+                    "fee": fee,
+                    "fee_ccy": fee_ccy,
+                    "ts": ts_ms / 1000.0,
+                })
+        except Exception as e:
+            logger.debug(f"OKX fills fetch skipped: {e}")
+
+        # 2. 近 24 小時帳單異動（劃轉、理財收益、利息、資金費等）(/api/v5/account/bills)
+        bill_type_map = {
+            "1": "劃轉", "2": "交易", "3": "交割", "4": "強平", "5": "強減",
+            "6": "資金費", "7": "利息", "8": "資金費", "13": "理財/賺幣", "14": "返傭",
+            "22": "閃兌", "24": "手續費返還",
+        }
+        bills: List[Dict[str, Any]] = []
+        try:
+            bills_res = await self._private_request("GET", "/api/v5/account/bills", params={"limit": "50"}, force_demo=used_demo)
+            for row in bills_res.get("data") or []:
+                ts_ms = int(row.get("ts") or 0)
+                if ts_ms < cutoff_ms:
+                    continue
+                btype = str(row.get("type") or "")
+                bills.append({
+                    "type": btype,
+                    "type_label": bill_type_map.get(btype, f"帳務#{btype}"),
+                    "ccy": row.get("ccy", ""),
+                    "inst_id": row.get("instId", ""),
+                    "bal_chg": float(row.get("balChg") or 0),
+                    "pnl": float(row.get("pnl") or 0),
+                    "fee": float(row.get("fee") or 0),
+                    "ts": ts_ms / 1000.0,
+                })
+        except Exception as e:
+            logger.debug(f"OKX bills fetch skipped: {e}")
+
+        # 3. 進行中未成交掛單 (/api/v5/trade/orders-pending)
+        open_orders: List[Dict[str, Any]] = []
+        try:
+            ord_res = await self._private_request("GET", "/api/v5/trade/orders-pending", params={"limit": "30"}, force_demo=used_demo)
+            for row in ord_res.get("data") or []:
+                open_orders.append({
+                    "inst_id": row.get("instId", ""),
+                    "side": str(row.get("side") or "").lower(),
+                    "ord_type": row.get("ordType", ""),
+                    "px": float(row.get("px") or 0),
+                    "sz": float(row.get("sz") or 0),
+                    "acc_fill_sz": float(row.get("accFillSz") or 0),
+                    "state": row.get("state", ""),
+                    "ts": int(row.get("cTime") or 0) / 1000.0,
+                })
+        except Exception as e:
+            logger.debug(f"OKX open orders fetch skipped: {e}")
+
+        return {
+            "ok": True,
+            "key_env": "demo" if used_demo else "live",
+            "total_eq_usd": round(total_eq, 2),
+            "balances": balances,
+            "fills_24h": fills[:20],
+            "fills_24h_count": len(fills),
+            "buy_count_24h": buy_count,
+            "sell_count_24h": sell_count,
+            "realized_pnl_24h": round(realized_pnl_24h, 4),
+            "fees_24h_usd": round(fees_24h_usd, 4),
+            "bills_24h": bills[:20],
+            "bills_24h_count": len(bills),
+            "open_orders": open_orders[:15],
+            "open_orders_count": len(open_orders),
+            "updated_ts": time.time(),
+        }
+
     # ------------------------------------------------------------------
     # Spot Order Execution & Exchange-side Stop-Loss (OKX Demo / Locked Live)
     # ------------------------------------------------------------------
