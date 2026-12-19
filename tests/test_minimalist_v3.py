@@ -210,8 +210,8 @@ class TestMinimalistV3(unittest.TestCase):
         self.assertEqual(h_r.status_code, 200)
         self.assertEqual(h_r.json()["count"], 1)
 
-        listener.db.upsert_device({"id": "jetson_agx", "name": "Jetson AGX Xavier", "ip": "192.0.2.20", "type": "jetson"})
-        listener.db.upsert_device({"id": "kali_pi4_8g", "name": "Kali Pi 4", "ip": "192.0.2.40", "type": "rpi"})
+        listener.db.upsert_device({"id": "jetson_agx", "name": "Jetson AGX Xavier", "ip": "127.0.0.1", "type": "jetson"})
+        listener.db.upsert_device({"id": "kali_pi4_8g", "name": "Kali Pi 4", "ip": "127.0.0.1", "type": "rpi"})
         u_r = client.get("/api/uptime/overview?hours=24", headers=hdr)
         self.assertEqual(u_r.status_code, 200)
         self.assertGreaterEqual(len(u_r.json().get("services", [])), 5)

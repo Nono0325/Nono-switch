@@ -233,24 +233,33 @@ def check_standalone_e2e_suites() -> Tuple[bool, Dict[str, Any]]:
             failed.append({"suite": rel, "error": "missing"})
             continue
         ts = time.perf_counter()
-        proc = subprocess.run(
-            [sys.executable, str(fpath)],
-            cwd=str(ROOT_DIR),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        dt = round(time.perf_counter() - ts, 2)
-        ok = proc.returncode == 0
+        try:
+            proc = subprocess.run(
+                [sys.executable, str(fpath)],
+                cwd=str(ROOT_DIR),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=90,
+            )
+            dt = round(time.perf_counter() - ts, 2)
+            ok = proc.returncode == 0
+            out_txt = proc.stdout or ""
+            rc = proc.returncode
+        except subprocess.TimeoutExpired as te:
+            dt = round(time.perf_counter() - ts, 2)
+            ok = False
+            out_txt = (te.stdout or "") if isinstance(te.stdout, str) else ""
+            rc = -1
         results.append({"suite": rel, "passed": ok, "elapsed_sec": dt})
         badge = "PASS" if ok else "FAIL"
         print(f"  [{badge}] {rel:<40} ({dt:>5.2f}s)")
         if not ok:
-            tail = "\n".join((proc.stdout or "").splitlines()[-15:])
-            failed.append({"suite": rel, "rc": proc.returncode, "tail": tail})
-            print(f"    --- tail ---\n{tail}\n    ------------")
+            tail = "\n".join(out_txt.splitlines()[-15:])
+            failed.append({"suite": rel, "rc": rc, "tail": tail})
+            print(f"    --- tail (rc={rc}) ---\n{tail}\n    ------------")
     passed = len(failed) == 0
     total_sec = round(time.perf_counter() - t0, 2)
     print(f"  Result: {'PASS' if passed else 'FAIL'} ({len(results) - len(failed)}/{len(results)} passed in {total_sec}s)")

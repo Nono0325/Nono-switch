@@ -74,34 +74,34 @@ async def main():
                 "rack_name: Legacy Test Rack\n"
                 "master:\n"
                 "  id: master_pi\n"
-                "  ip: 192.0.2.10\n"
+                "  ip: 127.0.0.10\n"
                 "  ssh_user: testadmin\n"
                 "  ssh_pass: LegacySecretPass99!\n"
                 "router:\n"
-                "  enabled: true\n"
-                "  ip: 192.0.2.1\n"
+                "  enabled: false\n"
+                "  ip: 127.0.0.1\n"
                 "  username: testadmin\n"
                 "  password: RouterSecretPass88!\n"
                 "switch:\n"
-                "  enabled: true\n"
-                "  ip: 192.0.2.2\n"
+                "  enabled: false\n"
+                "  ip: 127.0.0.2\n"
                 "  username: swadmin\n"
                 "  password: SwitchSecretPass77!\n"
                 "homeassistant:\n"
-                "  enabled: true\n"
-                "  url: http://192.0.2.50:8123\n"
+                "  enabled: false\n"
+                "  url: http://127.0.0.50:8123\n"
                 "  access_token: FakeLongLivedHATokenXYZ123456\n"
                 "devices:\n"
                 "  - id: jetson_agx\n"
                 "    name: Jetson AGX Xavier\n"
                 "    type: jetson\n"
-                "    ip: 192.0.2.20\n"
+                "    ip: 127.0.0.20\n"
                 "    ssh_user: dev\n"
                 "    ssh_pass: DeviceSecretPass66!\n"
                 "  - id: jetson_nano\n"
                 "    name: NVIDIA Jetson Nano\n"
                 "    type: jetson\n"
-                "    ip: 192.0.2.21\n"
+                "    ip: 127.0.0.21\n"
                 "    ssh_user: dev\n"
                 "    ssh_pass: NanoSecretPass55!\n"
             )
@@ -132,7 +132,7 @@ async def main():
                 "id": "untrusted_minipc",
                 "name": "Intel N100 Unknown Box",
                 "type": "x86_minipc",
-                "ip": "192.168.50.188",
+                "ip": "127.0.0.88",
                 "port": 9100,
                 "agent_version": "2.0.0",
                 "capabilities": ["worker", "smart"]
