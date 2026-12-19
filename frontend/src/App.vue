@@ -47,34 +47,85 @@
             </button>
           </div>
 
-          <!-- 分群直達選單（1 次點擊直達全機櫃功能） -->
-          <nav class="flex-1 overflow-y-auto px-2.5 py-3 space-y-4 no-scrollbar">
-            <div v-for="grp in navGroups" :key="grp.id" class="space-y-1">
+          <!-- 分群直達選單（M2：⭐ 我的常用釘選 + 可摺疊群組） -->
+          <nav class="flex-1 overflow-y-auto px-2.5 py-3 space-y-3.5 no-scrollbar">
+            <!-- ⭐ 我的常用（頂部釘選，免往下滑 21 個選單） -->
+            <div v-if="pinnedNavItems.length" class="space-y-1 pb-2 border-b border-rack-border/80">
               <div v-show="!sidebarCollapsed || mobileNavOpen"
-                class="px-2.5 text-[10px] font-semibold uppercase tracking-wider rm-text-muted">
-                {{ grp.label }}
+                class="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-amber-400/90 flex items-center justify-between">
+                <span>{{ $t('⭐ 我的常用') }}</span>
+                <span class="font-mono text-[9px] opacity-70">{{ pinnedNavItems.length }}</span>
               </div>
-              <button v-for="item in grp.items" :key="item.id"
-                @click="selectNav(item.id)" @mouseenter="prefetchTab(item.id)"
-                :title="sidebarCollapsed ? item.label : ''"
-                class="w-full flex items-center gap-2 py-2 rounded-xl text-xs font-medium transition group"
-                :class="[
-                  sidebarCollapsed && !mobileNavOpen ? 'justify-center px-0' : 'justify-between px-2.5',
-                  currentTab === item.id
-                    ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30 shadow-sm'
-                    : 'rm-text-secondary hover:rm-text hover:bg-rack-elevated/70 border border-transparent'
-                ]">
-                <div class="flex items-center gap-2.5 min-w-0">
-                  <span class="text-sm shrink-0 w-5 text-center">{{ item.icon }}</span>
-                  <span v-show="!sidebarCollapsed || mobileNavOpen" class="truncate">{{ item.label }}</span>
-                </div>
-                <div v-show="!sidebarCollapsed || mobileNavOpen" class="flex items-center gap-1 shrink-0">
-                  <span v-if="item.dot" class="w-1.5 h-1.5 rounded-full" :class="item.dot"></span>
-                  <span v-if="item.badge" class="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-md border border-rack-border rm-text-secondary">
-                    {{ item.badge }}
-                  </span>
-                </div>
+              <div v-for="item in pinnedNavItems" :key="'pin-' + item.id" class="relative group flex items-center">
+                <button
+                  @click="selectNav(item.id)" @mouseenter="prefetchTab(item.id)"
+                  :title="sidebarCollapsed ? item.label : ''"
+                  class="w-full flex items-center gap-2 py-2 rounded-xl text-xs font-medium transition"
+                  :class="[
+                    sidebarCollapsed && !mobileNavOpen ? 'justify-center px-0' : 'justify-between px-2.5 pr-7',
+                    currentTab === item.id
+                      ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30 shadow-sm'
+                      : 'rm-text-secondary hover:rm-text hover:bg-rack-elevated/70 border border-transparent'
+                  ]">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    <span class="text-sm shrink-0 w-5 text-center">{{ item.icon }}</span>
+                    <span v-show="!sidebarCollapsed || mobileNavOpen" class="truncate">{{ item.label }}</span>
+                  </div>
+                  <div v-show="!sidebarCollapsed || mobileNavOpen" class="flex items-center gap-1 shrink-0">
+                    <span v-if="item.dot" class="w-1.5 h-1.5 rounded-full" :class="item.dot"></span>
+                    <span v-if="item.badge" class="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-md border border-rack-border rm-text-secondary">
+                      {{ item.badge }}
+                    </span>
+                  </div>
+                </button>
+                <button v-show="!sidebarCollapsed || mobileNavOpen"
+                  @click.stop="togglePinTab(item.id)"
+                  :title="$t('取消釘選')"
+                  class="absolute right-1.5 opacity-0 group-hover:opacity-100 text-[11px] text-amber-400 hover:text-amber-300 px-1 transition">
+                  ★
+                </button>
+              </div>
+            </div>
+
+            <div v-for="grp in navGroups" :key="grp.id" class="space-y-1">
+              <button v-show="!sidebarCollapsed || mobileNavOpen"
+                @click="toggleNavGroup(grp.id)"
+                class="w-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider rm-text-muted hover:rm-text flex items-center justify-between transition">
+                <span>{{ grp.label }}</span>
+                <span class="text-[9px] opacity-70">{{ isGroupCollapsed(grp.id) ? '▸' : '▾' }}</span>
               </button>
+              <template v-if="sidebarCollapsed && !mobileNavOpen || !isGroupCollapsed(grp.id)">
+                <div v-for="item in grp.items" :key="item.id" class="relative group flex items-center">
+                  <button
+                    @click="selectNav(item.id)" @mouseenter="prefetchTab(item.id)"
+                    :title="sidebarCollapsed ? item.label : ''"
+                    class="w-full flex items-center gap-2 py-2 rounded-xl text-xs font-medium transition"
+                    :class="[
+                      sidebarCollapsed && !mobileNavOpen ? 'justify-center px-0' : 'justify-between px-2.5 pr-7',
+                      currentTab === item.id
+                        ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30 shadow-sm'
+                        : 'rm-text-secondary hover:rm-text hover:bg-rack-elevated/70 border border-transparent'
+                    ]">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                      <span class="text-sm shrink-0 w-5 text-center">{{ item.icon }}</span>
+                      <span v-show="!sidebarCollapsed || mobileNavOpen" class="truncate">{{ item.label }}</span>
+                    </div>
+                    <div v-show="!sidebarCollapsed || mobileNavOpen" class="flex items-center gap-1 shrink-0">
+                      <span v-if="item.dot" class="w-1.5 h-1.5 rounded-full" :class="item.dot"></span>
+                      <span v-if="item.badge" class="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-md border border-rack-border rm-text-secondary">
+                        {{ item.badge }}
+                      </span>
+                    </div>
+                  </button>
+                  <button v-show="!sidebarCollapsed || mobileNavOpen"
+                    @click.stop="togglePinTab(item.id)"
+                    :title="isTabPinned(item.id) ? $t('取消釘選') : $t('釘選到常用')"
+                    class="absolute right-1.5 text-[11px] px-1 transition"
+                    :class="isTabPinned(item.id) ? 'opacity-80 text-amber-400 hover:opacity-100' : 'opacity-0 group-hover:opacity-70 hover:!opacity-100 rm-text-muted'">
+                    {{ isTabPinned(item.id) ? '★' : '☆' }}
+                  </button>
+                </div>
+              </template>
             </div>
           </nav>
 
@@ -253,6 +304,7 @@
           :workloads="snapshot.workloads"
           :compute-queue="snapshot.compute_queue"
           :quant-summary="snapshot.quant_summary"
+          :storage-ha="snapshot.storage_ha"
           :active-alerts-count="snapshot.active_alerts_count"
           @control="handleControl"
           @open-ssh="sshTarget = $event"
@@ -388,8 +440,8 @@
         />
       </main>
 
-          <!-- 極簡法律與免責頁尾 -->
-          <footer class="border-t border-rack-border bg-rack-dark/80 mt-6">
+          <!-- 極簡法律與免責頁尾（行動端預留底部快捷列空間） -->
+          <footer class="border-t border-rack-border bg-rack-dark/80 mt-6 pb-16 lg:pb-0">
             <div class="max-w-7xl mx-auto px-4 sm:px-8 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] rm-text-muted">
               <span>{{ $t('Rack Master v{version} · MIT License · 僅供研究、模擬演練與自有合法設備管理，不構成任何投資建議', { version: appVersion }) }}</span>
               <div class="flex items-center gap-3">
@@ -402,6 +454,33 @@
           </footer>
         </div>
       </div>
+
+      <!-- M4: 手機 / iPad 底部 4 鍵單手快捷導覽列 -->
+      <nav class="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-rack-panel/95 backdrop-blur-md border-t border-rack-border px-2 py-1.5 grid grid-cols-4 gap-1">
+        <button @click="selectNav('rack')"
+          class="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium transition"
+          :class="currentTab === 'rack' ? 'text-sky-400 bg-sky-500/15' : 'rm-text-secondary'">
+          <span class="text-base leading-none">🏠</span>
+          <span class="mt-0.5">{{ $t('總覽') }}</span>
+        </button>
+        <button @click="selectNav('quant')"
+          class="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium transition"
+          :class="currentTab === 'quant' ? 'text-sky-400 bg-sky-500/15' : 'rm-text-secondary'">
+          <span class="text-base leading-none">📈</span>
+          <span class="mt-0.5">OKX</span>
+        </button>
+        <button @click="selectNav('courses')"
+          class="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium transition"
+          :class="currentTab === 'courses' ? 'text-sky-400 bg-sky-500/15' : 'rm-text-secondary'">
+          <span class="text-base leading-none">🎓</span>
+          <span class="mt-0.5">{{ $t('課程') }}</span>
+        </button>
+        <button @click="mobileNavOpen = true"
+          class="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium transition rm-text-secondary">
+          <span class="text-base leading-none">☰</span>
+          <span class="mt-0.5">{{ $t('更多') }}</span>
+        </button>
+      </nav>
 
       <WebSshModal v-if="sshTarget" :device="sshTarget" @close="sshTarget = null" />
       <CommandPalette
@@ -432,7 +511,7 @@
 
     <!-- 極簡右下角通知 Toast -->
     <div v-if="toast.msg"
-      class="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-xl border shadow-xl text-xs font-medium transition backdrop-blur-md"
+      class="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-50 px-4 py-2.5 rounded-xl border shadow-xl text-xs font-medium transition backdrop-blur-md"
       :class="toast.type === 'error'
         ? 'bg-rose-950/90 border-rose-500/50 text-rose-200'
         : 'bg-rack-panel/95 border-rack-border rm-text'">
@@ -511,21 +590,91 @@ const license = ref({})
 const rackName = ref('Rack Master 智慧機櫃')
 const appVersion = ref('13.0.0')
 const demoMode = ref(false)
-const currentTab = ref('rack')
+function resolveInitialTab() {
+  try {
+    const rawHash = (window.location.hash || '').replace(/^#/, '')
+    const mainPart = rawHash.split('/')[0]
+    if (mainPart && (mainPart === 'rack' || TAB_LOADERS[mainPart])) return mainPart
+    const saved = localStorage.getItem('rm_last_tab')
+    if (saved && (saved === 'rack' || TAB_LOADERS[saved])) return saved
+  } catch {}
+  return 'rack'
+}
+const currentTab = ref(resolveInitialTab())
 const sidebarCollapsed = ref(localStorage.getItem('rm_sidebar_collapsed') === '1')
 const mobileNavOpen = ref(false)
 const prefsOpen = ref(false)
 const wsConnected = ref(false)
+
+const DEFAULT_PINNED_TABS = ['rack', 'quant', 'courses', 'cs_grad', 'femme_soule']
+function loadPinnedTabs() {
+  try {
+    const raw = localStorage.getItem('rm_pinned_tabs')
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed) && parsed.length) return parsed
+    }
+  } catch {}
+  return [...DEFAULT_PINNED_TABS]
+}
+const pinnedTabIds = ref(loadPinnedTabs())
+function isTabPinned(id) {
+  return pinnedTabIds.value.includes(id)
+}
+function togglePinTab(id) {
+  const idx = pinnedTabIds.value.indexOf(id)
+  if (idx >= 0) {
+    pinnedTabIds.value = pinnedTabIds.value.filter(x => x !== id)
+  } else {
+    pinnedTabIds.value = [...pinnedTabIds.value, id]
+  }
+  try { localStorage.setItem('rm_pinned_tabs', JSON.stringify(pinnedTabIds.value)) } catch {}
+}
+
+function loadCollapsedGroups() {
+  try {
+    const raw = localStorage.getItem('rm_collapsed_nav_groups')
+    if (raw) return JSON.parse(raw) || {}
+  } catch {}
+  return {}
+}
+const collapsedGroups = ref(loadCollapsedGroups())
+function isGroupCollapsed(grpId) {
+  return Boolean(collapsedGroups.value[grpId])
+}
+function toggleNavGroup(grpId) {
+  collapsedGroups.value = { ...collapsedGroups.value, [grpId]: !collapsedGroups.value[grpId] }
+  try { localStorage.setItem('rm_collapsed_nav_groups', JSON.stringify(collapsedGroups.value)) } catch {}
+}
 
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
   localStorage.setItem('rm_sidebar_collapsed', sidebarCollapsed.value ? '1' : '0')
 }
 
-function selectNav(tabId) {
+function selectNav(tabId, skipHashPush = false) {
   currentTab.value = tabId
   mobileNavOpen.value = false
   prefsOpen.value = false
+  try {
+    localStorage.setItem('rm_last_tab', tabId)
+    if (!skipHashPush) {
+      const curHash = (window.location.hash || '').replace(/^#/, '')
+      if (tabId === 'quant' && curHash.startsWith('quant/')) {
+        // 保留既有子分頁 Hash
+      } else if (curHash !== tabId) {
+        window.history.pushState(null, '', `#${tabId}`)
+      }
+    }
+  } catch {}
+}
+
+function onHashChange() {
+  const rawHash = (window.location.hash || '').replace(/^#/, '')
+  const mainPart = rawHash.split('/')[0]
+  if (mainPart && (mainPart === 'rack' || TAB_LOADERS[mainPart]) && mainPart !== currentTab.value) {
+    selectNav(mainPart, true)
+  }
 }
 const nightLoading = ref(false)
 const sshTarget = ref(null)
@@ -696,7 +845,15 @@ const navGroups = computed(() => {
       pluginGroup: 'extras',
       label: t('金融與資訊'),
       items: [
-        { id: 'quant', icon: '📈', label: t('OKX 量化模擬'), dot: ksActive ? 'bg-rose-500 led-pulse' : 'bg-emerald-500' },
+        {
+          id: 'quant',
+          icon: '📈',
+          label: t('OKX 帳戶與量化'),
+          badge: snapshot.value.quant_summary?.okx_total_eq_usd != null
+            ? `$${Number(snapshot.value.quant_summary.okx_total_eq_usd).toFixed(0)}`
+            : '',
+          dot: ksActive ? 'bg-rose-500 led-pulse' : 'bg-emerald-500'
+        },
         { id: 'subscriptions', icon: '📦', label: t('訂閱與保固管家') },
         { id: 'news', icon: '📰', label: t('每日國際新聞') },
         { id: 'github_trending', icon: '🐙', label: t('GitHub 熱門專案') }
@@ -741,6 +898,16 @@ const navGroups = computed(() => {
       return { ...grp, items: [...kept, ...customs] }
     })
     .filter(grp => grp.items.length > 0)
+})
+
+const pinnedNavItems = computed(() => {
+  const map = new Map()
+  for (const grp of navGroups.value) {
+    for (const item of grp.items) {
+      map.set(item.id, item)
+    }
+  }
+  return pinnedTabIds.value.map(id => map.get(id)).filter(Boolean)
 })
 
 const activeCustomPlugin = computed(() => {
@@ -1005,6 +1172,7 @@ function onGlobalKeydown(ev) {
 
 onMounted(() => {
   window.addEventListener('keydown', onGlobalKeydown)
+  window.addEventListener('hashchange', onHashChange)
   document.addEventListener('visibilitychange', onVisibilityChange)
   onUnauthorized(() => {
     if (bootState.value === 'ready') bootState.value = 'login'
@@ -1014,6 +1182,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
+  window.removeEventListener('hashchange', onHashChange)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   clearTimeout(reconnectTimer)
   clearInterval(autoRefreshTimer)

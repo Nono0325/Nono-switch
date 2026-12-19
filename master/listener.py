@@ -403,6 +403,9 @@ class RackListener:
         snapshot["active_alerts_count"] = len(unack)
         try:
             q_pf = self.quant._get_portfolio_state("champion")
+            oa = self.quant.okx_account_cache if isinstance(self.quant.okx_account_cache, dict) else None
+            latest_digs = self.quant.list_daily_digests(1)
+            latest_dig = latest_digs[0] if latest_digs else None
             snapshot["quant_summary"] = {
                 "execution_mode": self.quant.public_cfg.get("execution_mode", "paper"),
                 "equity_usdt": q_pf["equity_usdt"],
@@ -410,6 +413,15 @@ class RackListener:
                 "kill_switch_active": self.quant.firewall.kill_switch_active,
                 "breaker_tripped": self.quant.firewall.daily_breaker_tripped or self.quant.firewall.drawdown_breaker_tripped,
                 "positions_count": len(q_pf["positions"]),
+                "okx_total_eq_usd": round(float(oa.get("total_eq_usd") or 0.0), 2) if oa else None,
+                "okx_daily_delta_usd": round(float(oa.get("daily_delta_usd") or 0.0), 2) if oa else None,
+                "okx_daily_delta_pct": round(float(oa.get("daily_delta_pct") or 0.0), 2) if oa else None,
+                "okx_verdict": oa.get("verdict") if oa else None,
+                "okx_key_env": oa.get("key_env") if oa else None,
+                "okx_fills_24h": int(oa.get("fills_24h_count") or 0) if oa else 0,
+                "okx_open_orders": int(oa.get("open_orders_count") or 0) if oa else 0,
+                "latest_digest_date": latest_dig.get("date_str") if latest_dig else "",
+                "latest_digest_title": latest_dig.get("title") if latest_dig else "",
             }
         except Exception:
             snapshot["quant_summary"] = {}

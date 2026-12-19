@@ -50,21 +50,37 @@
         <span>⚡</span>
         <span>{{ pcPoolNode?.online ? (pcPoolNode?.compute_pool?.compute_pool_active ? $t('RTX 4070 已併入（點此釋放）') : $t('併入 RTX 4070 算力')) : $t('喚醒 RTX 4070 (WoL)') }}</span>
       </button>
+      <button @click="$emit('navigate', 'quant')"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-300 transition">
+        {{ $t('📈 OKX 帳戶與今日復盤 →') }}
+      </button>
       <button @click="$emit('navigate', 'courses')"
         class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-primary transition">
         {{ $t('🎓 課程講義秒查 →') }}
       </button>
-      <button @click="sendQuickBriefing" :disabled="quickBusy"
+      <button @click="$emit('navigate', 'femme_soule')"
         class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost border border-rack-border transition">
-        {{ $t('發送綜合晨報') }}
+        {{ $t('🍷 Femme Soule Bot') }}
       </button>
       <button @click="$emit('navigate', 'tft')"
         class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost border border-rack-border transition">
         {{ $t('🖥️ 2.8 吋實體螢幕') }}
       </button>
-      <button @click="$emit('navigate', 'settings')"
+      <button @click="sendQuickBriefing" :disabled="quickBusy"
         class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost border border-rack-border transition">
-        {{ $t('加密災備與螢幕') }}
+        {{ $t('發送綜合晨報') }}
+      </button>
+      <!-- M3: 雙碟容災常駐健康小燈 -->
+      <button v-if="storageHa?.boot_media" @click="$emit('navigate', 'settings')"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium border transition flex items-center gap-1.5 ml-auto"
+        :class="storageHa.boot_media === 'sd_failover'
+          ? 'bg-rose-500/15 border-rose-500/50 text-rose-300'
+          : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'">
+        <span class="w-1.5 h-1.5 rounded-full" :class="storageHa.boot_media === 'sd_failover' ? 'bg-rose-400 led-pulse' : 'bg-emerald-400'"></span>
+        <span>{{ storageHa.boot_media === 'sd_failover' ? $t('🚨 備援 SD 運行中') : $t('💾 NVMe SSD 正常') }}</span>
+        <span v-if="storageHa.last_sync_iso" class="text-[10px] font-mono opacity-80 hidden sm:inline">
+          {{ $t('· 鏡像 {time}', { time: String(storageHa.last_sync_iso).slice(11, 16) || storageHa.last_sync_iso }) }}
+        </span>
       </button>
     </div>
 
@@ -125,6 +141,33 @@
             {{ $t('雙層防火牆與風控正常守護中') }}
           </template>
         </div>
+      </div>
+    </section>
+
+    <!-- M3: OKX 帳戶 10 秒晨檢直達卡 -->
+    <section v-if="quantSummary?.okx_total_eq_usd != null"
+      @click="$emit('navigate', 'quant')"
+      class="rm-card p-4 sm:px-5 border-sky-500/35 hover:border-sky-400/60 cursor-pointer transition flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="text-xs font-bold text-sky-300">{{ $t('🏦 OKX 今日晨檢') }}</span>
+        <span class="text-lg font-bold font-mono tabular-nums rm-text">
+          ${{ Number(quantSummary.okx_total_eq_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) }}
+          <span class="text-[11px] font-normal rm-text-muted">USD</span>
+        </span>
+        <span v-if="quantSummary.okx_verdict" class="text-[11px] font-mono px-2 py-0.5 rounded-full border font-semibold"
+          :class="(quantSummary.okx_daily_delta_usd || 0) > 0 ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35' : ((quantSummary.okx_daily_delta_usd || 0) < 0 ? 'bg-rose-500/15 text-rose-400 border-rose-500/35' : 'rm-inset border-rack-border rm-text-secondary')">
+          {{ $td(quantSummary.okx_verdict) }} {{ (quantSummary.okx_daily_delta_usd || 0) >= 0 ? '+' : '' }}${{ Number(quantSummary.okx_daily_delta_usd || 0).toFixed(2) }} ({{ (quantSummary.okx_daily_delta_pct || 0) >= 0 ? '+' : '' }}{{ Number(quantSummary.okx_daily_delta_pct || 0).toFixed(2) }}%)
+        </span>
+        <span class="text-[11px] font-mono rm-text-muted">
+          {{ $t('24h 成交 {fills} 筆 · 掛單 {open} 筆', { fills: quantSummary.okx_fills_24h ?? 0, open: quantSummary.okx_open_orders ?? 0 }) }}
+        </span>
+      </div>
+      <div class="flex items-center gap-2.5 shrink-0">
+        <span class="text-[11px] font-mono px-2 py-0.5 rounded border"
+          :class="isTodayDigestReady ? 'bg-amber-500/15 text-amber-300 border-amber-500/35' : 'rm-inset border-rack-border rm-text-muted'">
+          {{ isTodayDigestReady ? $t('今日復盤已就緒 ({date})', { date: quantSummary.latest_digest_date }) : $t('尚未產出今日復盤') }}
+        </span>
+        <span class="text-xs font-semibold text-sky-400">{{ $t('查看完整復盤 →') }}</span>
       </div>
     </section>
 
@@ -621,7 +664,14 @@ const props = defineProps({
   workloads: { type: Object, default: () => ({ total_projects: 0, running_projects: 0, active_tasks: [], by_node: {} }) },
   computeQueue: { type: Object, default: () => ({ busy: false, queued_count: 0 }) },
   quantSummary: { type: Object, default: () => ({}) },
+  storageHa: { type: Object, default: () => ({}) },
   activeAlertsCount: { type: Number, default: 0 }
+})
+
+const isTodayDigestReady = computed(() => {
+  const d = new Date()
+  const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return props.quantSummary?.latest_digest_date === today
 })
 
 const emit = defineEmits([

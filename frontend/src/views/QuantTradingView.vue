@@ -5,7 +5,7 @@
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div class="space-y-1.5">
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="text-base sm:text-lg font-bold text-white">{{ $t('📈 Rack Quant · OKX 自我學習量化模擬中心') }}</span>
+            <span class="text-base sm:text-lg font-bold text-white">{{ $t('📈 Rack Quant · OKX 帳戶監控與量化中心') }}</span>
             <span class="text-[11px] px-2.5 py-0.5 rounded-full border font-bold"
               :class="isLockedDown ? 'bg-rose-600/30 text-rose-200 border-rose-400' : (overview.execution_mode === 'live' ? 'bg-amber-500/20 text-amber-300 border-amber-400/50' : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40')">
               {{ isLockedDown ? $t('🛑 風控鎖死 / 急停生效中') : (overview.execution_mode === 'live' ? $t('⚡ OKX 實盤模式 (現貨 1x)') : (overview.execution_mode === 'okx_demo' ? $t('🧪 OKX 官方模擬盤 (x-simulated-trading: 1)') : $t('🧪 本地即時紙上模擬 (零資金風險)'))) }}
@@ -146,6 +146,18 @@
         </div>
       </div>
 
+      <!-- 今日尚未產出 OKX 復盤提示條 -->
+      <div v-if="!hasTodayDigest && !digestBusy"
+        class="rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <span class="text-amber-200 font-medium">
+          {{ $t('📅 今日 ({date}) 尚未產出 OKX 帳戶復盤（排程 {time}）', { date: todayIsoStr, time: overview.schedules?.daily_digest_time || '21:30' }) }}
+        </span>
+        <button @click="generateDigestNow" :disabled="digestBusy || busy"
+          class="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition">
+          {{ $t('📊 立即生成今日 OKX 帳戶復盤') }}
+        </button>
+      </div>
+
       <!-- 每日 AI 交易所與策略復盤日報（置頂全寬閱讀，最直覺） -->
       <div class="bg-rack-panel border border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-3.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -153,7 +165,7 @@
             <h3 class="text-sm font-bold text-amber-200">{{ $t('🏦 每日 OKX 交易帳戶與策略 AI 復盤日報') }}</h3>
             <p class="text-[11px] text-slate-400">{{ $t('嚴格唯讀權限 (零下單權) · 每日統整交易所做了什麼、賺還是賠、現在資產與 AI 風控建議') }}</p>
           </div>
-          <div class="flex items-center gap-3 flex-wrap">
+          <div class="flex items-center gap-2.5 flex-wrap">
             <label class="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
               <input type="checkbox" v-model="schedForm.daily_digest_enabled" class="accent-amber-400 w-4 h-4" />
               <span :class="schedForm.daily_digest_enabled ? 'text-emerald-300' : 'text-slate-400'">
@@ -163,8 +175,10 @@
             <input v-model="schedForm.daily_digest_time" type="time"
               class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-200 outline-none font-mono" />
             <LocalModelSelect v-model="schedForm.digest_model" />
+            <span v-if="schedDirty" class="text-[10px] font-semibold text-amber-300 animate-pulse">{{ $t('● 有未儲存變更') }}</span>
             <button @click="saveSchedules" :disabled="busy"
-              class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-300 text-xs font-semibold transition">
+              class="px-2.5 py-1.5 rounded-lg border text-xs font-semibold transition"
+              :class="schedDirty ? 'bg-amber-500/25 border-amber-400 text-amber-200 ring-2 ring-amber-400/40' : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-sky-300'">
               {{ $t('💾 儲存排程與日報設定') }}
             </button>
           </div>
@@ -181,9 +195,16 @@
           </button>
         </div>
 
-        <div v-if="activeDigest" class="bg-slate-950/85 border border-slate-800 rounded-xl p-4 space-y-2.5">
-          <div class="flex items-center justify-between gap-2 text-xs">
-            <span class="font-bold text-amber-300 truncate">{{ activeDigest.title }}</span>
+        <!-- M4: AI 生成即時狀態條 -->
+        <div v-if="digestBusy"
+          class="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-amber-500/10 border border-amber-400/35 text-xs text-amber-200">
+          <span class="w-4 h-4 rounded-full border-2 border-amber-400 border-t-transparent animate-spin shrink-0"></span>
+          <span>{{ $t('🤖 正在透過機櫃本地 AI 同步 OKX 近 24h 活動並撰寫今日復盤（通常約 5–15 秒）...') }}</span>
+        </div>
+
+        <div v-if="activeDigest" class="bg-slate-950/85 border border-slate-800 rounded-xl p-4 space-y-3">
+          <div class="flex items-center justify-between gap-2 text-xs flex-wrap">
+            <span class="font-bold text-amber-300">{{ activeDigest.title }}</span>
             <div class="flex items-center gap-1.5 shrink-0">
               <span class="px-2 py-0.5 rounded bg-slate-800 text-sky-300 font-mono text-[10px]">
                 {{ activeDigest.engine === 'openclaw_ollama' ? 'AI ' + activeDigest.model_name : $t('休眠保底引擎') }}
@@ -193,7 +214,65 @@
               </button>
             </div>
           </div>
-          <pre class="text-xs sm:text-[13px] text-slate-200 whitespace-pre-wrap font-sans leading-relaxed max-h-72 overflow-y-auto pr-1">{{ activeDigest.summary_md }}</pre>
+
+          <!-- M1: 4 格 3 秒極簡結論條 -->
+          <div v-if="digestSummaryStrip" class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+            <div class="rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-2">
+              <div class="text-[10px] text-slate-400">{{ $t('📋 今日動作') }}</div>
+              <div class="text-xs font-mono text-slate-100 mt-0.5">
+                {{ $t('{fills} 筆成交 · {bills} 筆異動 · {open} 掛單', { fills: digestSummaryStrip.fills, bills: digestSummaryStrip.bills, open: digestSummaryStrip.open }) }}
+              </div>
+            </div>
+            <div class="rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-2">
+              <div class="text-[10px] text-slate-400">{{ $t('💹 今日賺賠') }}</div>
+              <div class="text-xs font-mono font-bold mt-0.5"
+                :class="digestSummaryStrip.deltaUsd > 0 ? 'text-emerald-400' : (digestSummaryStrip.deltaUsd < 0 ? 'text-rose-400' : 'text-slate-200')">
+                {{ $td(digestSummaryStrip.verdict) }} {{ digestSummaryStrip.deltaUsd >= 0 ? '+' : '' }}${{ digestSummaryStrip.deltaUsd.toFixed(2) }} ({{ digestSummaryStrip.deltaPct >= 0 ? '+' : '' }}{{ digestSummaryStrip.deltaPct.toFixed(2) }}%)
+              </div>
+            </div>
+            <div class="rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-2">
+              <div class="text-[10px] text-slate-400">{{ $t('💰 總資產估值') }}</div>
+              <div class="text-xs font-mono font-bold text-white mt-0.5">
+                ${{ formatNum(digestSummaryStrip.totalEq) }} USD
+                <span v-if="digestSummaryStrip.topCcy" class="text-[10px] font-normal text-sky-300 ml-1">
+                  {{ $t('主力 {ccy} {pct}%', { ccy: digestSummaryStrip.topCcy, pct: digestSummaryStrip.topPct }) }}
+                </span>
+              </div>
+            </div>
+            <div class="rounded-lg bg-slate-900/90 border border-slate-800 px-3 py-2">
+              <div class="text-[10px] text-slate-400">{{ $t('🕒 報告日期') }}</div>
+              <div class="text-xs font-mono text-amber-200 mt-0.5">{{ activeDigest.date_str }}</div>
+            </div>
+          </div>
+
+          <!-- M1: 結構化乾淨排版（無 ### / ** / ` 雜訊、零 XSS） -->
+          <div class="space-y-2 max-h-96 overflow-y-auto pr-1 text-xs sm:text-[13px] leading-relaxed">
+            <template v-for="(blk, bIdx) in parsedDigestBlocks" :key="bIdx">
+              <hr v-if="blk.type === 'hr'" class="border-slate-800 my-2" />
+              <div v-else-if="blk.type === 'heading'"
+                class="pt-2 first:pt-0 text-xs sm:text-sm font-bold text-amber-200 flex items-center gap-1.5">
+                <span>{{ blk.text }}</span>
+              </div>
+              <div v-else-if="blk.type === 'bullet'" class="flex items-start gap-2 text-slate-200" :class="blk.indent ? 'pl-4 text-slate-300' : 'pl-1'">
+                <span class="text-sky-400 mt-0.5 shrink-0">•</span>
+                <span>
+                  <template v-for="(seg, sIdx) in blk.segments" :key="sIdx">
+                    <strong v-if="seg.bold" class="text-white font-semibold">{{ seg.text }}</strong>
+                    <code v-else-if="seg.code" class="px-1 py-0.2 rounded bg-slate-800/90 text-sky-300 font-mono text-[11px]">{{ seg.text }}</code>
+                    <span v-else>{{ seg.text }}</span>
+                  </template>
+                </span>
+              </div>
+              <p v-else class="text-slate-200">
+                <template v-for="(seg, sIdx) in blk.segments" :key="sIdx">
+                  <strong v-if="seg.bold" class="text-white font-semibold">{{ seg.text }}</strong>
+                  <code v-else-if="seg.code" class="px-1 py-0.2 rounded bg-slate-800/90 text-sky-300 font-mono text-[11px]">{{ seg.text }}</code>
+                  <span v-else>{{ seg.text }}</span>
+                </template>
+              </p>
+            </template>
+          </div>
+
           <div v-if="(overview.digests || []).length > 1" class="flex items-center gap-1.5 pt-2 border-t border-slate-800/80 overflow-x-auto">
             <span class="text-[10px] text-slate-500 shrink-0">{{ $t('歷史日報:') }}</span>
             <button v-for="(d, idx) in (overview.digests || []).slice(0, 7)" :key="d.id" @click="selectedDigestIdx = idx"
@@ -208,46 +287,61 @@
         </div>
       </div>
 
-      <!-- 模擬策略 4 大 KPI 精簡總覽 -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 space-y-1">
-          <div class="text-xs text-slate-400">{{ $t('💰 模擬總淨值 (USDT)') }}</div>
-          <div class="text-2xl font-bold font-mono text-white">{{ formatNum(pf.equity_usdt) }}</div>
-          <div class="text-xs font-mono" :class="(pf.total_return_pct || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-            {{ $t('累計 {sign}{pct}% · 可用現金 {cash}', { sign: (pf.total_return_pct || 0) >= 0 ? '+' : '', pct: pf.total_return_pct ?? 0, cash: formatNum(pf.cash_usdt) }) }}
+      <!-- M1: 模擬策略對照條（與真實 OKX 帳戶明確分離，預設精簡收合） -->
+      <div class="bg-rack-panel border border-rack-border rounded-2xl p-3.5 sm:p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="text-xs font-bold text-slate-200">{{ $t('🧪 模擬策略演練對照（本地紙上本金 · 非真實 OKX 資金）') }}</span>
+            <span class="text-[11px] font-mono text-slate-400">
+              {{ $t('淨值 {eq} USDT · 今日 {sign}{pct}% · 回撤 -{dd}%', { eq: formatNum(pf.equity_usdt), sign: (pf.daily_pnl_pct || 0) >= 0 ? '+' : '', pct: pf.daily_pnl_pct ?? 0, dd: pf.drawdown_pct ?? 0 }) }}
+            </span>
           </div>
+          <button @click="togglePaperKpi"
+            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] text-slate-300 font-medium transition">
+            {{ showPaperKpi ? $t('收合 ▴') : $t('展開 4 項指標 ▾') }}
+          </button>
         </div>
 
-        <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 space-y-1">
-          <div class="text-xs text-slate-400">{{ $t('📊 今日盈虧 & 日內熔斷線') }}</div>
-          <div class="text-2xl font-bold font-mono" :class="(pf.daily_pnl_usdt || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-            {{ (pf.daily_pnl_usdt || 0) >= 0 ? '+' : '' }}{{ formatNum(pf.daily_pnl_usdt) }}
+        <div v-if="showPaperKpi" class="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
+          <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-3.5 space-y-1">
+            <div class="text-xs text-slate-400">{{ $t('💰 模擬總淨值 (USDT)') }}</div>
+            <div class="text-xl font-bold font-mono text-white">{{ formatNum(pf.equity_usdt) }}</div>
+            <div class="text-xs font-mono" :class="(pf.total_return_pct || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+              {{ $t('累計 {sign}{pct}% · 可用現金 {cash}', { sign: (pf.total_return_pct || 0) >= 0 ? '+' : '', pct: pf.total_return_pct ?? 0, cash: formatNum(pf.cash_usdt) }) }}
+            </div>
           </div>
-          <div class="text-xs font-mono text-slate-400">
-            {{ $t('今日 {sign}{pct}% · 熔斷紅線 -{limit}%', { sign: (pf.daily_pnl_pct || 0) >= 0 ? '+' : '', pct: pf.daily_pnl_pct ?? 0, limit: ((riskCfg.max_daily_loss_pct || 0.03) * 100).toFixed(1) }) }}
-          </div>
-        </div>
 
-        <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 space-y-1.5">
-          <div class="flex items-center justify-between text-xs text-slate-400">
-            <span>{{ $t('🛡️ 最大回撤安全餘量') }}</span>
-            <span class="font-mono text-amber-300">-{{ pf.drawdown_pct ?? 0 }}% / -{{ ((riskCfg.max_drawdown_pct || 0.08) * 100).toFixed(1) }}%</span>
+          <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-3.5 space-y-1">
+            <div class="text-xs text-slate-400">{{ $t('📊 今日盈虧 & 日內熔斷線') }}</div>
+            <div class="text-xl font-bold font-mono" :class="(pf.daily_pnl_usdt || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+              {{ (pf.daily_pnl_usdt || 0) >= 0 ? '+' : '' }}{{ formatNum(pf.daily_pnl_usdt) }}
+            </div>
+            <div class="text-xs font-mono text-slate-400">
+              {{ $t('今日 {sign}{pct}% · 熔斷紅線 -{limit}%', { sign: (pf.daily_pnl_pct || 0) >= 0 ? '+' : '', pct: pf.daily_pnl_pct ?? 0, limit: ((riskCfg.max_daily_loss_pct || 0.03) * 100).toFixed(1) }) }}
+            </div>
           </div>
-          <div class="w-full bg-slate-900 h-2.5 rounded-full overflow-hidden border border-slate-800">
-            <div class="h-full transition-all"
-              :class="ddRatio > 70 ? 'bg-rose-500' : (ddRatio > 40 ? 'bg-amber-400' : 'bg-emerald-400')"
-              :style="{ width: Math.min(100, ddRatio) + '%' }"></div>
-          </div>
-          <div class="text-[11px] text-slate-400 font-mono">
-            {{ $t('已實現 {rsign}{r} · 浮動 {usign}{u}', { rsign: (pf.realized_pnl || 0) >= 0 ? '+' : '', r: formatNum(pf.realized_pnl), usign: (pf.unrealized_pnl || 0) >= 0 ? '+' : '', u: formatNum(pf.unrealized_pnl) }) }}
-          </div>
-        </div>
 
-        <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 space-y-1">
-          <div class="text-xs text-slate-400">{{ $t('⚖️ 倉位水位 & 勝率統計') }}</div>
-          <div class="text-2xl font-bold font-mono text-sky-300">{{ pf.exposure_pct ?? 0 }}%</div>
-          <div class="text-xs font-mono text-slate-400">
-            {{ $t('上限 {cap}% · 勝率 {wr}% ({count} 筆)', { cap: ((riskCfg.max_total_exposure_pct || 0.6) * 100).toFixed(0), wr: pf.win_rate_pct ?? 0, count: pf.closed_trades ?? 0 }) }}
+          <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-3.5 space-y-1.5">
+            <div class="flex items-center justify-between text-xs text-slate-400">
+              <span>{{ $t('🛡️ 最大回撤安全餘量') }}</span>
+              <span class="font-mono text-amber-300">-{{ pf.drawdown_pct ?? 0 }}% / -{{ ((riskCfg.max_drawdown_pct || 0.08) * 100).toFixed(1) }}%</span>
+            </div>
+            <div class="w-full bg-slate-950 h-2 rounded-full overflow-hidden border border-slate-800">
+              <div class="h-full transition-all"
+                :class="ddRatio > 70 ? 'bg-rose-500' : (ddRatio > 40 ? 'bg-amber-400' : 'bg-emerald-400')"
+                :style="{ width: Math.min(100, ddRatio) + '%' }"></div>
+            </div>
+            <div class="text-[11px] text-slate-400 font-mono">
+              {{ $t('已實現 {rsign}{r} · 浮動 {usign}{u}', { rsign: (pf.realized_pnl || 0) >= 0 ? '+' : '', r: formatNum(pf.realized_pnl), usign: (pf.unrealized_pnl || 0) >= 0 ? '+' : '', u: formatNum(pf.unrealized_pnl) }) }}
+            </div>
+          </div>
+
+          <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-3.5 space-y-1">
+            <div class="text-xs text-slate-400">{{ $t('⚖️ 倉位水位 & 勝率統計') }}</div>
+            <div class="text-xl font-bold font-mono text-sky-300">{{ pf.exposure_pct ?? 0 }}%</div>
+            <div class="text-xs font-mono text-slate-400">
+              {{ $t('上限 {cap}% · 勝率 {wr}% ({count} 筆)', { cap: ((riskCfg.max_total_exposure_pct || 0.6) * 100).toFixed(0), wr: pf.win_rate_pct ?? 0, count: pf.closed_trades ?? 0 }) }}
+            </div>
           </div>
         </div>
       </div>
@@ -600,9 +694,12 @@
     <template v-else-if="quantTab === 'settings'">
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3.5">
-          <div class="flex items-center justify-between">
-            <h3 class="text-sm font-bold text-white">{{ $t('🔐 OKX 模擬盤 API 加密設定 & 硬風控紅線') }}</h3>
-            <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">{{ $t('AES-GCM 密文儲存') }}</span>
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <h3 class="text-sm font-bold text-white">{{ $t('🔐 OKX API 加密設定 & 硬風控紅線') }}</h3>
+            <div class="flex items-center gap-2">
+              <span v-if="settingsDirty" class="text-[10px] font-semibold text-amber-300 animate-pulse">{{ $t('● 有未儲存變更') }}</span>
+              <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">{{ $t('AES-GCM 密文儲存') }}</span>
+            </div>
           </div>
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
@@ -634,18 +731,20 @@
           </div>
 
           <div class="pt-2 border-t border-slate-800 space-y-2 text-xs">
-            <div class="text-slate-300 font-semibold">{{ $t('OKX 模擬盤 API 憑證（請在 OKX 模擬盤頁面建立，嚴禁開啟提幣權限）') }}</div>
+            <div class="text-slate-300 font-semibold">{{ $t('OKX API 憑證（支援實盤唯讀與模擬盤，嚴禁開啟提幣權限）') }}</div>
             <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <input v-model="form.api_key" type="password" placeholder="OKX API Key" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none" />
               <input v-model="form.secret_key" type="password" placeholder="Secret Key" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none" />
               <input v-model="form.passphrase" type="password" placeholder="Passphrase" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none" />
             </div>
             <div class="flex flex-wrap items-center gap-2 pt-1">
-              <button @click="saveSettings" :disabled="busy" class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold transition">
+              <button @click="saveSettings" :disabled="busy"
+                class="px-4 py-2 rounded-lg text-white font-semibold transition"
+                :class="settingsDirty ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 ring-2 ring-amber-400/40' : 'bg-sky-600 hover:bg-sky-500'">
                 {{ $t('💾 加密儲存設定') }}
               </button>
               <button @click="testOkxDemo" :disabled="busy" class="px-3.5 py-2 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 text-white font-semibold transition">
-                {{ $t('🛡️ 測試模擬盤連線與權限安檢') }}
+                {{ $t('🛡️ 測試連線與權限安檢') }}
               </button>
               <button @click="resetPaper" :disabled="busy" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
                 {{ $t('🔄 重置 $10,000 模擬本金') }}
@@ -709,10 +808,33 @@ const overview = ref({})
 const busy = ref(false)
 const digestBusy = ref(false)
 const selectedDigestIdx = ref(0)
-const quantTab = ref(localStorage.getItem('rm_quant_tab') || 'account')
+const showPaperKpi = ref(localStorage.getItem('rm_quant_show_paper_kpi') === '1')
+function togglePaperKpi() {
+  showPaperKpi.value = !showPaperKpi.value
+  try { localStorage.setItem('rm_quant_show_paper_kpi', showPaperKpi.value ? '1' : '0') } catch {}
+}
+
+const VALID_TABS = new Set(['account', 'trading', 'research', 'settings'])
+function resolveInitialQuantTab() {
+  try {
+    const rawHash = (window.location.hash || '').replace(/^#/, '')
+    const parts = rawHash.split('/')
+    if (parts[0] === 'quant' && VALID_TABS.has(parts[1])) return parts[1]
+    const saved = localStorage.getItem('rm_quant_tab')
+    if (saved && VALID_TABS.has(saved)) return saved
+  } catch {}
+  return 'account'
+}
+const quantTab = ref(resolveInitialQuantTab())
 function setQuantTab(id) {
+  if (!VALID_TABS.has(id)) return
   quantTab.value = id
-  try { localStorage.setItem('rm_quant_tab', id) } catch {}
+  try {
+    localStorage.setItem('rm_quant_tab', id)
+    if (window.location.hash !== `#quant/${id}`) {
+      window.history.replaceState(null, '', `#quant/${id}`)
+    }
+  } catch {}
 }
 const quantTabs = computed(() => [
   { id: 'account', label: '🏦 帳戶與今日復盤', badge: overview.value?.okx_account ? `$${formatNum(overview.value.okx_account.total_eq_usd)}` : '' },
@@ -721,6 +843,87 @@ const quantTabs = computed(() => [
   { id: 'settings', label: '⚙️ API、風控與安全鎖', badge: overview.value?.live_unlock?.eligible ? '5/5' : '' },
 ])
 let pollTimer = null
+
+const todayIsoStr = computed(() => {
+  const d = new Date()
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+})
+
+const hasTodayDigest = computed(() => {
+  const list = overview.value.digests || []
+  return list.some(d => d.date_str === todayIsoStr.value)
+})
+
+function parseInlineMarkdown(line) {
+  const segs = []
+  const re = /(\*\*[^*]+\*\*|`[^`]+`)/g
+  let last = 0
+  let m
+  while ((m = re.exec(line)) !== null) {
+    if (m.index > last) segs.push({ text: line.slice(last, m.index) })
+    const tok = m[0]
+    if (tok.startsWith('**') && tok.endsWith('**')) {
+      segs.push({ text: tok.slice(2, -2), bold: true })
+    } else if (tok.startsWith('`') && tok.endsWith('`')) {
+      segs.push({ text: tok.slice(1, -1), code: true })
+    }
+    last = m.index + tok.length
+  }
+  if (last < line.length) segs.push({ text: line.slice(last) })
+  return segs.length ? segs : [{ text: line }]
+}
+
+const parsedDigestBlocks = computed(() => {
+  const md = activeDigest.value?.summary_md || ''
+  if (!md) return []
+  const out = []
+  for (const raw of md.split(/\r?\n/)) {
+    const trimmed = raw.trim()
+    if (!trimmed) continue
+    if (/^-{3,}$/.test(trimmed)) {
+      out.push({ type: 'hr' })
+      continue
+    }
+    const hm = trimmed.match(/^#{1,4}\s+(.*)$/)
+    if (hm) {
+      out.push({ type: 'heading', text: hm[1].replace(/\*\*/g, '').replace(/`/g, '').trim() })
+      continue
+    }
+    const bm = raw.match(/^(\s*)[-*•]\s+(.*)$/)
+    if (bm) {
+      out.push({ type: 'bullet', indent: bm[1].length >= 2, segments: parseInlineMarkdown(bm[2].trim()) })
+      continue
+    }
+    out.push({ type: 'p', segments: parseInlineMarkdown(trimmed) })
+  }
+  return out
+})
+
+const digestSummaryStrip = computed(() => {
+  const okx = activeDigest.value?.metrics?.okx_exchange || overview.value?.okx_account
+  if (!okx) return null
+  const bals = Array.isArray(okx.balances) ? okx.balances : []
+  const top = bals.find(b => !['USDT', 'USDC', 'USDG'].includes(String(b.ccy || '').toUpperCase())) || bals[0]
+  return {
+    fills: Number(okx.fills_24h_count ?? 0),
+    bills: Number(okx.bills_24h_count ?? 0),
+    open: Number(okx.open_orders_count ?? 0),
+    verdict: okx.verdict || '持平',
+    deltaUsd: Number(okx.daily_delta_usd ?? 0),
+    deltaPct: Number(okx.daily_delta_pct ?? 0),
+    totalEq: Number(okx.total_eq_usd ?? 0),
+    topCcy: top ? top.ccy : '',
+    topPct: top && top.share_pct !== undefined ? top.share_pct : '',
+  }
+})
+
+const formBaseline = ref('')
+const schedBaseline = ref('')
+const settingsDirty = computed(() => Boolean(formBaseline.value) && JSON.stringify(form) !== formBaseline.value)
+const schedDirty = computed(() => Boolean(schedBaseline.value) && JSON.stringify(schedForm) !== schedBaseline.value)
 
 const form = reactive({
   execution_mode: 'paper',
@@ -852,6 +1055,8 @@ function syncFormFromOverview(data) {
   if (sc.daily_digest_enabled !== undefined) schedForm.daily_digest_enabled = Boolean(sc.daily_digest_enabled)
   if (sc.daily_digest_time) schedForm.daily_digest_time = sc.daily_digest_time
   if (sc.digest_model !== undefined) schedForm.digest_model = (sc.digest_model === 'qwen2.5:1.5b' ? '' : (sc.digest_model || ''))
+  formBaseline.value = JSON.stringify(form)
+  schedBaseline.value = JSON.stringify(schedForm)
 }
 
 async function saveSchedules() {
@@ -862,6 +1067,7 @@ async function saveSchedules() {
       body: { ...schedForm }
     })
     overview.value = res.overview || overview.value
+    schedBaseline.value = JSON.stringify(schedForm)
     emit('toast', t('✓ 已儲存每週 Xavier 自動喚醒訓練與每日覆盤日報排程'))
   } catch (e) {
     emit('toast', e.message, 'error')
@@ -1046,6 +1252,7 @@ async function saveSettings() {
         }
       }
     })
+    formBaseline.value = JSON.stringify(form)
     emit('toast', t('✓ 已透過 AES-GCM 加密儲存 OKX 設定與風控紅線'))
   } catch (e) {
     emit('toast', e.message, 'error')

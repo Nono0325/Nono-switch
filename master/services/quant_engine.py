@@ -415,6 +415,7 @@ class QuantTradingEngine:
                 if self.public_cfg.get("enabled", True):
                     await self.run_tick()
                     await self.check_schedules()
+                    await self._maybe_auto_sync_okx_account()
             except asyncio.CancelledError:
                 break
             except Exception as e:
@@ -422,6 +423,25 @@ class QuantTradingEngine:
                 logger.warning(f"[QuantEngine] 輪詢異常: {e}")
             interval = max(10, int(self.public_cfg.get("poll_interval_secs", 30)))
             await asyncio.sleep(interval)
+
+    async def _maybe_auto_sync_okx_account(self, max_age_secs: float = 900.0):
+        """若已綁定 OKX API Key，啟動後與每 15 分鐘自動背景唯讀同步帳戶餘額、24h 成交與掛單"""
+        if not (self.secrets_cfg.get("api_key") and self.secrets_cfg.get("secret_key") and self.secrets_cfg.get("passphrase")):
+            return
+        now = time.time()
+        needs_full = (
+            not isinstance(self.okx_account_cache, dict)
+            or "fills_24h_count" not in self.okx_account_cache
+            or (now - self._last_okx_account_sync_ts) >= max_age_secs
+        )
+        if not needs_full:
+            return
+        try:
+            await self.sync_okx_account_activity(hours=24)
+        except Exception as e:
+            # 失敗時退避 5 分鐘再試，避免洗紀錄或打爆限流
+            self._last_okx_account_sync_ts = now - max(0.0, max_age_secs - 300.0)
+            logger.debug(f"[QuantEngine] OKX 背景唯讀同步略過: {e}")
 
     async def check_schedules(self, now_dt: Optional[datetime.datetime] = None) -> Dict[str, Any]:
         """檢查每週自動喚醒 Xavier 訓練排程 & 每日 AI 量化覆盤日報排程"""
