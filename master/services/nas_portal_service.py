@@ -1272,6 +1272,9 @@ class NasPortalService:
             mt = str(d.get("media_type") or ("SD" if d.get("is_sd") else "SSD")).upper()
             if mt == "SD" or d.get("is_sd") or str(d.get("kname") or "").startswith("mmcblk"):
                 continue
+            mp = str(d["mountpoint"])
+            if d.get("node_id") == "local_master" and os.path.isdir(mp) and not os.access(mp, os.W_OK):
+                continue
             eligible.append({
                 "node_id": d["node_id"],
                 "node_name": d.get("node_name") or d["node_id"],
@@ -1302,6 +1305,19 @@ class NasPortalService:
                 "media_type": "HDD" if "[HDD]" in (s.get("default_home_disk_label") or "") else "SSD",
                 "label": s.get("default_home_disk_label") or f"{pin_nid} · {pin_mp}",
                 "mode": "pinned",
+            }
+        if (
+            os.environ.get("RACKMASTER_NAS_ALLOW_LOCAL_HOME", "").strip().lower() in ("1", "true", "yes")
+            and not pin_nid
+            and not pin_mp
+        ):
+            return {
+                "node_id": "local_master",
+                "node_name": "Local Storage Host",
+                "mountpoint": self.homes_local_root,
+                "media_type": "SSD",
+                "label": "[SSD] Local Data Storage",
+                "mode": "test_fallback",
             }
         if pool:
             return {**pool[0], "mode": "auto_hdd_first"}
