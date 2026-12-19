@@ -150,8 +150,8 @@
       <div class="bg-rack-panel border border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-3.5">
         <div class="flex items-center justify-between gap-2 flex-wrap">
           <div>
-            <h3 class="text-sm font-bold text-amber-200">{{ $t('🦞 OpenClaw / Ollama 每日量化覆盤日報') }}</h3>
-            <p class="text-[11px] text-slate-400">{{ $t('嚴格唯讀權限 (零下單權) · 每日定時總結淨值、止損距離與影子模型表現') }}</p>
+            <h3 class="text-sm font-bold text-amber-200">{{ $t('🏦 每日 OKX 交易帳戶與策略 AI 復盤日報') }}</h3>
+            <p class="text-[11px] text-slate-400">{{ $t('嚴格唯讀權限 (零下單權) · 每日統整交易所做了什麼、賺還是賠、現在資產與 AI 風控建議') }}</p>
           </div>
           <div class="flex items-center gap-3 flex-wrap">
             <label class="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">

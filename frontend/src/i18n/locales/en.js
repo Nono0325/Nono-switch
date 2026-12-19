@@ -2346,4 +2346,6 @@ export default {
   '🧠 AI 學習與回測': '🧠 AI Learning & Backtest',
   '⚙️ API、風控與安全鎖': '⚙️ API, Risk & Safety Lock',
   '前往設定 OKX API →': 'Configure OKX API →',
+  '🏦 每日 OKX 交易帳戶與策略 AI 復盤日報': '🏦 Daily OKX Account & Strategy AI Review Digest',
+  '嚴格唯讀權限 (零下單權) · 每日統整交易所做了什麼、賺還是賠、現在資產與 AI 風控建議': 'Strictly read-only (zero order permissions) · Daily summary of exchange activity, PnL verdict, holdings & AI risk advice',
 }
