@@ -2341,4 +2341,9 @@ export default {
   '每日 {time} 自動統整並產出 AI 建議日報（可於下方歷史日報查閱）': 'Auto-summarizes daily at {time} with AI insights (viewable in Digest History below)',
   '掛單': 'Open',
   '✓ OKX 帳戶已更新：總資產 ${eq} USD · 近 24h 成交 {fills} 筆': '✓ OKX account refreshed: ${eq} USD · {fills} fill(s) in 24h',
+  '🏦 帳戶與今日復盤': '🏦 Account & Daily Review',
+  '📈 行情、持倉與紀錄': '📈 Markets, Positions & Orders',
+  '🧠 AI 學習與回測': '🧠 AI Learning & Backtest',
+  '⚙️ API、風控與安全鎖': '⚙️ API, Risk & Safety Lock',
+  '前往設定 OKX API →': 'Configure OKX API →',
 }

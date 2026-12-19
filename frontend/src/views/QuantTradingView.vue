@@ -45,309 +45,488 @@
       </div>
     </div>
 
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-      <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 space-y-1">
-        <div class="text-xs text-slate-400">{{ $t('💰 模擬總淨值 (USDT)') }}</div>
-        <div class="text-2xl font-bold font-mono text-white">{{ formatNum(pf.equity_usdt) }}</div>
-        <div class="text-xs font-mono" :class="(pf.total_return_pct || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-          {{ $t('累計 {sign}{pct}% · 可用現金 {cash}', { sign: (pf.total_return_pct || 0) >= 0 ? '+' : '', pct: pf.total_return_pct ?? 0, cash: formatNum(pf.cash_usdt) }) }}
-        </div>
-      </div>
-
-      <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 space-y-1">
-        <div class="text-xs text-slate-400">{{ $t('📊 今日盈虧 & 日內熔斷線') }}</div>
-        <div class="text-2xl font-bold font-mono" :class="(pf.daily_pnl_usdt || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-          {{ (pf.daily_pnl_usdt || 0) >= 0 ? '+' : '' }}{{ formatNum(pf.daily_pnl_usdt) }}
-        </div>
-        <div class="text-xs font-mono text-slate-400">
-          {{ $t('今日 {sign}{pct}% · 熔斷紅線 -{limit}%', { sign: (pf.daily_pnl_pct || 0) >= 0 ? '+' : '', pct: pf.daily_pnl_pct ?? 0, limit: ((riskCfg.max_daily_loss_pct || 0.03) * 100).toFixed(1) }) }}
-        </div>
-      </div>
-
-      <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 space-y-1.5">
-        <div class="flex items-center justify-between text-xs text-slate-400">
-          <span>{{ $t('🛡️ 最大回撤安全餘量') }}</span>
-          <span class="font-mono text-amber-300">-{{ pf.drawdown_pct ?? 0 }}% / -{{ ((riskCfg.max_drawdown_pct || 0.08) * 100).toFixed(1) }}%</span>
-        </div>
-        <div class="w-full bg-slate-900 h-2.5 rounded-full overflow-hidden border border-slate-800">
-          <div class="h-full transition-all"
-            :class="ddRatio > 70 ? 'bg-rose-500' : (ddRatio > 40 ? 'bg-amber-400' : 'bg-emerald-400')"
-            :style="{ width: Math.min(100, ddRatio) + '%' }"></div>
-        </div>
-        <div class="text-[11px] text-slate-400 font-mono">
-          {{ $t('已實現 {rsign}{r} · 浮動 {usign}{u}', { rsign: (pf.realized_pnl || 0) >= 0 ? '+' : '', r: formatNum(pf.realized_pnl), usign: (pf.unrealized_pnl || 0) >= 0 ? '+' : '', u: formatNum(pf.unrealized_pnl) }) }}
-        </div>
-      </div>
-
-      <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 space-y-1">
-        <div class="text-xs text-slate-400">{{ $t('⚖️ 倉位水位 & 勝率統計') }}</div>
-        <div class="text-2xl font-bold font-mono text-sky-300">{{ pf.exposure_pct ?? 0 }}%</div>
-        <div class="text-xs font-mono text-slate-400">
-          {{ $t('上限 {cap}% · 勝率 {wr}% ({count} 筆)', { cap: ((riskCfg.max_total_exposure_pct || 0.6) * 100).toFixed(0), wr: pf.win_rate_pct ?? 0, count: pf.closed_trades ?? 0 }) }}
-        </div>
-      </div>
+    <!-- 4 大功能分頁導覽列（最直覺日常動線：帳戶復盤 → 行情交易 → AI 回測 → 設定安全鎖） -->
+    <div class="flex flex-wrap items-center gap-2 border-b border-rack-border pb-3">
+      <button v-for="tab in quantTabs" :key="tab.id" @click="setQuantTab(tab.id)"
+        class="px-3.5 py-2 rounded-xl text-xs font-semibold transition border flex items-center gap-1.5"
+        :class="quantTab === tab.id
+          ? 'bg-sky-600/20 text-sky-200 border-sky-400/50 shadow-sm'
+          : 'bg-rack-panel text-slate-400 border-rack-border hover:text-slate-200 hover:border-slate-600'">
+        <span>{{ $t(tab.label) }}</span>
+        <span v-if="tab.badge" class="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-slate-800 text-slate-300">{{ tab.badge }}</span>
+      </button>
     </div>
 
-    <!-- OKX 交易所帳戶即時狀態卡片（已設定 OKX API 憑證時顯示） -->
-    <div v-if="overview.has_okx_credentials || overview.okx_account"
-      class="bg-rack-panel border border-sky-500/35 rounded-2xl p-4 sm:p-5 space-y-3">
-      <div class="flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-2 flex-wrap">
-          <h3 class="text-sm font-bold text-white">{{ $t('🏦 OKX 交易所帳戶即時狀態') }}</h3>
-          <span v-if="overview.okx_account" class="text-[10px] px-2 py-0.5 rounded-full font-bold border"
-            :class="overview.okx_account.key_env === 'live' ? 'bg-amber-500/20 text-amber-300 border-amber-400/40' : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'">
-            {{ overview.okx_account.key_env === 'live' ? $t('LIVE 實盤帳戶') : $t('DEMO 模擬盤帳戶') }}
-          </span>
-          <span v-if="overview.okx_account?.verdict" class="text-[10px] px-2 py-0.5 rounded-full font-mono font-bold border"
-            :class="(overview.okx_account.daily_delta_usd || 0) > 0 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : ((overview.okx_account.daily_delta_usd || 0) < 0 ? 'bg-rose-500/15 text-rose-300 border-rose-500/35' : 'bg-slate-800 text-slate-300 border-slate-700')">
-            {{ $t('今日{verdict} {sign}${usd} ({sign}{pct}%)', { verdict: $td(overview.okx_account.verdict), sign: (overview.okx_account.daily_delta_usd || 0) >= 0 ? '+' : '', usd: Number(overview.okx_account.daily_delta_usd || 0).toFixed(2), pct: Number(overview.okx_account.daily_delta_pct || 0).toFixed(2) }) }}
-          </span>
-          <span v-if="overview.okx_account?.ip_whitelist" class="text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-mono">
-            IP: {{ overview.okx_account.ip_whitelist }}
-          </span>
-          <span v-if="overview.okx_account && !overview.okx_account.has_withdraw" class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-            {{ $t('無提幣權限') }}
-          </span>
-        </div>
-        <div class="flex items-center gap-2.5 flex-wrap">
-          <div v-if="overview.okx_account" class="text-right mr-1">
-            <div class="text-[10px] text-slate-400">{{ $t('OKX 總資產估值 (USD)') }}</div>
-            <div class="text-lg font-bold font-mono text-white">${{ formatNum(overview.okx_account.total_eq_usd) }}</div>
-          </div>
-          <button @click="refreshOkxAccount" :disabled="busy"
-            class="px-3 py-1.5 rounded-lg bg-sky-600/80 hover:bg-sky-500 text-white text-xs font-semibold transition">
-            {{ $t('🔄 刷新 OKX 餘額') }}
-          </button>
-          <button @click="generateDigestNow" :disabled="digestBusy"
-            class="px-3 py-1.5 rounded-lg bg-violet-600/85 hover:bg-violet-500 text-white text-xs font-semibold transition">
-            {{ digestBusy ? $t('⏳ 統整分析中...') : $t('📊 立即生成今日 OKX 帳戶復盤') }}
-          </button>
-        </div>
-      </div>
-
-      <div v-if="overview.okx_account?.balances?.length" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
-        <div v-for="b in overview.okx_account.balances" :key="b.ccy"
-          class="bg-slate-900/80 border border-slate-800 rounded-xl p-3 space-y-1">
-          <div class="flex items-center justify-between">
-            <span class="text-xs font-bold text-white font-mono">{{ b.ccy }}</span>
-            <span class="text-[11px] font-mono text-emerald-400">${{ formatNum(b.eq_usd) }}</span>
-          </div>
-          <div class="text-xs font-mono text-slate-200">{{ Number(b.eq).toFixed(b.eq >= 1 ? 4 : 6) }}</div>
-          <div class="text-[10px] font-mono text-slate-400 flex items-center justify-between">
-            <span>{{ $t('可用 {avail}', { avail: Number(b.avail_bal).toFixed(b.avail_bal >= 1 ? 4 : 6) }) }}</span>
-            <span v-if="b.share_pct !== undefined">{{ b.share_pct }}%</span>
-          </div>
-        </div>
-      </div>
-      <div v-else class="text-xs text-slate-400">
-        {{ $t('尚未抓取 OKX 帳戶餘額，請點擊右側「刷新 OKX 餘額」進行唯讀連線查詢。') }}
-      </div>
-
-      <div v-if="overview.okx_account" class="pt-2 border-t border-slate-800/80 space-y-2 text-xs">
-        <div class="flex flex-wrap items-center justify-between gap-2 text-slate-300">
-          <span class="font-mono text-[11px]">
-            {{ $t('近 24h 活動：成交 {fills} 筆（買 {buys} / 賣 {sells}）· 帳單異動 {bills} 筆 · 掛單 {open} 筆', { fills: overview.okx_account.fills_24h_count ?? 0, buys: overview.okx_account.buy_count_24h ?? 0, sells: overview.okx_account.sell_count_24h ?? 0, bills: overview.okx_account.bills_24h_count ?? 0, open: overview.okx_account.open_orders_count ?? 0 }) }}
-          </span>
-          <span class="text-[11px] text-slate-400">
-            {{ $t('每日 {time} 自動統整並產出 AI 建議日報（可於下方歷史日報查閱）', { time: overview.schedules?.daily_digest_time || '21:30' }) }}
-          </span>
-        </div>
-        <div v-if="overview.okx_account.fills_24h?.length" class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
-          <div v-for="(f, idx) in overview.okx_account.fills_24h.slice(0, 4)" :key="idx"
-            class="px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800/80 flex items-center justify-between font-mono text-[11px]">
-            <span :class="f.side === 'buy' ? 'text-emerald-300' : 'text-amber-300'">{{ f.inst_id }} {{ (f.side || '').toUpperCase() }}</span>
-            <span class="text-slate-300">{{ f.fill_sz }} @ ${{ f.fill_px }}</span>
-            <span :class="(f.fill_pnl || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'">{{ (f.fill_pnl || 0) >= 0 ? '+' : '' }}{{ f.fill_pnl }}</span>
-          </div>
-        </div>
-        <div v-if="overview.okx_account.open_orders?.length" class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
-          <div v-for="(o, idx) in overview.okx_account.open_orders.slice(0, 4)" :key="'o'+idx"
-            class="px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-sky-800/50 flex items-center justify-between font-mono text-[11px]">
-            <span class="text-sky-300">{{ $t('掛單') }} {{ o.inst_id }} {{ (o.side || '').toUpperCase() }}</span>
-            <span class="text-slate-300">{{ o.sz }} @ ${{ o.px }}</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="rm-card p-4 flex flex-wrap items-center justify-between gap-4">
-      <div class="grid grid-cols-3 sm:grid-cols-6 gap-3 flex-1">
-        <div class="rm-inset px-3 py-2">
-          <div class="text-[10px] rm-text-muted">Sharpe Ratio</div>
-          <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.sharpe_ratio ?? '0.00' }}</div>
-        </div>
-        <div class="rm-inset px-3 py-2">
-          <div class="text-[10px] rm-text-muted">Sortino Ratio</div>
-          <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.sortino_ratio ?? '0.00' }}</div>
-        </div>
-        <div class="rm-inset px-3 py-2">
-          <div class="text-[10px] rm-text-muted">Profit Factor</div>
-          <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.profit_factor ?? '0.00' }}</div>
-        </div>
-        <div class="rm-inset px-3 py-2">
-          <div class="text-[10px] rm-text-muted">Calmar Ratio</div>
-          <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.calmar_ratio ?? '0.00' }}</div>
-        </div>
-        <div class="rm-inset px-3 py-2">
-          <div class="text-[10px] rm-text-muted">{{ $t('最大連虧筆數') }}</div>
-          <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ $t('{count} 筆', { count: instMetrics.max_consecutive_losses ?? 0 }) }}</div>
-        </div>
-        <div class="rm-inset px-3 py-2">
-          <div class="text-[10px] rm-text-muted">{{ $t('累積手續費') }}</div>
-          <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.total_fees_usdt ?? 0 }} U</div>
-        </div>
-      </div>
-      <a :href="exportCsvUrl" class="px-3.5 py-2 rounded-lg text-xs font-medium rm-btn-ghost shrink-0 transition">
-        {{ $t('匯出 CSV 對帳單 ↓') }}
-      </a>
-    </div>
-
-    <QuantBacktestCard @toast="(m, tp) => emit('toast', m, tp)" />
-
-    <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3.5">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 class="text-sm sm:text-base font-bold text-white">{{ $t('📡 OKX 即時現貨報價 & AI 市場狀態濾網') }}</h3>
-          <p class="text-xs text-slate-400">{{ $t('白名單鎖定主流高流動性幣種 · 每次下單自動附掛交易所/本地硬止損保護') }}</p>
-        </div>
-        <span class="text-[11px] font-mono text-slate-400">
-          {{ $t('上次行情同步：{time}', { time: overview.last_tick_ts ? formatTime(overview.last_tick_ts) : $t('初始化中...') }) }}
-        </span>
-      </div>
-
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-        <div v-for="sym in symbolCards" :key="sym.inst_id"
-          class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 space-y-2.5">
-          <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <span class="text-sm font-bold text-white font-mono">{{ sym.inst_id }}</span>
-              <span class="text-[10px] px-2 py-0.5 rounded border font-semibold" :class="regimeBadgeClass(sym.regime)">
-                {{ regimeLabel(sym.regime) }}
-              </span>
-            </div>
-            <span class="text-xs font-mono font-bold" :class="sym.change_24h_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-              {{ sym.change_24h_pct >= 0 ? '+' : '' }}{{ sym.change_24h_pct }}%
+    <!-- ================================================================ -->
+    <!-- TAB 1：🏦 帳戶與今日復盤（每日打開最先看的核心畫面）                 -->
+    <!-- ================================================================ -->
+    <template v-if="quantTab === 'account'">
+      <!-- OKX 交易所帳戶即時狀態卡片 -->
+      <div class="bg-rack-panel border border-sky-500/35 rounded-2xl p-4 sm:p-5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-2 flex-wrap">
+            <h3 class="text-sm font-bold text-white">{{ $t('🏦 OKX 交易所帳戶即時狀態') }}</h3>
+            <span v-if="overview.okx_account" class="text-[10px] px-2 py-0.5 rounded-full font-bold border"
+              :class="overview.okx_account.key_env === 'live' ? 'bg-amber-500/20 text-amber-300 border-amber-400/40' : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40'">
+              {{ overview.okx_account.key_env === 'live' ? $t('LIVE 實盤帳戶') : $t('DEMO 模擬盤帳戶') }}
+            </span>
+            <span v-if="overview.okx_account?.verdict" class="text-[10px] px-2 py-0.5 rounded-full font-mono font-bold border"
+              :class="(overview.okx_account.daily_delta_usd || 0) > 0 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : ((overview.okx_account.daily_delta_usd || 0) < 0 ? 'bg-rose-500/15 text-rose-300 border-rose-500/35' : 'bg-slate-800 text-slate-300 border-slate-700')">
+              {{ $t('今日{verdict} {sign}${usd} ({sign}{pct}%)', { verdict: $td(overview.okx_account.verdict), sign: (overview.okx_account.daily_delta_usd || 0) >= 0 ? '+' : '', usd: Number(overview.okx_account.daily_delta_usd || 0).toFixed(2), pct: Number(overview.okx_account.daily_delta_pct || 0).toFixed(2) }) }}
+            </span>
+            <span v-if="overview.okx_account?.ip_whitelist" class="text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-mono">
+              IP: {{ overview.okx_account.ip_whitelist }}
+            </span>
+            <span v-if="overview.okx_account && !overview.okx_account.has_withdraw" class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+              {{ $t('無提幣權限') }}
             </span>
           </div>
+          <div class="flex items-center gap-2.5 flex-wrap">
+            <div v-if="overview.okx_account" class="text-right mr-1">
+              <div class="text-[10px] text-slate-400">{{ $t('OKX 總資產估值 (USD)') }}</div>
+              <div class="text-lg font-bold font-mono text-white">${{ formatNum(overview.okx_account.total_eq_usd) }}</div>
+            </div>
+            <button v-if="overview.has_okx_credentials" @click="refreshOkxAccount" :disabled="busy"
+              class="px-3 py-1.5 rounded-lg bg-sky-600/80 hover:bg-sky-500 text-white text-xs font-semibold transition">
+              {{ $t('🔄 刷新 OKX 餘額') }}
+            </button>
+            <button v-else @click="setQuantTab('settings')"
+              class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-sky-300 text-xs font-semibold transition">
+              {{ $t('前往設定 OKX API →') }}
+            </button>
+            <button @click="generateDigestNow" :disabled="digestBusy"
+              class="px-3 py-1.5 rounded-lg bg-violet-600/85 hover:bg-violet-500 text-white text-xs font-semibold transition">
+              {{ digestBusy ? $t('⏳ 統整分析中...') : $t('📊 立即生成今日 OKX 帳戶復盤') }}
+            </button>
+          </div>
+        </div>
 
-          <div class="flex items-baseline justify-between">
-            <div class="text-xl font-bold font-mono text-sky-300">${{ formatPrice(sym.last) }}</div>
-            <div class="text-[11px] font-mono text-slate-400">
-              {{ $t('價差 {bps} bps · RSI {rsi}', { bps: sym.spread_bps, rsi: sym.rsi_14 }) }}
+        <div v-if="overview.okx_account?.balances?.length" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+          <div v-for="b in overview.okx_account.balances" :key="b.ccy"
+            class="bg-slate-900/80 border border-slate-800 rounded-xl p-3 space-y-1">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-bold text-white font-mono">{{ b.ccy }}</span>
+              <span class="text-[11px] font-mono text-emerald-400">${{ formatNum(b.eq_usd) }}</span>
+            </div>
+            <div class="text-xs font-mono text-slate-200">{{ Number(b.eq).toFixed(b.eq >= 1 ? 4 : 6) }}</div>
+            <div class="text-[10px] font-mono text-slate-400 flex items-center justify-between">
+              <span>{{ $t('可用 {avail}', { avail: Number(b.avail_bal).toFixed(b.avail_bal >= 1 ? 4 : 6) }) }}</span>
+              <span v-if="b.share_pct !== undefined">{{ b.share_pct }}%</span>
             </div>
           </div>
+        </div>
+        <div v-else class="text-xs text-slate-400">
+          {{ $t('尚未抓取 OKX 帳戶餘額，請點擊右側「刷新 OKX 餘額」進行唯讀連線查詢。') }}
+        </div>
 
-          <div class="text-[11px] text-slate-300 bg-slate-950/70 border border-slate-800/80 rounded-lg p-2 min-h-[42px]">
-            <span class="font-semibold text-indigo-300">{{ $t('AI 訊號 ({pct}%):', { pct: Math.round((sym.confidence || 0) * 100) }) }}</span>
-            {{ $td(sym.reason) || $t('等待下一根 K 線評估...') }}
+        <div v-if="overview.okx_account" class="pt-2 border-t border-slate-800/80 space-y-2 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-slate-300">
+            <span class="font-mono text-[11px]">
+              {{ $t('近 24h 活動：成交 {fills} 筆（買 {buys} / 賣 {sells}）· 帳單異動 {bills} 筆 · 掛單 {open} 筆', { fills: overview.okx_account.fills_24h_count ?? 0, buys: overview.okx_account.buy_count_24h ?? 0, sells: overview.okx_account.sell_count_24h ?? 0, bills: overview.okx_account.bills_24h_count ?? 0, open: overview.okx_account.open_orders_count ?? 0 }) }}
+            </span>
+            <span class="text-[11px] text-slate-400">
+              {{ $t('每日 {time} 自動統整並產出 AI 建議日報（可於下方歷史日報查閱）', { time: overview.schedules?.daily_digest_time || '21:30' }) }}
+            </span>
           </div>
-
-          <div class="flex items-center gap-2 pt-1">
-            <button @click="manualOrder(sym.inst_id, 'buy', 200)" :disabled="busy || isLockedDown"
-              class="flex-1 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold transition">
-              {{ $t('🧪 模擬買 $200') }}
-            </button>
-            <button @click="manualOrder(sym.inst_id, 'sell', 0)" :disabled="busy || !hasPosition(sym.inst_id)"
-              class="flex-1 py-1.5 rounded-lg bg-amber-600/80 hover:bg-amber-500 disabled:opacity-35 text-white text-xs font-semibold transition">
-              {{ $t('模擬全平') }}
-            </button>
+          <div v-if="overview.okx_account.fills_24h?.length" class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+            <div v-for="(f, idx) in overview.okx_account.fills_24h.slice(0, 4)" :key="idx"
+              class="px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-slate-800/80 flex items-center justify-between font-mono text-[11px]">
+              <span :class="f.side === 'buy' ? 'text-emerald-300' : 'text-amber-300'">{{ f.inst_id }} {{ (f.side || '').toUpperCase() }}</span>
+              <span class="text-slate-300">{{ f.fill_sz }} @ ${{ f.fill_px }}</span>
+              <span :class="(f.fill_pnl || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'">{{ (f.fill_pnl || 0) >= 0 ? '+' : '' }}{{ f.fill_pnl }}</span>
+            </div>
+          </div>
+          <div v-if="overview.okx_account.open_orders?.length" class="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+            <div v-for="(o, idx) in overview.okx_account.open_orders.slice(0, 4)" :key="'o'+idx"
+              class="px-2.5 py-1.5 rounded-lg bg-slate-950/70 border border-sky-800/50 flex items-center justify-between font-mono text-[11px]">
+              <span class="text-sky-300">{{ $t('掛單') }} {{ o.inst_id }} {{ (o.side || '').toUpperCase() }}</span>
+              <span class="text-slate-300">{{ o.sz }} @ ${{ o.px }}</span>
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <div class="bg-rack-panel border border-indigo-500/30 rounded-2xl p-4 sm:p-5 space-y-4">
-      <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div>
-          <h3 class="text-sm sm:text-base font-bold text-indigo-200">{{ $t('🧠 自我學習模型擂台 (Champion vs. Challenger 影子考場)') }}</h3>
-          <p class="text-xs text-slate-400">
-            {{ $t('Jetson AGX Xavier 執行 Purged Walk-Forward + GBDT 學習；新模型僅跑虛擬影子帳本，考核達標後由您一鍵確認晉升，杜絕 AI 學歪傷及本金。') }}
-          </p>
+      <!-- 每日 AI 交易所與策略復盤日報（置頂全寬閱讀，最直覺） -->
+      <div class="bg-rack-panel border border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-3.5">
+        <div class="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <h3 class="text-sm font-bold text-amber-200">{{ $t('🦞 OpenClaw / Ollama 每日量化覆盤日報') }}</h3>
+            <p class="text-[11px] text-slate-400">{{ $t('嚴格唯讀權限 (零下單權) · 每日定時總結淨值、止損距離與影子模型表現') }}</p>
+          </div>
+          <div class="flex items-center gap-3 flex-wrap">
+            <label class="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
+              <input type="checkbox" v-model="schedForm.daily_digest_enabled" class="accent-amber-400 w-4 h-4" />
+              <span :class="schedForm.daily_digest_enabled ? 'text-emerald-300' : 'text-slate-400'">
+                {{ schedForm.daily_digest_enabled ? $t('每日自動') : $t('僅手動') }}
+              </span>
+            </label>
+            <input v-model="schedForm.daily_digest_time" type="time"
+              class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-xs text-slate-200 outline-none font-mono" />
+            <LocalModelSelect v-model="schedForm.digest_model" />
+            <button @click="saveSchedules" :disabled="busy"
+              class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-sky-300 text-xs font-semibold transition">
+              {{ $t('💾 儲存排程與日報設定') }}
+            </button>
+          </div>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <button @click="triggerTraining" :disabled="training.running || busy"
-            class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold transition shadow">
-            {{ training.running ? $t('⏳ Xavier 訓練學習中...') : $t('🚀 在 Jetson Xavier 啟動自我學習') }}
+
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <button @click="generateDigestNow" :disabled="digestBusy || busy"
+            class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold transition">
+            {{ digestBusy ? $t('⏳ AI 撰寫覆盤中...') : $t('📝 立即生成覆盤日報') }}
           </button>
-          <button @click="rollbackModel" :disabled="busy"
-            class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition">
-            {{ $t('⏪ 一鍵回滾上版模型') }}
+          <button @click="openClawInWorkspace"
+            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-200 font-semibold transition">
+            {{ $t('🦞 在工作台開啟 OpenClaw') }}
           </button>
+        </div>
+
+        <div v-if="activeDigest" class="bg-slate-950/85 border border-slate-800 rounded-xl p-4 space-y-2.5">
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <span class="font-bold text-amber-300 truncate">{{ activeDigest.title }}</span>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="px-2 py-0.5 rounded bg-slate-800 text-sky-300 font-mono text-[10px]">
+                {{ activeDigest.engine === 'openclaw_ollama' ? 'AI ' + activeDigest.model_name : $t('休眠保底引擎') }}
+              </span>
+              <button @click="copyDigestForOpenClaw" class="px-2 py-0.5 rounded bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 text-[10px]">
+                {{ $t('📋 複製去問 OpenClaw') }}
+              </button>
+            </div>
+          </div>
+          <pre class="text-xs sm:text-[13px] text-slate-200 whitespace-pre-wrap font-sans leading-relaxed max-h-72 overflow-y-auto pr-1">{{ activeDigest.summary_md }}</pre>
+          <div v-if="(overview.digests || []).length > 1" class="flex items-center gap-1.5 pt-2 border-t border-slate-800/80 overflow-x-auto">
+            <span class="text-[10px] text-slate-500 shrink-0">{{ $t('歷史日報:') }}</span>
+            <button v-for="(d, idx) in (overview.digests || []).slice(0, 7)" :key="d.id" @click="selectedDigestIdx = idx"
+              class="px-2 py-0.5 rounded text-[10px] font-mono shrink-0"
+              :class="selectedDigestIdx === idx ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40' : 'bg-slate-900 text-slate-400'">
+              {{ d.date_str }}
+            </button>
+          </div>
+        </div>
+        <div v-else class="py-7 text-center text-xs text-slate-500 bg-slate-950/60 border border-slate-800/80 rounded-xl">
+          {{ $t('尚無覆盤日報紀錄，點擊「📝 立即生成覆盤日報」即可由機櫃 AI 為您撰寫今日績效與風控覆盤！') }}
         </div>
       </div>
 
-      <div v-if="training.status !== 'idle'" class="p-3 rounded-xl border text-xs space-y-1"
-        :class="training.status === 'failed' ? 'bg-rose-950/50 border-rose-500/40 text-rose-200' : (training.running ? 'bg-indigo-950/50 border-indigo-500/40 text-indigo-200' : 'bg-emerald-950/40 border-emerald-500/30 text-emerald-200')">
-        <div class="font-semibold flex items-center justify-between">
-          <span>{{ $td(training.message) }}</span>
-          <span class="font-mono text-[11px] opacity-80">{{ $t('節點: {id}', { id: training.node_id }) }}</span>
+      <!-- 模擬策略 4 大 KPI 精簡總覽 -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 space-y-1">
+          <div class="text-xs text-slate-400">{{ $t('💰 模擬總淨值 (USDT)') }}</div>
+          <div class="text-2xl font-bold font-mono text-white">{{ formatNum(pf.equity_usdt) }}</div>
+          <div class="text-xs font-mono" :class="(pf.total_return_pct || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+            {{ $t('累計 {sign}{pct}% · 可用現金 {cash}', { sign: (pf.total_return_pct || 0) >= 0 ? '+' : '', pct: pf.total_return_pct ?? 0, cash: formatNum(pf.cash_usdt) }) }}
+          </div>
         </div>
-        <pre v-if="training.logs" class="text-[10px] font-mono text-slate-300 bg-slate-950/70 p-2 rounded-lg overflow-x-auto max-h-28">{{ training.logs }}</pre>
+
+        <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 space-y-1">
+          <div class="text-xs text-slate-400">{{ $t('📊 今日盈虧 & 日內熔斷線') }}</div>
+          <div class="text-2xl font-bold font-mono" :class="(pf.daily_pnl_usdt || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+            {{ (pf.daily_pnl_usdt || 0) >= 0 ? '+' : '' }}{{ formatNum(pf.daily_pnl_usdt) }}
+          </div>
+          <div class="text-xs font-mono text-slate-400">
+            {{ $t('今日 {sign}{pct}% · 熔斷紅線 -{limit}%', { sign: (pf.daily_pnl_pct || 0) >= 0 ? '+' : '', pct: pf.daily_pnl_pct ?? 0, limit: ((riskCfg.max_daily_loss_pct || 0.03) * 100).toFixed(1) }) }}
+          </div>
+        </div>
+
+        <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 space-y-1.5">
+          <div class="flex items-center justify-between text-xs text-slate-400">
+            <span>{{ $t('🛡️ 最大回撤安全餘量') }}</span>
+            <span class="font-mono text-amber-300">-{{ pf.drawdown_pct ?? 0 }}% / -{{ ((riskCfg.max_drawdown_pct || 0.08) * 100).toFixed(1) }}%</span>
+          </div>
+          <div class="w-full bg-slate-900 h-2.5 rounded-full overflow-hidden border border-slate-800">
+            <div class="h-full transition-all"
+              :class="ddRatio > 70 ? 'bg-rose-500' : (ddRatio > 40 ? 'bg-amber-400' : 'bg-emerald-400')"
+              :style="{ width: Math.min(100, ddRatio) + '%' }"></div>
+          </div>
+          <div class="text-[11px] text-slate-400 font-mono">
+            {{ $t('已實現 {rsign}{r} · 浮動 {usign}{u}', { rsign: (pf.realized_pnl || 0) >= 0 ? '+' : '', r: formatNum(pf.realized_pnl), usign: (pf.unrealized_pnl || 0) >= 0 ? '+' : '', u: formatNum(pf.unrealized_pnl) }) }}
+          </div>
+        </div>
+
+        <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 space-y-1">
+          <div class="text-xs text-slate-400">{{ $t('⚖️ 倉位水位 & 勝率統計') }}</div>
+          <div class="text-2xl font-bold font-mono text-sky-300">{{ pf.exposure_pct ?? 0 }}%</div>
+          <div class="text-xs font-mono text-slate-400">
+            {{ $t('上限 {cap}% · 勝率 {wr}% ({count} 筆)', { cap: ((riskCfg.max_total_exposure_pct || 0.6) * 100).toFixed(0), wr: pf.win_rate_pct ?? 0, count: pf.closed_trades ?? 0 }) }}
+          </div>
+        </div>
+      </div>
+    </template>
+
+    <!-- ================================================================ -->
+    <!-- TAB 2：📈 行情、持倉與紀錄                                         -->
+    <!-- ================================================================ -->
+    <template v-else-if="quantTab === 'trading'">
+      <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 class="text-sm sm:text-base font-bold text-white">{{ $t('📡 OKX 即時現貨報價 & AI 市場狀態濾網') }}</h3>
+            <p class="text-xs text-slate-400">{{ $t('白名單鎖定主流高流動性幣種 · 每次下單自動附掛交易所/本地硬止損保護') }}</p>
+          </div>
+          <span class="text-[11px] font-mono text-slate-400">
+            {{ $t('上次行情同步：{time}', { time: overview.last_tick_ts ? formatTime(overview.last_tick_ts) : $t('初始化中...') }) }}
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+          <div v-for="sym in symbolCards" :key="sym.inst_id"
+            class="bg-slate-900/80 border border-slate-800 rounded-xl p-4 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-bold text-white font-mono">{{ sym.inst_id }}</span>
+                <span class="text-[10px] px-2 py-0.5 rounded border font-semibold" :class="regimeBadgeClass(sym.regime)">
+                  {{ regimeLabel(sym.regime) }}
+                </span>
+              </div>
+              <span class="text-xs font-mono font-bold" :class="sym.change_24h_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                {{ sym.change_24h_pct >= 0 ? '+' : '' }}{{ sym.change_24h_pct }}%
+              </span>
+            </div>
+
+            <div class="flex items-baseline justify-between">
+              <div class="text-xl font-bold font-mono text-sky-300">${{ formatPrice(sym.last) }}</div>
+              <div class="text-[11px] font-mono text-slate-400">
+                {{ $t('價差 {bps} bps · RSI {rsi}', { bps: sym.spread_bps, rsi: sym.rsi_14 }) }}
+              </div>
+            </div>
+
+            <div class="text-[11px] text-slate-300 bg-slate-950/70 border border-slate-800/80 rounded-lg p-2 min-h-[42px]">
+              <span class="font-semibold text-indigo-300">{{ $t('AI 訊號 ({pct}%):', { pct: Math.round((sym.confidence || 0) * 100) }) }}</span>
+              {{ $td(sym.reason) || $t('等待下一根 K 線評估...') }}
+            </div>
+
+            <div class="flex items-center gap-2 pt-1">
+              <button @click="manualOrder(sym.inst_id, 'buy', 200)" :disabled="busy || isLockedDown"
+                class="flex-1 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold transition">
+                {{ $t('🧪 模擬買 $200') }}
+              </button>
+              <button @click="manualOrder(sym.inst_id, 'sell', 0)" :disabled="busy || !hasPosition(sym.inst_id)"
+                class="flex-1 py-1.5 rounded-lg bg-amber-600/80 hover:bg-amber-500 disabled:opacity-35 text-white text-xs font-semibold transition">
+                {{ $t('模擬全平') }}
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <div class="bg-slate-900/90 border border-emerald-500/35 rounded-xl p-4 space-y-2.5">
+        <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3">
           <div class="flex items-center justify-between">
-            <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-bold">{{ $t('🏆 現役 Champion') }}</span>
-            <span class="text-[11px] font-mono text-slate-400">{{ arena.champion?.model_id || 'baseline_v1_0_0' }}</span>
+            <h3 class="text-sm font-bold text-white">{{ $t('📈 模擬帳戶權益曲線 (Equity Curve)') }}</h3>
+            <span class="text-[11px] font-mono text-slate-400">{{ $t('{count} 個時序點', { count: (overview.equity_curve || []).length }) }}</span>
           </div>
-          <div class="text-xs text-slate-300">{{ $td(arena.champion?.notes) || $t('內建多狀態安全基線策略') }}</div>
-          <div class="grid grid-cols-3 gap-2 text-center">
-            <div class="bg-slate-950/80 rounded-lg p-2 border border-slate-800">
-              <div class="text-[10px] text-slate-400">{{ $t('模擬報酬') }}</div>
-              <div class="text-sm font-bold font-mono text-emerald-300">{{ pf.total_return_pct ?? 0 }}%</div>
-            </div>
-            <div class="bg-slate-950/80 rounded-lg p-2 border border-slate-800">
-              <div class="text-[10px] text-slate-400">{{ $t('OOS 夏普') }}</div>
-              <div class="text-sm font-bold font-mono text-sky-300">{{ arena.champion?.backtest_metrics?.oos_sharpe ?? '--' }}</div>
-            </div>
-            <div class="bg-slate-950/80 rounded-lg p-2 border border-slate-800">
-              <div class="text-[10px] text-slate-400">{{ $t('實測回撤') }}</div>
-              <div class="text-sm font-bold font-mono text-amber-300">-{{ pf.drawdown_pct ?? 0 }}%</div>
-            </div>
+          <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 h-44 flex items-center justify-center">
+            <svg v-if="equityPoints" viewBox="0 0 400 120" class="w-full h-full overflow-visible">
+              <polyline fill="none" stroke="#38bdf8" stroke-width="2.5" :points="equityPoints" />
+            </svg>
+            <div v-else class="text-xs text-slate-500">{{ $t('剛啟動模擬帳本，系統將持續繪製即時淨值曲線...') }}</div>
           </div>
-          <div class="text-[10px] font-mono text-slate-500 truncate">SHA256: {{ arena.champion?.sha256 || '--' }}</div>
         </div>
 
-        <div class="bg-slate-900/90 border border-indigo-500/35 rounded-xl p-4 space-y-2.5">
+        <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3">
           <div class="flex items-center justify-between">
-            <span class="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 text-xs font-bold">{{ $t('🧪 影子挑戰者 Challenger') }}</span>
-            <span class="text-[11px] font-mono text-slate-400">{{ arena.challenger?.model_id || $t('尚無候選模型') }}</span>
+            <h3 class="text-sm font-bold text-white">{{ $t('📦 當前模擬持倉 (全面受硬止損保護)') }}</h3>
+            <span class="text-xs font-mono text-sky-300">{{ $t('{count} 筆持倉', { count: (pf.positions_list || []).length }) }}</span>
           </div>
+          <div v-if="(pf.positions_list || []).length" class="space-y-2 max-h-44 overflow-y-auto">
+            <div v-for="pos in pf.positions_list" :key="pos.inst_id"
+              class="bg-slate-900/90 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-2 text-xs">
+              <div>
+                <div class="font-bold text-white font-mono">{{ pos.inst_id }} <span class="text-slate-400 font-normal">({{ Number(pos.qty).toFixed(5) }})</span></div>
+                <div class="text-[11px] font-mono text-slate-400">
+                  {{ $t('成本 ${entry} · 現價 ${mark}', { entry: formatPrice(pos.avg_entry_px), mark: formatPrice(pos.mark_px) }) }}
+                </div>
+                <div class="text-[10px] font-mono text-rose-300">
+                  {{ $t('🛡️ 強制止損 ${sl} · 🎯 止盈 ${tp}', { sl: formatPrice(pos.stop_loss_px), tp: formatPrice(pos.take_profit_px) }) }}
+                </div>
+              </div>
+              <div class="text-right">
+                <div class="font-bold font-mono" :class="pos.unrealized_pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                  {{ pos.unrealized_pnl >= 0 ? '+' : '' }}{{ formatNum(pos.unrealized_pnl) }}
+                </div>
+                <div class="text-[11px] font-mono" :class="pos.unrealized_pnl_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                  ({{ pos.unrealized_pnl_pct >= 0 ? '+' : '' }}{{ pos.unrealized_pnl_pct }}%)
+                </div>
+              </div>
+            </div>
+          </div>
+          <div v-else class="py-12 text-center text-xs text-slate-500">{{ $t('目前 100% 持有 USDT 安全空倉中') }}</div>
+        </div>
+      </div>
 
-          <template v-if="arena.has_challenger">
-            <div class="text-xs text-slate-300">{{ $td(arena.challenger?.notes) }}</div>
+      <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3">
+        <h3 class="text-sm font-bold text-white">{{ $t('📜 最近模擬委託、影子帳本與風控審核明細') }}</h3>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="text-[11px] text-slate-400 border-b border-slate-800">
+              <tr>
+                <th class="py-2 pr-3">{{ $t('時間') }}</th>
+                <th class="py-2 pr-3">{{ $t('角色 / 模式') }}</th>
+                <th class="py-2 pr-3">{{ $t('交易對') }}</th>
+                <th class="py-2 pr-3">{{ $t('方向') }}</th>
+                <th class="py-2 pr-3">{{ $t('成交價') }}</th>
+                <th class="py-2 pr-3">{{ $t('金額 (USDT)') }}</th>
+                <th class="py-2 pr-3">{{ $t('狀態') }}</th>
+                <th class="py-2">{{ $t('風控與策略原因') }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/60 font-mono">
+              <tr v-for="o in (overview.orders || []).slice(0, 15)" :key="o.id" class="hover:bg-slate-900/50">
+                <td class="py-2 pr-3 text-slate-400 whitespace-nowrap">{{ formatTime(o.ts) }}</td>
+                <td class="py-2 pr-3">
+                  <span class="px-1.5 py-0.5 rounded text-[10px]"
+                    :class="o.role === 'champion' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-indigo-500/15 text-indigo-300'">
+                    {{ o.role }} · {{ o.mode }}
+                  </span>
+                </td>
+                <td class="py-2 pr-3 text-white font-semibold">{{ o.inst_id }}</td>
+                <td class="py-2 pr-3 font-bold" :class="o.side === 'buy' ? 'text-emerald-400' : 'text-amber-400'">{{ o.side.toUpperCase() }}</td>
+                <td class="py-2 pr-3 text-slate-200">${{ formatPrice(o.price) }}</td>
+                <td class="py-2 pr-3 text-slate-200">{{ formatNum(o.notional_usdt) }}</td>
+                <td class="py-2 pr-3">
+                  <span class="px-1.5 py-0.5 rounded text-[10px] font-bold"
+                    :class="o.status === 'filled' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'">
+                    {{ o.status === 'filled' ? $t('已成交') : $t('風控拒單') }}
+                  </span>
+                </td>
+                <td class="py-2 text-slate-400 font-sans max-w-md truncate" :title="o.reason">{{ $td(o.reason) }}</td>
+              </tr>
+              <tr v-if="!(overview.orders || []).length">
+                <td colspan="8" class="py-8 text-center text-slate-500 font-sans">{{ $t('尚無模擬委託紀錄，您可點擊上方「🧪 模擬買 $200」立即驗證硬風控防火牆與強制止損流程。') }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </template>
+
+    <!-- ================================================================ -->
+    <!-- TAB 3：🧠 AI 學習與回測                                           -->
+    <!-- ================================================================ -->
+    <template v-else-if="quantTab === 'research'">
+      <div class="rm-card p-4 flex flex-wrap items-center justify-between gap-4">
+        <div class="grid grid-cols-3 sm:grid-cols-6 gap-3 flex-1">
+          <div class="rm-inset px-3 py-2">
+            <div class="text-[10px] rm-text-muted">Sharpe Ratio</div>
+            <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.sharpe_ratio ?? '0.00' }}</div>
+          </div>
+          <div class="rm-inset px-3 py-2">
+            <div class="text-[10px] rm-text-muted">Sortino Ratio</div>
+            <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.sortino_ratio ?? '0.00' }}</div>
+          </div>
+          <div class="rm-inset px-3 py-2">
+            <div class="text-[10px] rm-text-muted">Profit Factor</div>
+            <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.profit_factor ?? '0.00' }}</div>
+          </div>
+          <div class="rm-inset px-3 py-2">
+            <div class="text-[10px] rm-text-muted">Calmar Ratio</div>
+            <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.calmar_ratio ?? '0.00' }}</div>
+          </div>
+          <div class="rm-inset px-3 py-2">
+            <div class="text-[10px] rm-text-muted">{{ $t('最大連虧筆數') }}</div>
+            <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ $t('{count} 筆', { count: instMetrics.max_consecutive_losses ?? 0 }) }}</div>
+          </div>
+          <div class="rm-inset px-3 py-2">
+            <div class="text-[10px] rm-text-muted">{{ $t('累積手續費') }}</div>
+            <div class="text-sm font-semibold font-mono tabular-nums rm-text mt-0.5">{{ instMetrics.total_fees_usdt ?? 0 }} U</div>
+          </div>
+        </div>
+        <a :href="exportCsvUrl" class="px-3.5 py-2 rounded-lg text-xs font-medium rm-btn-ghost shrink-0 transition">
+          {{ $t('匯出 CSV 對帳單 ↓') }}
+        </a>
+      </div>
+
+      <div class="bg-rack-panel border border-indigo-500/30 rounded-2xl p-4 sm:p-5 space-y-4">
+        <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <h3 class="text-sm sm:text-base font-bold text-indigo-200">{{ $t('🧠 自我學習模型擂台 (Champion vs. Challenger 影子考場)') }}</h3>
+            <p class="text-xs text-slate-400">
+              {{ $t('Jetson AGX Xavier 執行 Purged Walk-Forward + GBDT 學習；新模型僅跑虛擬影子帳本，考核達標後由您一鍵確認晉升，杜絕 AI 學歪傷及本金。') }}
+            </p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button @click="triggerTraining" :disabled="training.running || busy"
+              class="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-bold transition shadow">
+              {{ training.running ? $t('⏳ Xavier 訓練學習中...') : $t('🚀 在 Jetson Xavier 啟動自我學習') }}
+            </button>
+            <button @click="rollbackModel" :disabled="busy"
+              class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition">
+              {{ $t('⏪ 一鍵回滾上版模型') }}
+            </button>
+          </div>
+        </div>
+
+        <div v-if="training.status !== 'idle'" class="p-3 rounded-xl border text-xs space-y-1"
+          :class="training.status === 'failed' ? 'bg-rose-950/50 border-rose-500/40 text-rose-200' : (training.running ? 'bg-indigo-950/50 border-indigo-500/40 text-indigo-200' : 'bg-emerald-950/40 border-emerald-500/30 text-emerald-200')">
+          <div class="font-semibold flex items-center justify-between">
+            <span>{{ $td(training.message) }}</span>
+            <span class="font-mono text-[11px] opacity-80">{{ $t('節點: {id}', { id: training.node_id }) }}</span>
+          </div>
+          <pre v-if="training.logs" class="text-[10px] font-mono text-slate-300 bg-slate-950/70 p-2 rounded-lg overflow-x-auto max-h-28">{{ training.logs }}</pre>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div class="bg-slate-900/90 border border-emerald-500/35 rounded-xl p-4 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-bold">{{ $t('🏆 現役 Champion') }}</span>
+              <span class="text-[11px] font-mono text-slate-400">{{ arena.champion?.model_id || 'baseline_v1_0_0' }}</span>
+            </div>
+            <div class="text-xs text-slate-300">{{ $td(arena.champion?.notes) || $t('內建多狀態安全基線策略') }}</div>
             <div class="grid grid-cols-3 gap-2 text-center">
               <div class="bg-slate-950/80 rounded-lg p-2 border border-slate-800">
-                <div class="text-[10px] text-slate-400">{{ $t('影子報酬') }}</div>
-                <div class="text-sm font-bold font-mono text-indigo-300">{{ arena.challenger_shadow?.total_return_pct ?? 0 }}%</div>
+                <div class="text-[10px] text-slate-400">{{ $t('模擬報酬') }}</div>
+                <div class="text-sm font-bold font-mono text-emerald-300">{{ pf.total_return_pct ?? 0 }}%</div>
               </div>
               <div class="bg-slate-950/80 rounded-lg p-2 border border-slate-800">
                 <div class="text-[10px] text-slate-400">{{ $t('OOS 夏普') }}</div>
-                <div class="text-sm font-bold font-mono text-sky-300">{{ arena.challenger?.backtest_metrics?.oos_sharpe ?? '--' }}</div>
+                <div class="text-sm font-bold font-mono text-sky-300">{{ arena.champion?.backtest_metrics?.oos_sharpe ?? '--' }}</div>
               </div>
               <div class="bg-slate-950/80 rounded-lg p-2 border border-slate-800">
-                <div class="text-[10px] text-slate-400">{{ $t('OOS 回撤') }}</div>
-                <div class="text-sm font-bold font-mono text-amber-300">-{{ arena.challenger?.backtest_metrics?.oos_max_dd_pct ?? 0 }}%</div>
+                <div class="text-[10px] text-slate-400">{{ $t('實測回撤') }}</div>
+                <div class="text-sm font-bold font-mono text-amber-300">-{{ pf.drawdown_pct ?? 0 }}%</div>
               </div>
             </div>
-            <div class="flex items-center justify-between gap-2 pt-1">
-              <span class="text-[11px] text-slate-400">{{ $td(arena.promotion_note) }}</span>
-              <button @click="promoteChallenger(!arena.promotion_ready)" :disabled="busy"
-                class="shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold transition"
-                :class="arena.promotion_ready ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-slate-800 hover:bg-indigo-600 text-slate-200'">
-                {{ arena.promotion_ready ? $t('✅ 達標！確認晉升') : $t('手動強制晉升') }}
-              </button>
+            <div class="text-[10px] font-mono text-slate-500 truncate">SHA256: {{ arena.champion?.sha256 || '--' }}</div>
+          </div>
+
+          <div class="bg-slate-900/90 border border-indigo-500/35 rounded-xl p-4 space-y-2.5">
+            <div class="flex items-center justify-between">
+              <span class="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40 text-xs font-bold">{{ $t('🧪 影子挑戰者 Challenger') }}</span>
+              <span class="text-[11px] font-mono text-slate-400">{{ arena.challenger?.model_id || $t('尚無候選模型') }}</span>
             </div>
-          </template>
-          <div v-else class="py-5 text-center text-xs text-slate-400">
-            {{ $t('尚未有挑戰者進入影子考場。點擊右上方「🚀 在 Jetson Xavier 啟動自我學習」即可自動抓取 OKX 歷史 K 線並訓練新模型。') }}
+
+            <template v-if="arena.has_challenger">
+              <div class="text-xs text-slate-300">{{ $td(arena.challenger?.notes) }}</div>
+              <div class="grid grid-cols-3 gap-2 text-center">
+                <div class="bg-slate-950/80 rounded-lg p-2 border border-slate-800">
+                  <div class="text-[10px] text-slate-400">{{ $t('影子報酬') }}</div>
+                  <div class="text-sm font-bold font-mono text-indigo-300">{{ arena.challenger_shadow?.total_return_pct ?? 0 }}%</div>
+                </div>
+                <div class="bg-slate-950/80 rounded-lg p-2 border border-slate-800">
+                  <div class="text-[10px] text-slate-400">{{ $t('OOS 夏普') }}</div>
+                  <div class="text-sm font-bold font-mono text-sky-300">{{ arena.challenger?.backtest_metrics?.oos_sharpe ?? '--' }}</div>
+                </div>
+                <div class="bg-slate-950/80 rounded-lg p-2 border border-slate-800">
+                  <div class="text-[10px] text-slate-400">{{ $t('OOS 回撤') }}</div>
+                  <div class="text-sm font-bold font-mono text-amber-300">-{{ arena.challenger?.backtest_metrics?.oos_max_dd_pct ?? 0 }}%</div>
+                </div>
+              </div>
+              <div class="flex items-center justify-between gap-2 pt-1">
+                <span class="text-[11px] text-slate-400">{{ $td(arena.promotion_note) }}</span>
+                <button @click="promoteChallenger(!arena.promotion_ready)" :disabled="busy"
+                  class="shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold transition"
+                  :class="arena.promotion_ready ? 'bg-emerald-600 hover:bg-emerald-500 text-white' : 'bg-slate-800 hover:bg-indigo-600 text-slate-200'">
+                  {{ arena.promotion_ready ? $t('✅ 達標！確認晉升') : $t('手動強制晉升') }}
+                </button>
+              </div>
+            </template>
+            <div v-else class="py-5 text-center text-xs text-slate-400">
+              {{ $t('尚未有挑戰者進入影子考場。點擊右上方「🚀 在 Jetson Xavier 啟動自我學習」即可自動抓取 OKX 歷史 K 線並訓練新模型。') }}
+            </div>
           </div>
         </div>
       </div>
-    </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
       <div class="bg-rack-panel border border-sky-500/30 rounded-2xl p-4 sm:p-5 space-y-3.5">
         <div class="flex items-center justify-between gap-2">
           <div>
@@ -412,240 +591,102 @@
         </div>
       </div>
 
-      <div class="bg-rack-panel border border-amber-500/30 rounded-2xl p-4 sm:p-5 space-y-3.5">
-        <div class="flex items-center justify-between gap-2 flex-wrap">
-          <div>
-            <h3 class="text-sm font-bold text-amber-200">{{ $t('🦞 OpenClaw / Ollama 每日量化覆盤日報') }}</h3>
-            <p class="text-[11px] text-slate-400">{{ $t('嚴格唯讀權限 (零下單權) · 每日定時總結淨值、止損距離與影子模型表現') }}</p>
+      <QuantBacktestCard @toast="(m, tp) => emit('toast', m, tp)" />
+    </template>
+
+    <!-- ================================================================ -->
+    <!-- TAB 4：⚙️ API、風控與安全鎖                                        -->
+    <!-- ================================================================ -->
+    <template v-else-if="quantTab === 'settings'">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3.5">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold text-white">{{ $t('🔐 OKX 模擬盤 API 加密設定 & 硬風控紅線') }}</h3>
+            <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">{{ $t('AES-GCM 密文儲存') }}</span>
           </div>
-          <label class="inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer">
-            <input type="checkbox" v-model="schedForm.daily_digest_enabled" class="accent-amber-400 w-4 h-4" />
-            <span :class="schedForm.daily_digest_enabled ? 'text-emerald-300' : 'text-slate-400'">
-              {{ schedForm.daily_digest_enabled ? $t('每日自動') : $t('僅手動') }}
-            </span>
-          </label>
-        </div>
 
-        <div class="flex flex-wrap items-center gap-2 text-xs">
-          <input v-model="schedForm.daily_digest_time" type="time"
-            class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1.5 text-slate-200 outline-none font-mono" />
-          <LocalModelSelect v-model="schedForm.digest_model" />
-          <button @click="generateDigestNow" :disabled="digestBusy || busy"
-            class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 font-bold transition">
-            {{ digestBusy ? $t('⏳ AI 撰寫覆盤中...') : $t('📝 立即生成覆盤日報') }}
-          </button>
-          <button @click="openClawInWorkspace"
-            class="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-amber-200 font-semibold transition">
-            {{ $t('🦞 在工作台開啟 OpenClaw') }}
-          </button>
-        </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+            <label class="space-y-1">
+              <span class="text-slate-400">{{ $t('執行環境隔離模式') }}</span>
+              <select v-model="form.execution_mode" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none">
+                <option value="paper">{{ $t('🧪 本地即時紙上模擬 (免 API Key)') }}</option>
+                <option value="okx_demo">{{ $t('🧪 OKX 官方模擬盤 (x-simulated-trading: 1)') }}</option>
+                <option value="live" :disabled="!overview.live_unlock?.eligible">
+                  {{ overview.live_unlock?.eligible ? $t('🔓 OKX 實盤模式 (5 道門檻已解鎖 · 僅現貨 1x)') : $t('🔒 實盤模式 (未達 5 道安全門檻，物理鎖定)') }}
+                </option>
+              </select>
+            </label>
+            <label class="space-y-1">
+              <span class="text-slate-400">{{ $t('單筆最高下單上限 (% 淨值，天花板 15%)') }}</span>
+              <input v-model.number="form.max_single_pct" type="number" step="0.5" min="1" max="15"
+                class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none font-mono" />
+            </label>
+            <label class="space-y-1">
+              <span class="text-slate-400">{{ $t('日內虧損自動熔斷線 (%，天花板 5%)') }}</span>
+              <input v-model.number="form.max_daily_loss_pct" type="number" step="0.5" min="0.5" max="5"
+                class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none font-mono" />
+            </label>
+            <label class="space-y-1">
+              <span class="text-slate-400">{{ $t('最大回撤鎖死紅線 (%，天花板 15%)') }}</span>
+              <input v-model.number="form.max_dd_pct" type="number" step="0.5" min="2" max="15"
+                class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none font-mono" />
+            </label>
+          </div>
 
-        <div v-if="activeDigest" class="bg-slate-950/85 border border-slate-800 rounded-xl p-3 space-y-2">
-          <div class="flex items-center justify-between gap-2 text-[11px]">
-            <span class="font-bold text-amber-300 truncate">{{ activeDigest.title }}</span>
-            <div class="flex items-center gap-1.5 shrink-0">
-              <span class="px-1.5 py-0.5 rounded bg-slate-800 text-sky-300 font-mono text-[10px]">
-                {{ activeDigest.engine === 'openclaw_ollama' ? 'AI ' + activeDigest.model_name : $t('休眠保底引擎') }}
-              </span>
-              <button @click="copyDigestForOpenClaw" class="px-2 py-0.5 rounded bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-200 text-[10px]">
-                {{ $t('📋 複製去問 OpenClaw') }}
+          <div class="pt-2 border-t border-slate-800 space-y-2 text-xs">
+            <div class="text-slate-300 font-semibold">{{ $t('OKX 模擬盤 API 憑證（請在 OKX 模擬盤頁面建立，嚴禁開啟提幣權限）') }}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input v-model="form.api_key" type="password" placeholder="OKX API Key" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none" />
+              <input v-model="form.secret_key" type="password" placeholder="Secret Key" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none" />
+              <input v-model="form.passphrase" type="password" placeholder="Passphrase" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none" />
+            </div>
+            <div class="flex flex-wrap items-center gap-2 pt-1">
+              <button @click="saveSettings" :disabled="busy" class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold transition">
+                {{ $t('💾 加密儲存設定') }}
+              </button>
+              <button @click="testOkxDemo" :disabled="busy" class="px-3.5 py-2 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 text-white font-semibold transition">
+                {{ $t('🛡️ 測試模擬盤連線與權限安檢') }}
+              </button>
+              <button @click="resetPaper" :disabled="busy" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
+                {{ $t('🔄 重置 $10,000 模擬本金') }}
               </button>
             </div>
           </div>
-          <pre class="text-xs text-slate-200 whitespace-pre-wrap font-sans leading-relaxed max-h-44 overflow-y-auto pr-1">{{ activeDigest.summary_md }}</pre>
-          <div v-if="(overview.digests || []).length > 1" class="flex items-center gap-1.5 pt-1 border-t border-slate-800/80 overflow-x-auto">
-            <span class="text-[10px] text-slate-500 shrink-0">{{ $t('歷史日報:') }}</span>
-            <button v-for="(d, idx) in (overview.digests || []).slice(0, 5)" :key="d.id" @click="selectedDigestIdx = idx"
-              class="px-2 py-0.5 rounded text-[10px] font-mono shrink-0"
-              :class="selectedDigestIdx === idx ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40' : 'bg-slate-900 text-slate-400'">
-              {{ d.date_str }}
-            </button>
-          </div>
-        </div>
-        <div v-else class="py-7 text-center text-xs text-slate-500 bg-slate-950/60 border border-slate-800/80 rounded-xl">
-          {{ $t('尚無覆盤日報紀錄，點擊「📝 立即生成覆盤日報」即可由機櫃 AI 為您撰寫今日績效與風控覆盤！') }}
-        </div>
-      </div>
-    </div>
-
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3">
-        <div class="flex items-center justify-between">
-          <h3 class="text-sm font-bold text-white">{{ $t('📈 模擬帳戶權益曲線 (Equity Curve)') }}</h3>
-          <span class="text-[11px] font-mono text-slate-400">{{ $t('{count} 個時序點', { count: (overview.equity_curve || []).length }) }}</span>
-        </div>
-        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-3 h-44 flex items-center justify-center">
-          <svg v-if="equityPoints" viewBox="0 0 400 120" class="w-full h-full overflow-visible">
-            <polyline fill="none" stroke="#38bdf8" stroke-width="2.5" :points="equityPoints" />
-          </svg>
-          <div v-else class="text-xs text-slate-500">{{ $t('剛啟動模擬帳本，系統將持續繪製即時淨值曲線...') }}</div>
-        </div>
-      </div>
-
-      <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3">
-        <div class="flex items-center justify-between">
-          <h3 class="text-sm font-bold text-white">{{ $t('📦 當前模擬持倉 (全面受硬止損保護)') }}</h3>
-          <span class="text-xs font-mono text-sky-300">{{ $t('{count} 筆持倉', { count: (pf.positions_list || []).length }) }}</span>
-        </div>
-        <div v-if="(pf.positions_list || []).length" class="space-y-2 max-h-44 overflow-y-auto">
-          <div v-for="pos in pf.positions_list" :key="pos.inst_id"
-            class="bg-slate-900/90 border border-slate-800 rounded-xl p-3 flex items-center justify-between gap-2 text-xs">
-            <div>
-              <div class="font-bold text-white font-mono">{{ pos.inst_id }} <span class="text-slate-400 font-normal">({{ Number(pos.qty).toFixed(5) }})</span></div>
-              <div class="text-[11px] font-mono text-slate-400">
-                {{ $t('成本 ${entry} · 現價 ${mark}', { entry: formatPrice(pos.avg_entry_px), mark: formatPrice(pos.mark_px) }) }}
-              </div>
-              <div class="text-[10px] font-mono text-rose-300">
-                {{ $t('🛡️ 強制止損 ${sl} · 🎯 止盈 ${tp}', { sl: formatPrice(pos.stop_loss_px), tp: formatPrice(pos.take_profit_px) }) }}
-              </div>
-            </div>
-            <div class="text-right">
-              <div class="font-bold font-mono" :class="pos.unrealized_pnl >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-                {{ pos.unrealized_pnl >= 0 ? '+' : '' }}{{ formatNum(pos.unrealized_pnl) }}
-              </div>
-              <div class="text-[11px] font-mono" :class="pos.unrealized_pnl_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'">
-                ({{ pos.unrealized_pnl_pct >= 0 ? '+' : '' }}{{ pos.unrealized_pnl_pct }}%)
-              </div>
-            </div>
-          </div>
-        </div>
-        <div v-else class="py-12 text-center text-xs text-slate-500">{{ $t('目前 100% 持有 USDT 安全空倉中') }}</div>
-      </div>
-    </div>
-
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3.5">
-        <div class="flex items-center justify-between">
-          <h3 class="text-sm font-bold text-white">{{ $t('🔐 OKX 模擬盤 API 加密設定 & 硬風控紅線') }}</h3>
-          <span class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">{{ $t('AES-GCM 密文儲存') }}</span>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
-          <label class="space-y-1">
-            <span class="text-slate-400">{{ $t('執行環境隔離模式') }}</span>
-            <select v-model="form.execution_mode" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none">
-              <option value="paper">{{ $t('🧪 本地即時紙上模擬 (免 API Key)') }}</option>
-              <option value="okx_demo">{{ $t('🧪 OKX 官方模擬盤 (x-simulated-trading: 1)') }}</option>
-              <option value="live" :disabled="!overview.live_unlock?.eligible">
-                {{ overview.live_unlock?.eligible ? $t('🔓 OKX 實盤模式 (5 道門檻已解鎖 · 僅現貨 1x)') : $t('🔒 實盤模式 (未達 5 道安全門檻，物理鎖定)') }}
-              </option>
-            </select>
-          </label>
-          <label class="space-y-1">
-            <span class="text-slate-400">{{ $t('單筆最高下單上限 (% 淨值，天花板 15%)') }}</span>
-            <input v-model.number="form.max_single_pct" type="number" step="0.5" min="1" max="15"
-              class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none font-mono" />
-          </label>
-          <label class="space-y-1">
-            <span class="text-slate-400">{{ $t('日內虧損自動熔斷線 (%，天花板 5%)') }}</span>
-            <input v-model.number="form.max_daily_loss_pct" type="number" step="0.5" min="0.5" max="5"
-              class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none font-mono" />
-          </label>
-          <label class="space-y-1">
-            <span class="text-slate-400">{{ $t('最大回撤鎖死紅線 (%，天花板 15%)') }}</span>
-            <input v-model.number="form.max_dd_pct" type="number" step="0.5" min="2" max="15"
-              class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none font-mono" />
-          </label>
-        </div>
-
-        <div class="pt-2 border-t border-slate-800 space-y-2 text-xs">
-          <div class="text-slate-300 font-semibold">{{ $t('OKX 模擬盤 API 憑證（請在 OKX 模擬盤頁面建立，嚴禁開啟提幣權限）') }}</div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <input v-model="form.api_key" type="password" placeholder="OKX Demo API Key" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none" />
-            <input v-model="form.secret_key" type="password" placeholder="Secret Key" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none" />
-            <input v-model="form.passphrase" type="password" placeholder="Passphrase" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none" />
-          </div>
-          <div class="flex flex-wrap items-center gap-2 pt-1">
-            <button @click="saveSettings" :disabled="busy" class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold transition">
-              {{ $t('💾 加密儲存設定') }}
-            </button>
-            <button @click="testOkxDemo" :disabled="busy" class="px-3.5 py-2 rounded-lg bg-emerald-700/80 hover:bg-emerald-600 text-white font-semibold transition">
-              {{ $t('🛡️ 測試模擬盤連線與權限安檢') }}
-            </button>
-            <button @click="resetPaper" :disabled="busy" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
-              {{ $t('🔄 重置 $10,000 模擬本金') }}
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3.5">
-        <div class="flex items-center justify-between">
-          <h3 class="text-sm font-bold text-white">{{ $t('🔒 實盤解鎖 5 道物理安全門檻') }}</h3>
-          <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-300">
-            {{ overview.live_unlock?.eligible ? $t('全數達標') : $t('物理鎖定保護中') }}
-          </span>
-        </div>
-        <div class="space-y-1.5">
-          <div v-for="chk in (overview.live_unlock?.checks || [])" :key="chk.id"
-            class="flex items-center justify-between text-xs px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800">
-            <span class="text-slate-300">{{ $td(chk.label) }}</span>
-            <span class="font-bold font-mono" :class="chk.passed ? 'text-emerald-400' : 'text-slate-500'">
-              {{ chk.passed ? $t('✓ 通過') : $t('🔒 未達標') }}
+        <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3.5">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold text-white">{{ $t('🔒 實盤解鎖 5 道物理安全門檻') }}</h3>
+            <span class="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-amber-300">
+              {{ overview.live_unlock?.eligible ? $t('全數達標') : $t('物理鎖定保護中') }}
             </span>
           </div>
-        </div>
-
-        <div class="pt-2 border-t border-slate-800 space-y-1.5">
-          <div class="text-xs font-semibold text-slate-300">{{ $t('🛡️ 風控防火牆最近審計紀錄') }}</div>
-          <div class="space-y-1 max-h-32 overflow-y-auto text-[11px]">
-            <div v-for="ev in (overview.risk_events || []).slice(0, 8)" :key="ev.id"
-              class="px-2.5 py-1.5 rounded bg-slate-950/70 border border-slate-800/80 flex items-start justify-between gap-2">
-              <span :class="ev.severity === 'critical' ? 'text-rose-300' : (ev.severity === 'warning' ? 'text-amber-300' : 'text-sky-300')">
-                {{ $td(ev.detail) }}
+          <div class="space-y-1.5">
+            <div v-for="chk in (overview.live_unlock?.checks || [])" :key="chk.id"
+              class="flex items-center justify-between text-xs px-3 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800">
+              <span class="text-slate-300">{{ $td(chk.label) }}</span>
+              <span class="font-bold font-mono" :class="chk.passed ? 'text-emerald-400' : 'text-slate-500'">
+                {{ chk.passed ? $t('✓ 通過') : $t('🔒 未達標') }}
               </span>
-              <span class="font-mono text-[10px] text-slate-500 shrink-0">{{ formatTime(ev.ts) }}</span>
             </div>
-            <div v-if="!(overview.risk_events || []).length" class="text-slate-500 text-center py-3">{{ $t('尚無異常風控攔截事件') }}</div>
+          </div>
+
+          <div class="pt-2 border-t border-slate-800 space-y-1.5">
+            <div class="text-xs font-semibold text-slate-300">{{ $t('🛡️ 風控防火牆最近審計紀錄') }}</div>
+            <div class="space-y-1 max-h-40 overflow-y-auto text-[11px]">
+              <div v-for="ev in (overview.risk_events || []).slice(0, 12)" :key="ev.id"
+                class="px-2.5 py-1.5 rounded bg-slate-950/70 border border-slate-800/80 flex items-start justify-between gap-2">
+                <span :class="ev.severity === 'critical' ? 'text-rose-300' : (ev.severity === 'warning' ? 'text-amber-300' : 'text-sky-300')">
+                  {{ $td(ev.detail) }}
+                </span>
+                <span class="font-mono text-[10px] text-slate-500 shrink-0">{{ formatTime(ev.ts) }}</span>
+              </div>
+              <div v-if="!(overview.risk_events || []).length" class="text-slate-500 text-center py-3">{{ $t('尚無異常風控攔截事件') }}</div>
+            </div>
           </div>
         </div>
       </div>
-    </div>
-
-    <div class="bg-rack-panel border border-rack-border rounded-2xl p-4 sm:p-5 space-y-3">
-      <h3 class="text-sm font-bold text-white">{{ $t('📜 最近模擬委託、影子帳本與風控審核明細') }}</h3>
-      <div class="overflow-x-auto">
-        <table class="w-full text-left text-xs">
-          <thead class="text-[11px] text-slate-400 border-b border-slate-800">
-            <tr>
-              <th class="py-2 pr-3">{{ $t('時間') }}</th>
-              <th class="py-2 pr-3">{{ $t('角色 / 模式') }}</th>
-              <th class="py-2 pr-3">{{ $t('交易對') }}</th>
-              <th class="py-2 pr-3">{{ $t('方向') }}</th>
-              <th class="py-2 pr-3">{{ $t('成交價') }}</th>
-              <th class="py-2 pr-3">{{ $t('金額 (USDT)') }}</th>
-              <th class="py-2 pr-3">{{ $t('狀態') }}</th>
-              <th class="py-2">{{ $t('風控與策略原因') }}</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-slate-800/60 font-mono">
-            <tr v-for="o in (overview.orders || []).slice(0, 15)" :key="o.id" class="hover:bg-slate-900/50">
-              <td class="py-2 pr-3 text-slate-400 whitespace-nowrap">{{ formatTime(o.ts) }}</td>
-              <td class="py-2 pr-3">
-                <span class="px-1.5 py-0.5 rounded text-[10px]"
-                  :class="o.role === 'champion' ? 'bg-emerald-500/15 text-emerald-300' : 'bg-indigo-500/15 text-indigo-300'">
-                  {{ o.role }} · {{ o.mode }}
-                </span>
-              </td>
-              <td class="py-2 pr-3 text-white font-semibold">{{ o.inst_id }}</td>
-              <td class="py-2 pr-3 font-bold" :class="o.side === 'buy' ? 'text-emerald-400' : 'text-amber-400'">{{ o.side.toUpperCase() }}</td>
-              <td class="py-2 pr-3 text-slate-200">${{ formatPrice(o.price) }}</td>
-              <td class="py-2 pr-3 text-slate-200">{{ formatNum(o.notional_usdt) }}</td>
-              <td class="py-2 pr-3">
-                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold"
-                  :class="o.status === 'filled' ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'">
-                  {{ o.status === 'filled' ? $t('已成交') : $t('風控拒單') }}
-                </span>
-              </td>
-              <td class="py-2 text-slate-400 font-sans max-w-md truncate" :title="o.reason">{{ $td(o.reason) }}</td>
-            </tr>
-            <tr v-if="!(overview.orders || []).length">
-              <td colspan="8" class="py-8 text-center text-slate-500 font-sans">{{ $t('尚無模擬委託紀錄，您可點擊上方「🧪 模擬買 $200」立即驗證硬風控防火牆與強制止損流程。') }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+    </template>
 
     <div class="rm-inset px-4 py-3 text-[11px] rm-text-muted leading-relaxed">
       <strong class="rm-text-secondary">{{ $t('金融與模擬交易風險聲明：') }}</strong>
@@ -668,6 +709,17 @@ const overview = ref({})
 const busy = ref(false)
 const digestBusy = ref(false)
 const selectedDigestIdx = ref(0)
+const quantTab = ref(localStorage.getItem('rm_quant_tab') || 'account')
+function setQuantTab(id) {
+  quantTab.value = id
+  try { localStorage.setItem('rm_quant_tab', id) } catch {}
+}
+const quantTabs = computed(() => [
+  { id: 'account', label: '🏦 帳戶與今日復盤', badge: overview.value?.okx_account ? `$${formatNum(overview.value.okx_account.total_eq_usd)}` : '' },
+  { id: 'trading', label: '📈 行情、持倉與紀錄', badge: (pf.value?.positions_list?.length || 0) ? String(pf.value.positions_list.length) : '' },
+  { id: 'research', label: '🧠 AI 學習與回測', badge: '' },
+  { id: 'settings', label: '⚙️ API、風控與安全鎖', badge: overview.value?.live_unlock?.eligible ? '5/5' : '' },
+])
 let pollTimer = null
 
 const form = reactive({
