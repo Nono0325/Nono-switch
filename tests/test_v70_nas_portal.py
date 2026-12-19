@@ -119,6 +119,7 @@ def test_v70_nas_portal_security_and_acl():
         print("  [PASS] 共享資料夾唯讀 (RO) ACL 精準攔截寫入通過")
 
         # 10. 個人 Home 分塊上傳 + 路徑穿越攔截 + 資源回收桶還原 + 分享連結密碼保護
+        os.environ["RACKMASTER_NAS_ALLOW_LOCAL_HOME"] = "1"
         up = nas_c.post("/nas-api/fs/upload", headers=nhdr, params={"share_id": "__home__", "path": "hello.txt", "offset": 0, "truncate": "true"}, content=b"Hello Rack NAS v7!")
         assert up.status_code == 200
         # 路徑穿越拒絕

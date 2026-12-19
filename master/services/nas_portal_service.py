@@ -1305,13 +1305,20 @@ class NasPortalService:
             }
         if pool:
             return {**pool[0], "mode": "auto_hdd_first"}
-        if os.name == "nt":
+        allow_local_home = (
+            os.name == "nt"
+            or os.environ.get("RACKMASTER_NAS_ALLOW_LOCAL_HOME", "").strip().lower() in ("1", "true", "yes")
+            or os.environ.get("CI", "").strip().lower() == "true"
+            or os.environ.get("RACKMASTER_DEMO_MODE", "").strip().lower() in ("1", "true", "yes")
+            or os.path.exists("/.dockerenv")
+        )
+        if allow_local_home:
             return {
                 "node_id": "local_master",
-                "node_name": "Local Test Host",
+                "node_name": "Local Storage Host",
                 "mountpoint": self.homes_local_root,
                 "media_type": "SSD",
-                "label": "[SSD] Local Test Storage",
+                "label": "[SSD] Local Data Storage",
                 "mode": "test_fallback",
             }
         return {

@@ -68,21 +68,62 @@ async def main():
     # ------------------------------------------------------------------
     mig_dir = tempfile.mkdtemp(prefix="rm_migrate_")
     try:
-        legacy_yaml = os.path.join(BASE_DIR, "master", "config.yaml")
+        legacy_yaml = os.path.join(mig_dir, "legacy_config.yaml")
+        with open(legacy_yaml, "w", encoding="utf-8") as f:
+            f.write(
+                "rack_name: Legacy Test Rack\n"
+                "master:\n"
+                "  id: master_pi\n"
+                "  ip: 192.0.2.10\n"
+                "  ssh_user: testadmin\n"
+                "  ssh_pass: LegacySecretPass99!\n"
+                "router:\n"
+                "  enabled: true\n"
+                "  ip: 192.0.2.1\n"
+                "  username: testadmin\n"
+                "  password: RouterSecretPass88!\n"
+                "switch:\n"
+                "  enabled: true\n"
+                "  ip: 192.0.2.2\n"
+                "  username: swadmin\n"
+                "  password: SwitchSecretPass77!\n"
+                "homeassistant:\n"
+                "  enabled: true\n"
+                "  url: http://192.0.2.50:8123\n"
+                "  access_token: FakeLongLivedHATokenXYZ123456\n"
+                "devices:\n"
+                "  - id: jetson_agx\n"
+                "    name: Jetson AGX Xavier\n"
+                "    type: jetson\n"
+                "    ip: 192.0.2.20\n"
+                "    ssh_user: dev\n"
+                "    ssh_pass: DeviceSecretPass66!\n"
+                "  - id: jetson_nano\n"
+                "    name: NVIDIA Jetson Nano\n"
+                "    type: jetson\n"
+                "    ip: 192.0.2.21\n"
+                "    ssh_user: dev\n"
+                "    ssh_pass: NanoSecretPass55!\n"
+            )
         mig_listener = RackListener(config_path=legacy_yaml, data_dir=mig_dir)
         mig_app = create_app(mig_listener)
 
         db_file = os.path.join(mig_dir, "rackmaster.db")
         raw_bytes = open(db_file, "rb").read()
-        no_plaintext_pw = (b"ingrenn" not in raw_bytes) and (b"mAzrOQUpHnsdnyXLThDRiEoRa8h9J5pfrnhjzjxF6W0" not in raw_bytes)
+        no_plaintext_pw = (
+            b"LegacySecretPass99!" not in raw_bytes
+            and b"SwitchSecretPass77!" not in raw_bytes
+            and b"FakeLongLivedHATokenXYZ123456" not in raw_bytes
+            and b"DeviceSecretPass66!" not in raw_bytes
+        )
         check("SQLite 資料庫二進位零明文密碼驗證", no_plaintext_pw, f"DB 大小 {len(raw_bytes)} bytes，敏感密碼與 Token 全數為 AES 密文")
 
         with TestClient(mig_app) as c:
-            login_bad = c.post("/api/auth/login", json={"username": "Nono", "password": "wrong"})
-            login_ok = c.post("/api/auth/login", json={"username": "Nono", "password": "50915133"})
+            login_bad = c.post("/api/auth/login", json={"username": "testadmin", "password": "wrong"})
+            login_ok = c.post("/api/auth/login", json={"username": "testadmin", "password": "LegacySecretPass99!"})
             check("現有機櫃管理員遷移登入驗證",
                   login_bad.status_code == 401 and login_ok.status_code == 200,
-                  f"使用者 Nono 登入成功，預設版本: {login_ok.json()['license']['edition_label']}")
+                  f"使用者 testadmin 登入成功，預設版本: {login_ok.json()['license']['edition_label']}")
 
             # ------------------------------------------------------------------
             # 3. 節點安全配對佇列 (Pending Approval) 與偽造廣播防護

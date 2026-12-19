@@ -39,7 +39,7 @@ def test_v50_full_suite():
     assert len(lcd_pins) == len(ALL_LCD_PINS) and len(touch_pins) == len(ALL_TOUCH_PINS)
     tft_pins = lcd_pins | touch_pins
     assert relay_pins.isdisjoint(tft_pins), f"TFT 腳位與繼電器衝突: {relay_pins & tft_pins}"
-    for rel in ("scripts/setup-lan-https.sh", "scripts/setup_v42_ai_copilot.py", "scripts/restore-master.sh", "scripts/install-tft-service.sh", ".github/workflows/ci.yml"):
+    for rel in ("scripts/setup-lan-https.sh", "scripts/restore-master.sh", "scripts/install-tft-service.sh", ".github/workflows/ci.yml", ".github/workflows/release.yml"):
         assert os.path.isfile(os.path.join(REPO_ROOT, rel)), f"缺少關鍵檔案: {rel}"
     print("  [PASS] 2.8\" ILI9341 (SPI0) + XPT2046 (SPI1) 12 支全獨立零共用腳位檢查通過")
 
