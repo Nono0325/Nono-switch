@@ -80,7 +80,9 @@ class QuantTradingEngine:
         self.signal_cache: Dict[str, Dict[str, Any]] = {}
         self.last_tick_ts: float = 0.0
         self.last_error: str = ""
-        self.last_api_audit: Optional[Dict[str, Any]] = None
+        self.last_api_audit: Optional[Dict[str, Any]] = (
+            self.public_cfg.get("last_api_audit") if isinstance(self.public_cfg.get("last_api_audit"), dict) else None
+        )
 
         # Xavier 自我學習工作狀態
         self.training_status: Dict[str, Any] = {
@@ -944,23 +946,34 @@ class QuantTradingEngine:
             if isinstance(payload.get("risk_config"), dict):
                 self.firewall.update_config(payload["risk_config"])
 
-            # 加密保存 OKX API 憑證 (前端傳入 ******** 時保留舊密文)
+            # 加密保存 OKX API 憑證 (前端傳入 ******** 時保留舊密文；更換憑證時重置安檢結果要求重新驗證)
+            creds_changed = False
             for sec_key in ("api_key", "secret_key", "passphrase"):
                 if sec_key in payload and payload[sec_key] is not None and payload[sec_key] != "********":
-                    self.secrets_cfg[sec_key] = str(payload[sec_key]).strip()
+                    new_val = str(payload[sec_key]).strip()
+                    if new_val != self.secrets_cfg.get(sec_key, ""):
+                        creds_changed = True
+                    self.secrets_cfg[sec_key] = new_val
+            if creds_changed:
+                self.last_api_audit = None
+                self.public_cfg.pop("last_api_audit", None)
 
             self._save_config()
             return self.get_overview()
 
     async def test_okx_demo_connection(self) -> Dict[str, Any]:
-        """測試 OKX 官方模擬盤 API 連線並執行強制權限安檢 (含提幣權限立即拒絕)"""
+        """測試 OKX API 連線並執行強制唯讀權限安檢 (含提幣權限立即拒絕；已啟用實體旗標時支援實盤 Key 唯讀安檢)"""
         client = self._build_okx_client("okx_demo")
         try:
-            res = await client.verify_connection(force_demo=True)
+            res = await client.verify_connection(force_demo=True, allow_live_fallback=True)
             self.last_api_audit = res.get("audit")
+            self.public_cfg["last_api_audit"] = self.last_api_audit
+            self._save_config()
             return res
         except DangerousApiKeyError as e:
             self.last_api_audit = {"safe": False, "has_withdraw": True, "reason": str(e)}
+            self.public_cfg["last_api_audit"] = self.last_api_audit
+            self._save_config()
             self._record_risk_event("critical", "dangerous_api_key", "", str(e))
             raise
 

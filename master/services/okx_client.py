@@ -75,7 +75,7 @@ class OKXClient:
         if not self.has_credentials():
             raise ValueError("尚未設定 OKX API Key / Secret / Passphrase")
 
-        is_demo = True if force_demo is True else (self.execution_mode != "live")
+        is_demo = bool(force_demo) if force_demo is not None else (self.execution_mode != "live")
         if not is_demo and not self.is_live_physically_unlocked():
             raise LiveTradingLockedError(
                 f"實盤交易通道已物理鎖定！需於系統環境變數設定 {LIVE_TRADING_ENV_KEY} 並完成模擬盤達標考核方可解鎖。"
@@ -128,11 +128,18 @@ class OKXClient:
                 resp = await client.get(f"{self.base_url}{req_path}", headers=headers)
             else:
                 resp = await client.post(f"{self.base_url}{req_path}", headers=headers, content=body_str.encode("utf-8"))
-            resp.raise_for_status()
-            data = resp.json()
-            if str(data.get("code", "0")) != "0":
+            data = None
+            try:
+                data = resp.json()
+            except Exception:
+                data = None
+            if resp.status_code >= 400:
+                if isinstance(data, dict) and (data.get("code") or data.get("msg")):
+                    raise RuntimeError(f"OKX 私有 API 錯誤 (HTTP {resp.status_code} / code={data.get('code')}): {data.get('msg')}")
+                resp.raise_for_status()
+            if isinstance(data, dict) and str(data.get("code", "0")) != "0":
                 raise RuntimeError(f"OKX 私有 API 錯誤 ({data.get('code')}): {data.get('msg')}")
-            return data
+            return data if isinstance(data, dict) else {}
 
     # ------------------------------------------------------------------
     # Public Market Data (免 API Key 即時行情)
@@ -226,18 +233,30 @@ class OKXClient:
             "reason": "權限安檢通過（無提幣權限）",
         }
 
-    async def verify_connection(self, force_demo: bool = True) -> Dict[str, Any]:
-        """驗證 OKX 模擬盤 API 連線、權限安檢與帳戶餘額"""
+    async def verify_connection(self, force_demo: bool = True, allow_live_fallback: bool = True) -> Dict[str, Any]:
+        """驗證 OKX API 連線、唯讀權限安檢與帳戶餘額（若已設定實體實盤旗標且為實盤 Key，自動改以唯讀實盤通道安檢）"""
         if not self.has_credentials():
             return {"ok": False, "safe": False, "reason": "尚未填寫 OKX API Key / Secret / Passphrase"}
 
-        cfg_res = await self._private_request("GET", "/api/v5/account/config", force_demo=force_demo)
+        used_demo = bool(force_demo)
+        try:
+            cfg_res = await self._private_request("GET", "/api/v5/account/config", force_demo=used_demo)
+        except Exception as e:
+            err_s = str(e)
+            is_env_mismatch = any(k in err_s for k in ("HTTP 401", "50111", "50114", "Invalid OK-ACCESS-KEY"))
+            if used_demo and allow_live_fallback and is_env_mismatch and self.is_live_physically_unlocked():
+                used_demo = False
+                cfg_res = await self._private_request("GET", "/api/v5/account/config", force_demo=False)
+            else:
+                raise
+
         cfg_rows = cfg_res.get("data") or [{}]
         audit = self.audit_permissions_payload(cfg_rows[0])
+        audit["key_env"] = "demo" if used_demo else "live"
         if not audit["safe"]:
             raise DangerousApiKeyError(audit["reason"])
 
-        bal_res = await self._private_request("GET", "/api/v5/account/balance", force_demo=force_demo)
+        bal_res = await self._private_request("GET", "/api/v5/account/balance", force_demo=used_demo)
         bal_rows = bal_res.get("data") or [{}]
         total_eq = float(bal_rows[0].get("totalEq") or 0.0)
         details = []
@@ -254,7 +273,8 @@ class OKXClient:
         return {
             "ok": True,
             "safe": True,
-            "simulated_header": force_demo or (self.execution_mode != "live"),
+            "simulated_header": used_demo,
+            "key_env": "demo" if used_demo else "live",
             "audit": audit,
             "total_eq_usd": round(total_eq, 2),
             "balances": details,
