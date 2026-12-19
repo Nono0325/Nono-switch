@@ -87,10 +87,11 @@ def run_all_tests():
 
         # 2. 核心防鎖死白名單規則不可刪除 & 禁止新增封鎖 22/8080 規則
         fw_ov = client.get("/api/firewall/overview", headers=admin_hdr).json()
+        lan_cidr = (fw_ov.get("config") or {}).get("lan_subnet") or "any"
         r_del_core = client.delete("/api/firewall/rules/core_ssh_lan", headers=admin_hdr)
         r_deny_ssh = client.post(
             "/api/firewall/rules",
-            json={"name": "BadRule", "action": "deny", "port": "22", "proto": "tcp", "source_cidr": "192.168.50.0/24"},
+            json={"name": "BadRule", "action": "deny", "port": "22", "proto": "tcp", "source_cidr": lan_cidr},
             headers=admin_hdr,
         )
         check(
