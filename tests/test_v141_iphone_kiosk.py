@@ -99,9 +99,41 @@ class TestV141IPhoneKiosk(unittest.TestCase):
         import server as srv
         self.assertIsNone(srv._check_rbac_permission("kiosk", "GET", "/api/kiosk/overview"))
         self.assertIsNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/action"))
+        self.assertIsNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/music/search"))
+        self.assertIsNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/music/prepare"))
+        self.assertIsNone(srv._check_rbac_permission("kiosk", "DELETE", "/api/kiosk/music/favorites/dQw4w9WgXcQ"))
         self.assertIsNotNone(srv._check_rbac_permission("kiosk", "GET", "/api/system/users"))
         self.assertIsNotNone(srv._check_rbac_permission("kiosk", "POST", "/api/plugins"))
         self.assertIsNotNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/iphone/command"))
+
+    def test_05_kiosk_music_validation_hmac_and_favorites(self):
+        from urllib.parse import urlparse, parse_qs
+        from services.kiosk_music_service import KioskMusicService
+
+        ms = KioskMusicService(self.db, data_dir=self.tmp.name)
+        # Video ID 與 URL 白名單驗證（防止指令注入與 SSRF）
+        self.assertEqual(ms.validate_video_id("dQw4w9WgXcQ"), "dQw4w9WgXcQ")
+        with self.assertRaises(ValueError):
+            ms.validate_video_id("../etc/passwd")
+        self.assertTrue(ms.is_youtube_url("https://music.youtube.com/watch?v=dQw4w9WgXcQ"))
+        self.assertFalse(ms.is_youtube_url("http://127.0.0.1:8080/api/status"))
+
+        # HMAC 防盜鏈串流簽章驗證與防篡改
+        url = ms.sign_stream_url("dQw4w9WgXcQ", ttl_secs=300)
+        qs = parse_qs(urlparse(url).query)
+        exp = int(qs["exp"][0])
+        sig = qs["sig"][0]
+        self.assertTrue(ms.verify_stream_signature("dQw4w9WgXcQ", exp, sig))
+        self.assertFalse(ms.verify_stream_signature("aaaaaaaaaaa", exp, sig))
+        self.assertFalse(ms.verify_stream_signature("dQw4w9WgXcQ", exp + 1, sig))
+        self.assertFalse(ms.verify_stream_signature("dQw4w9WgXcQ", 1000, sig))
+
+        # 收藏歌單 CRUD
+        favs = ms.add_favorite({"id": "dQw4w9WgXcQ", "title": "Demo Song", "artist": "Artist", "duration_str": "3:32"})
+        self.assertEqual(len(favs), 1)
+        self.assertEqual(favs[0]["id"], "dQw4w9WgXcQ")
+        after = ms.remove_favorite("dQw4w9WgXcQ")
+        self.assertEqual(len(after), 0)
 
 
 if __name__ == "__main__":

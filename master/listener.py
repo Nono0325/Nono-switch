@@ -42,6 +42,7 @@ from services.cs_grad_service import CSGradAdmissionService
 from services.v12_ops_service import V12OpsService
 from services.femme_bot_service import FemmeBotService
 from services.iphone_kiosk_service import IPhoneKioskService
+from services.kiosk_music_service import KioskMusicService
 from services.compute_queue import XavierComputeQueue
 from services.workload_tracker import ClusterWorkloadTracker
 from services.telemetry_history import TelemetryHistoryService
@@ -192,6 +193,7 @@ class RackListener:
         )
         self.femme_bot = FemmeBotService(repo_root=REPO_ROOT)
         self.iphone_kiosk = IPhoneKioskService(self.db, ha_service=self.ha)
+        self.kiosk_music = KioskMusicService(self.db, data_dir=self.db.data_dir)
         self.workloads.nas_portal = self.nas_portal
         self.workloads.ai_watchdog = self.ai_watchdog
         self.workloads.failover_sync = self.failover_sync

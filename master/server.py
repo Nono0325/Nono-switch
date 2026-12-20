@@ -222,12 +222,17 @@ def _check_rbac_permission(role: str, method: str, path: str) -> Optional[str]:
         return "操作員 (operator) 權限不足，此系統安全、基礎設施或帳號配置操作需管理員 (admin) 權限"
 
     if r == "kiosk":
-        # 最小權限副屏角色：僅允許讀取 Kiosk 總覽與執行預定義安全快捷動作（絕不可存取設定、SSH、帳號或 API 金鑰）
-        if m in ("GET", "HEAD", "OPTIONS") and path in ("/api/kiosk/overview", "/api/kiosk/iphone/status", "/api/health"):
+        # 最小權限副屏角色：僅允許讀取 Kiosk 總覽、音樂串流點歌台與執行預定義安全快捷動作（絕不可存取設定、SSH、帳號或 API 金鑰）
+        if m in ("GET", "HEAD", "OPTIONS") and (
+            path in ("/api/kiosk/overview", "/api/kiosk/iphone/status", "/api/health")
+            or path.startswith("/api/kiosk/music/")
+        ):
             return None
-        if m == "POST" and path == "/api/kiosk/action":
+        if m == "POST" and (path == "/api/kiosk/action" or path.startswith("/api/kiosk/music/")):
             return None
-        return "副屏終端 (kiosk) 權限受限，僅可存取機櫃看板與安全快捷操作"
+        if m == "DELETE" and path.startswith("/api/kiosk/music/favorites/"):
+            return None
+        return "副屏終端 (kiosk) 權限受限，僅可存取機櫃看板、點歌台與安全快捷操作"
 
     return "未知的使用者角色權限"
 
@@ -274,7 +279,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 
         async def __call__(self, scope, receive, send):
             p = scope.get("path") or ""
-            if scope["type"] == "http" and not p.startswith(("/embed/", "/api/ollama-pool/")):
+            if scope["type"] == "http" and not p.startswith(("/embed/", "/api/ollama-pool/", "/api/kiosk/music/stream/")):
                 await self.gzip_app(scope, receive, send)
             else:
                 await self.raw_app(scope, receive, send)
@@ -339,6 +344,12 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
                 pass
             elif path.startswith("/api/ota/bundle/") and request.method == "GET" and listener.ota.verify_agent_token_any(request.headers.get("X-Rack-Agent-Token", "")):
                 pass
+            elif path.startswith("/api/kiosk/music/stream/") and request.method in ("GET", "HEAD"):
+                vid = path.rsplit("/", 1)[-1]
+                exp_q = request.query_params.get("exp", "0")
+                sig_q = request.query_params.get("sig", "")
+                if not listener.kiosk_music.verify_stream_signature(vid, exp_q, sig_q):
+                    return JSONResponse(status_code=403, content={"detail": "音訊串流簽章無效或已過期"})
             else:
                 claims = _verify_request_jwt(request, listener.db)
                 if not claims:

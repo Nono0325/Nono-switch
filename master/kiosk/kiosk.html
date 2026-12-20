@@ -139,6 +139,46 @@
     .tab-btn .ico { display: block; font-size: 18px; margin-bottom: 2px; }
     .tab-btn.active { color: #38bdf8; background: rgba(56,189,248,0.08); }
 
+    .music-row {
+      display: -webkit-flex; display: flex;
+      -webkit-align-items: center; align-items: center;
+      -webkit-justify-content: space-between; justify-content: space-between;
+      padding: 9px 10px; border-radius: 10px;
+      background: #111c33; border: 1px solid #1e293b; margin-bottom: 8px;
+    }
+    .music-row.playing { border-color: #38bdf8; background: rgba(56,189,248,0.14); }
+    .music-info { -webkit-flex: 1; flex: 1; min-width: 0; padding-right: 8px; }
+    .music-title { font-size: 13px; font-weight: 700; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .music-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mini-btn {
+      padding: 6px 9px; border-radius: 8px; border: 1px solid #334155;
+      background: #1e293b; color: #f8fafc; font-size: 12px; font-weight: 700;
+      margin-left: 5px; cursor: pointer; -webkit-flex-shrink: 0; flex-shrink: 0;
+    }
+    .mini-btn.fav { border-color: #f59e0b; color: #fbbf24; }
+    .search-bar { display: -webkit-flex; display: flex; margin-bottom: 10px; }
+    .search-bar .inp { margin-bottom: 0; -webkit-flex: 1; flex: 1; padding: 10px; font-size: 14px; }
+    .search-bar .btn { width: auto; margin-bottom: 0; margin-left: 8px; padding: 10px 14px; -webkit-flex-shrink: 0; flex-shrink: 0; }
+    .subtabs { display: -webkit-flex; display: flex; margin-bottom: 10px; }
+    .subtab {
+      -webkit-flex: 1; flex: 1; padding: 8px; text-align: center; font-size: 12px; font-weight: 700;
+      border-radius: 10px; border: 1px solid #334155; background: #0f172a; color: #94a3b8; margin-right: 6px;
+    }
+    .subtab:last-child { margin-right: 0; }
+    .subtab.active { background: #0284c7; border-color: #38bdf8; color: #ffffff; }
+    .player-dock {
+      background: #0d1629; border-top: 1px solid #1e293b;
+      padding: 8px 12px 6px 12px; -webkit-flex-shrink: 0; flex-shrink: 0;
+    }
+    .player-head {
+      display: -webkit-flex; display: flex;
+      -webkit-align-items: center; align-items: center;
+      -webkit-justify-content: space-between; justify-content: space-between;
+      margin-bottom: 5px;
+    }
+    .player-title { font-size: 12px; font-weight: 700; color: #38bdf8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-flex: 1; flex: 1; padding-right: 6px; }
+    .player-ctrls { display: -webkit-flex; display: flex; -webkit-flex-shrink: 0; flex-shrink: 0; }
+
     .login-wrap {
       max-width: 340px; margin: 36px auto; padding: 20px;
       background: #0f172a; border: 1px solid #1e293b; border-radius: 16px;
@@ -246,7 +286,32 @@
         </div>
       </div>
 
-      <!-- 分頁 2：智慧家庭 -->
+      <!-- 分頁 2：音樂點歌台 (YouTube / YouTube Music -> Pi 4 M4A 串流) -->
+      <div id="pageMusic" class="hidden">
+        <div class="search-bar">
+          <input id="musicQuery" class="inp" type="text" placeholder="搜尋歌名/歌手，或貼 YT Music 連結..." onkeydown="if(event.keyCode===13){searchMusic();}" />
+          <button id="btnMusicSearch" class="btn primary" onclick="searchMusic()">搜尋</button>
+        </div>
+
+        <div class="subtabs">
+          <button id="subQueue" class="subtab active" onclick="switchMusicSub('queue')">🔍 搜尋 / 播放佇列</button>
+          <button id="subFavs" class="subtab" onclick="switchMusicSub('favs')">⭐ 我的收藏歌單 (<span id="favCount">0</span>)</button>
+        </div>
+
+        <div id="musicQueueWrap">
+          <div id="musicQueueHint" class="card" style="font-size:12px;color:#94a3b8;line-height:1.6;">
+            🎵 由 Pi 4 機櫃解析 YouTube / YouTube Music 純音訊串流（M4A 無廣告），支援鎖屏背景播放與自動連播！<br/>可直接輸入歌名，或貼上單曲／播放清單網址。
+          </div>
+          <div id="musicQueueList"></div>
+        </div>
+
+        <div id="musicFavsWrap" class="hidden">
+          <button class="btn primary" onclick="playAllFavs()">▶ 全部連播收藏歌單</button>
+          <div id="musicFavsList"></div>
+        </div>
+      </div>
+
+      <!-- 分頁 3：智慧家庭 -->
       <div id="pageHa" class="hidden">
         <div class="card">
           <div class="kpi-label">Home Assistant 一鍵控制</div>
@@ -275,8 +340,23 @@
       </div>
     </div>
 
+    <!-- 全域常駐音樂迷你播放條（切分頁或黑屏時鐘時音樂不中斷） -->
+    <div id="playerDock" class="player-dock hidden">
+      <div class="player-head">
+        <div id="nowPlayingTitle" class="player-title">🎵 準備中...</div>
+        <div class="player-ctrls">
+          <button class="mini-btn" onclick="playPrevTrack()">⏮</button>
+          <button class="mini-btn" onclick="playNextTrack()">⏭</button>
+          <button id="btnLoop" class="mini-btn" onclick="toggleLoop()">🔁</button>
+          <button id="btnFavNow" class="mini-btn fav" onclick="toggleFavCurrent()">☆</button>
+        </div>
+      </div>
+      <audio id="musicAudio" controls playsinline preload="auto" style="width:100%;height:34px;"></audio>
+    </div>
+
     <div class="tabbar">
       <button id="tabOverview" class="tab-btn active" onclick="switchTab('overview')"><span class="ico">🖥️</span>總覽</button>
+      <button id="tabMusic" class="tab-btn" onclick="switchTab('music')"><span class="ico">🎵</span>音樂</button>
       <button id="tabHa" class="tab-btn" onclick="switchTab('ha')"><span class="ico">🏡</span>智家</button>
       <button id="tabQuick" class="tab-btn" onclick="switchTab('quick')"><span class="ico">⚡</span>快捷</button>
       <button id="tabDevice" class="tab-btn" onclick="switchTab('device')"><span class="ico">📱</span>本機</button>
@@ -290,6 +370,13 @@
       var lastAlertKey = "";
       var pollTimer = null;
       var dimManual = false;
+      var musicSub = "queue";
+      var musicQueue = [];
+      var musicFavs = [];
+      var currentTrackIdx = -1;
+      var currentTrack = null;
+      var loopOne = false;
+      var musicBusy = false;
 
       function $(id) { return document.getElementById(id); }
 
@@ -330,7 +417,7 @@
         if (tok) {
           xhr.setRequestHeader("Authorization", "Bearer " + tok);
         }
-        xhr.timeout = 8000;
+        xhr.timeout = 65000;
         xhr.onreadystatechange = function () {
           if (xhr.readyState !== 4) return;
           var data = null;
@@ -396,6 +483,7 @@
         currentTab = tab;
         var map = {
           overview: ["pageOverview", "tabOverview"],
+          music: ["pageMusic", "tabMusic"],
           ha: ["pageHa", "tabHa"],
           quick: ["pageQuick", "tabQuick"],
           device: ["pageDevice", "tabDevice"]
@@ -404,6 +492,213 @@
           if (!map.hasOwnProperty(k)) continue;
           $(map[k][0]).className = (k === tab) ? "" : "hidden";
           $(map[k][1]).className = (k === tab) ? "tab-btn active" : "tab-btn";
+        }
+        if (tab === "music") {
+          loadMusicFavs();
+        }
+      };
+
+      function isFavId(vid) {
+        for (var i = 0; i < musicFavs.length; i++) {
+          if (musicFavs[i].id === vid) return true;
+        }
+        return false;
+      }
+
+      function renderMusicLists() {
+        $("favCount").innerHTML = "" + musicFavs.length;
+        if (currentTrack) {
+          $("btnFavNow").innerHTML = isFavId(currentTrack.id) ? "★" : "☆";
+        }
+        var qHtml = "";
+        for (var i = 0; i < musicQueue.length; i++) {
+          var t = musicQueue[i];
+          var isCur = currentTrack && currentTrack.id === t.id;
+          qHtml += '<div class="music-row ' + (isCur ? "playing" : "") + '">' +
+            '<div class="music-info" onclick="playFromQueue(' + i + ')">' +
+            '<div class="music-title">' + (isCur ? "▶ " : "") + escHtml(t.title) + '</div>' +
+            '<div class="music-sub">' + escHtml(t.artist) + (t.duration_str ? (" · " + escHtml(t.duration_str)) : "") + (t.cached ? " · ⚡已快取" : "") + '</div>' +
+            '</div>' +
+            '<button class="mini-btn fav" onclick="toggleFavTrack(\'q\',' + i + ')">' + (isFavId(t.id) ? "★" : "☆") + '</button>' +
+            '</div>';
+        }
+        $("musicQueueList").innerHTML = qHtml;
+        $("musicQueueHint").className = musicQueue.length ? "hidden" : "card";
+
+        var fHtml = "";
+        for (var j = 0; j < musicFavs.length; j++) {
+          var ft = musicFavs[j];
+          var isCurF = currentTrack && currentTrack.id === ft.id;
+          fHtml += '<div class="music-row ' + (isCurF ? "playing" : "") + '">' +
+            '<div class="music-info" onclick="playFromFavs(' + j + ')">' +
+            '<div class="music-title">' + (isCurF ? "▶ " : "") + escHtml(ft.title) + '</div>' +
+            '<div class="music-sub">' + escHtml(ft.artist) + (ft.duration_str ? (" · " + escHtml(ft.duration_str)) : "") + (ft.cached ? " · ⚡已快取" : "") + '</div>' +
+            '</div>' +
+            '<button class="mini-btn" onclick="removeFavById(\'' + escHtml(ft.id) + '\')">✕</button>' +
+            '</div>';
+        }
+        $("musicFavsList").innerHTML = fHtml || '<div class="card" style="font-size:12px;color:#94a3b8;">尚未收藏歌曲，搜尋後點右側 ☆ 即可加入歌單</div>';
+      }
+
+      window.switchMusicSub = function (sub) {
+        musicSub = sub;
+        $("subQueue").className = (sub === "queue") ? "subtab active" : "subtab";
+        $("subFavs").className = (sub === "favs") ? "subtab active" : "subtab";
+        $("musicQueueWrap").className = (sub === "queue") ? "" : "hidden";
+        $("musicFavsWrap").className = (sub === "favs") ? "" : "hidden";
+        if (sub === "favs") loadMusicFavs();
+      };
+
+      function loadMusicFavs() {
+        apiRequest("GET", "/api/kiosk/music/favorites", null, function (st, d) {
+          if (st === 200 && d && d.favorites) {
+            musicFavs = d.favorites;
+            renderMusicLists();
+          }
+        });
+      }
+
+      window.searchMusic = function () {
+        var q = ($("musicQuery").value || "").replace(/^\s+|\s+$/g, "");
+        if (!q || musicBusy) return;
+        musicBusy = true;
+        $("btnMusicSearch").innerHTML = "搜尋中...";
+        showToast("Pi 4 搜尋中...");
+        apiRequest("POST", "/api/kiosk/music/search", { query: q, limit: 8 }, function (st, d) {
+          musicBusy = false;
+          $("btnMusicSearch").innerHTML = "搜尋";
+          if (st !== 200 || !d || !d.tracks) {
+            showToast((d && d.detail) ? d.detail : "搜尋失敗");
+            return;
+          }
+          musicQueue = d.tracks;
+          window.switchMusicSub("queue");
+          renderMusicLists();
+          if (d.is_playlist && musicQueue.length > 0) {
+            showToast("已匯入歌單：" + musicQueue.length + " 首");
+          } else {
+            showToast("找到 " + musicQueue.length + " 首歌曲");
+          }
+        });
+      };
+
+      function startTrack(track) {
+        if (!track || !track.id) return;
+        currentTrack = track;
+        $("playerDock").className = "player-dock";
+        $("nowPlayingTitle").innerHTML = "⏳ Pi 4 解析串流中：" + escHtml(track.title);
+        renderMusicLists();
+        apiRequest("POST", "/api/kiosk/music/prepare", { video_id: track.id }, function (st, d) {
+          if (st !== 200 || !d || !d.stream_url) {
+            $("nowPlayingTitle").innerHTML = "⚠️ 載入失敗：" + escHtml((d && d.detail) ? d.detail : "請重試");
+            return;
+          }
+          track.cached = true;
+          $("nowPlayingTitle").innerHTML = "🎵 " + escHtml(track.title);
+          renderMusicLists();
+          var au = $("musicAudio");
+          au.src = d.stream_url;
+          au.load();
+          try {
+            var pr = au.play();
+            if (pr && pr.catch) { pr.catch(function () {}); }
+          } catch (e) {}
+          try {
+            if (navigator.mediaSession) {
+              navigator.mediaSession.metadata = new MediaMetadata({
+                title: track.title,
+                artist: track.artist || "Rack Master Music"
+              });
+            }
+          } catch (e) {}
+        });
+      }
+
+      window.playFromQueue = function (idx) {
+        if (idx < 0 || idx >= musicQueue.length) return;
+        currentTrackIdx = idx;
+        startTrack(musicQueue[idx]);
+      };
+
+      window.playFromFavs = function (idx) {
+        if (idx < 0 || idx >= musicFavs.length) return;
+        musicQueue = musicFavs.slice(0);
+        currentTrackIdx = idx;
+        startTrack(musicQueue[idx]);
+      };
+
+      window.playAllFavs = function () {
+        if (!musicFavs.length) { showToast("收藏歌單還是空的"); return; }
+        window.playFromFavs(0);
+      };
+
+      window.playNextTrack = function () {
+        if (!musicQueue.length) return;
+        var next = (currentTrackIdx + 1) % musicQueue.length;
+        window.playFromQueue(next);
+      };
+
+      window.playPrevTrack = function () {
+        if (!musicQueue.length) return;
+        var prev = (currentTrackIdx - 1 + musicQueue.length) % musicQueue.length;
+        window.playFromQueue(prev);
+      };
+
+      window.toggleLoop = function () {
+        loopOne = !loopOne;
+        $("btnLoop").style.borderColor = loopOne ? "#38bdf8" : "#334155";
+        $("btnLoop").style.color = loopOne ? "#38bdf8" : "#f8fafc";
+        showToast(loopOne ? "單曲循環：開" : "清單連播模式");
+      };
+
+      window.toggleFavTrack = function (src, idx) {
+        var list = (src === "q") ? musicQueue : musicFavs;
+        var t = list[idx];
+        if (!t) return;
+        if (isFavId(t.id)) {
+          window.removeFavById(t.id);
+        } else {
+          apiRequest("POST", "/api/kiosk/music/favorites", t, function (st, d) {
+            if (st === 200 && d && d.favorites) {
+              musicFavs = d.favorites;
+              renderMusicLists();
+              showToast("已加入我的收藏歌單");
+            }
+          });
+        }
+      };
+
+      window.toggleFavCurrent = function () {
+        if (!currentTrack) return;
+        if (isFavId(currentTrack.id)) {
+          window.removeFavById(currentTrack.id);
+        } else {
+          apiRequest("POST", "/api/kiosk/music/favorites", currentTrack, function (st, d) {
+            if (st === 200 && d && d.favorites) {
+              musicFavs = d.favorites;
+              renderMusicLists();
+              showToast("已加入我的收藏歌單");
+            }
+          });
+        }
+      };
+
+      window.removeFavById = function (vid) {
+        apiRequest("DELETE", "/api/kiosk/music/favorites/" + encodeURIComponent(vid), null, function (st, d) {
+          if (st === 200 && d && d.favorites) {
+            musicFavs = d.favorites;
+            renderMusicLists();
+            showToast("已從收藏移除");
+          }
+        });
+      };
+
+      $("musicAudio").onended = function () {
+        if (loopOne && currentTrack) {
+          $("musicAudio").currentTime = 0;
+          try { $("musicAudio").play(); } catch (e) {}
+        } else {
+          window.playNextTrack();
         }
       };
 

@@ -105,4 +105,62 @@ def create_kiosk_router(listener) -> APIRouter:
     async def run_iphone_battery_guard():
         return await listener.iphone_kiosk.evaluate_battery_guard_async(force=True)
 
+    # ==========================================================================
+    #  iOS 12 機櫃音樂點歌台 (YouTube / YouTube Music -> M4A 206 Range 串流)
+    # ==========================================================================
+    @router.post("/api/kiosk/music/search")
+    async def search_kiosk_music(payload: dict):
+        q = str((payload or {}).get("query") or "")
+        limit = int((payload or {}).get("limit") or 8)
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.kiosk_music.search_or_resolve, q, limit)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=str(e))
+
+    @router.post("/api/kiosk/music/prepare")
+    async def prepare_kiosk_music(payload: dict):
+        vid = str((payload or {}).get("video_id") or "")
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.kiosk_music.prepare_audio, vid)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=str(e))
+
+    @router.get("/api/kiosk/music/stream/{video_id}")
+    def stream_kiosk_music(video_id: str):
+        try:
+            fpath = listener.kiosk_music.get_stream_file(video_id)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="音訊檔案尚未快取")
+        return FileResponse(
+            fpath,
+            media_type="audio/mp4",
+            headers={"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600"},
+        )
+
+    @router.get("/api/kiosk/music/favorites")
+    def list_kiosk_music_favorites():
+        return {"favorites": listener.kiosk_music.list_favorites()}
+
+    @router.post("/api/kiosk/music/favorites")
+    def add_kiosk_music_favorite(payload: dict):
+        try:
+            return {"favorites": listener.kiosk_music.add_favorite(payload or {})}
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.delete("/api/kiosk/music/favorites/{video_id}")
+    def delete_kiosk_music_favorite(video_id: str):
+        try:
+            return {"favorites": listener.kiosk_music.remove_favorite(video_id)}
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     return router
