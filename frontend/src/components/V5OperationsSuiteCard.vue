@@ -123,6 +123,126 @@
       </div>
     </div>
 
+    <!-- iPhone 6 (iOS 12.5.7 / checkra1n) 4.7 吋高清觸控副屏與電池膨脹防護控制台 -->
+    <div v-if="section === 'all' || section === 'tft_ops'" class="rm-inset p-4 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2 flex-wrap">
+          <div class="text-xs font-semibold rm-text">{{ $t('📱 iPhone 6 4.7 吋高清副屏與越獄控制 (iOS 12 Kiosk)') }}</div>
+          <span class="text-[10px] px-2 py-0.5 rounded-full font-mono border"
+            :class="iphone.usb?.connected ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35' : 'bg-zinc-500/15 rm-text-muted border-rack-border'">
+            {{ iphone.usb?.connected ? $t('● USB 已連接') : $t('○ USB 未連接') }}
+          </span>
+          <span class="text-[10px] px-2 py-0.5 rounded-full font-mono border"
+            :class="iphone.ssh?.reachable ? 'bg-sky-500/15 text-sky-400 border-sky-500/35' : 'bg-zinc-500/15 rm-text-muted border-rack-border'">
+            {{ iphone.ssh?.reachable ? $t('● 越獄 SSH 在線') : $t('○ SSH 未連線') }}
+          </span>
+          <span v-if="typeof iphone.battery_pct === 'number'" class="text-[10px] px-2 py-0.5 rounded-full font-mono border bg-amber-500/15 text-amber-300 border-amber-500/35">
+            {{ iphone.charging ? '⚡' : '🔋' }} {{ iphone.battery_pct }}%
+          </span>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <button @click="loadIphoneStatus(true)" :disabled="iphoneBusy"
+            class="px-2.5 py-1 rounded-lg rm-btn-ghost border border-rack-border transition">
+            {{ $t('🔍 偵測裝置') }}
+          </button>
+          <button @click="issueKioskPairUrl" :disabled="iphoneBusy"
+            class="px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-semibold transition">
+            {{ $t('🔗 複製 365 天副屏配對網址') }}
+          </button>
+        </div>
+      </div>
+
+      <!-- 主控工具鏈 & 裝置資訊列 -->
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+        <div class="p-3 rounded-xl bg-rack-panel border border-rack-border space-y-1">
+          <div class="text-[11px] rm-text-muted">{{ $t('Pi 4 越獄與 USB 工具鏈') }}</div>
+          <div class="flex flex-wrap gap-1.5 font-mono text-[10px]">
+            <span class="px-1.5 py-0.5 rounded border" :class="iphone.toolchain?.usbmuxd ? 'border-emerald-500/40 text-emerald-400' : 'border-rack-border rm-text-muted'">usbmuxd</span>
+            <span class="px-1.5 py-0.5 rounded border" :class="iphone.toolchain?.ideviceinfo ? 'border-emerald-500/40 text-emerald-400' : 'border-rack-border rm-text-muted'">libimobiledevice</span>
+            <span class="px-1.5 py-0.5 rounded border" :class="iphone.toolchain?.checkra1n ? 'border-emerald-500/40 text-emerald-400' : 'border-rack-border rm-text-muted'">checkra1n</span>
+            <span class="px-1.5 py-0.5 rounded border" :class="iphone.toolchain?.iproxy ? 'border-emerald-500/40 text-emerald-400' : 'border-rack-border rm-text-muted'">iproxy</span>
+          </div>
+          <div class="text-[11px] rm-text-muted pt-0.5">
+            {{ iphone.usb?.connected ? `${iphone.usb.device_name || iphone.usb.product_type || 'iPhone'} · iOS ${iphone.usb.ios_version || '--'}` : $t('請以 Lightning 線接上 Pi 4 USB 並點選「信任此電腦」') }}
+          </div>
+        </div>
+
+        <div class="p-3 rounded-xl bg-rack-panel border border-rack-border space-y-1">
+          <div class="text-[11px] rm-text-muted">{{ $t('iOS 12 專屬副屏入口') }}</div>
+          <div class="font-mono text-[11px] text-sky-400 break-all">{{ iphone.config?.kiosk_url || '/kiosk' }}</div>
+          <div class="text-[10px] rm-text-muted">{{ $t('純 ES5 語法 · 1 GB RAM 零當機 · 可加入主畫面全螢幕') }}</div>
+        </div>
+
+        <div class="p-3 rounded-xl bg-rack-panel border border-rack-border space-y-1.5">
+          <div class="text-[11px] rm-text-muted">{{ $t('越獄後遠端快控 (OpenSSH)') }}</div>
+          <div class="flex flex-wrap gap-1.5 text-[11px]">
+            <button @click="runIphoneCmd('open_kiosk')" :disabled="iphoneBusy" class="px-2 py-1 rounded-md rm-btn-ghost border border-rack-border">{{ $t('開啟副屏') }}</button>
+            <button @click="runIphoneCmd('alert_beep')" :disabled="iphoneBusy" class="px-2 py-1 rounded-md rm-btn-ghost border border-rack-border">{{ $t('警報響鈴') }}</button>
+            <button @click="runIphoneCmd('usb_tunnel')" :disabled="iphoneBusy" class="px-2 py-1 rounded-md rm-btn-ghost border border-rack-border">{{ $t('USB 隧道') }}</button>
+            <button @click="runIphoneCmd('respring')" :disabled="iphoneBusy" class="px-2 py-1 rounded-md rm-btn-ghost border border-rack-border">{{ $t('重載桌面') }}</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- SSH 連線設定與 40%–75% 電池膨脹防護 -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs pt-1">
+        <div class="p-3 rounded-xl bg-rack-panel border border-rack-border space-y-2">
+          <div class="font-semibold rm-text">{{ $t('🔐 越獄 SSH 連線設定（加密保存）') }}</div>
+          <div class="grid grid-cols-3 gap-2">
+            <select v-model="iphoneForm.connection_mode" class="px-2 py-1.5 rounded-lg bg-rack-dark border border-rack-border rm-text outline-none">
+              <option value="usb">{{ $t('USB 隧道') }}</option>
+              <option value="wifi">Wi-Fi</option>
+            </select>
+            <input v-model="iphoneForm.host" type="text" placeholder="127.0.0.1"
+              class="px-2 py-1.5 rounded-lg bg-rack-dark border border-rack-border rm-text font-mono outline-none" />
+            <input v-model.number="iphoneForm.port" type="number" placeholder="2222"
+              class="px-2 py-1.5 rounded-lg bg-rack-dark border border-rack-border rm-text font-mono outline-none" />
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <input v-model="iphoneForm.username" type="text" placeholder="root"
+              class="px-2 py-1.5 rounded-lg bg-rack-dark border border-rack-border rm-text font-mono outline-none" />
+            <input v-model="iphoneForm.ssh_password" type="password"
+              :placeholder="iphone.config?.has_ssh_password ? $t('已加密保存（留空不改）') : $t('輸入越獄 SSH 密碼')"
+              class="px-2 py-1.5 rounded-lg bg-rack-dark border border-rack-border rm-text outline-none" />
+          </div>
+        </div>
+
+        <div class="p-3 rounded-xl bg-rack-panel border border-rack-border space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <div class="font-semibold rm-text">{{ $t('🔋 電池防膨脹保護（40%–75% 循環充電）') }}</div>
+            <label class="flex items-center gap-1.5 text-[11px] rm-text-secondary cursor-pointer">
+              <input v-model="iphoneForm.battery_guard_enabled" type="checkbox" class="rounded" />
+              <span>{{ $t('啟用自動斷復電') }}</span>
+            </label>
+          </div>
+          <div class="grid grid-cols-3 gap-2">
+            <input v-model="iphoneForm.ha_charger_entity" type="text" placeholder="switch.iphone_charger"
+              class="col-span-3 sm:col-span-1 px-2 py-1.5 rounded-lg bg-rack-dark border border-rack-border rm-text font-mono outline-none" />
+            <input v-model.number="iphoneForm.battery_min" type="number" min="15" max="70"
+              class="px-2 py-1.5 rounded-lg bg-rack-dark border border-rack-border rm-text font-mono outline-none" />
+            <input v-model.number="iphoneForm.battery_max" type="number" min="50" max="95"
+              class="px-2 py-1.5 rounded-lg bg-rack-dark border border-rack-border rm-text font-mono outline-none" />
+          </div>
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            <label class="flex items-center gap-1.5 text-[11px] rm-text-muted cursor-pointer">
+              <input v-model="iphoneForm.auto_night_dim" type="checkbox" class="rounded" />
+              <span>{{ $t('跟隨機櫃夜間模式自動黑屏時鐘') }}</span>
+            </label>
+            <div class="flex items-center gap-1.5">
+              <button @click="runIphoneGuardCheck" :disabled="iphoneBusy"
+                class="px-2.5 py-1 rounded-lg rm-btn-ghost border border-rack-border text-[11px]">
+                {{ $t('立即巡檢保護') }}
+              </button>
+              <button @click="saveIphoneConfig" :disabled="iphoneBusy"
+                class="px-3 py-1 rounded-lg rm-btn-primary text-[11px] font-semibold">
+                {{ $t('儲存副屏設定') }}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div v-if="section !== 'tft_ops'" class="grid grid-cols-1 gap-4 text-xs" :class="section === 'all' ? 'lg:grid-cols-2' : ''">
       <!-- v4.3 區網裝置盤點與陌生裝置偵測 -->
       <div v-if="section === 'all' || section === 'lan'" class="rm-inset p-4 space-y-3">
@@ -328,6 +448,102 @@ async function loadTftControl() {
       tftScreen.value = tftCtrl.screen
     }
   } catch {}
+}
+
+const iphoneBusy = ref(false)
+const iphone = ref({ config: {}, toolchain: {}, usb: {}, ssh: {}, battery_pct: null, charging: null })
+const iphoneForm = reactive({
+  connection_mode: 'usb',
+  host: '127.0.0.1',
+  port: 2222,
+  username: 'root',
+  ssh_password: '',
+  ha_charger_entity: '',
+  battery_min: 40,
+  battery_max: 75,
+  battery_guard_enabled: false,
+  auto_night_dim: true,
+})
+
+async function loadIphoneStatus(force = false) {
+  iphoneBusy.value = true
+  try {
+    const res = await apiFetch(`/api/kiosk/iphone/status?force=${force ? 'true' : 'false'}`)
+    iphone.value = res
+    if (res.config) {
+      iphoneForm.connection_mode = res.config.connection_mode || 'usb'
+      iphoneForm.host = res.config.host || '127.0.0.1'
+      iphoneForm.port = Number(res.config.port || 2222)
+      iphoneForm.username = res.config.username || 'root'
+      iphoneForm.ha_charger_entity = res.config.ha_charger_entity || ''
+      iphoneForm.battery_min = Number(res.config.battery_min || 40)
+      iphoneForm.battery_max = Number(res.config.battery_max || 75)
+      iphoneForm.battery_guard_enabled = !!res.config.battery_guard_enabled
+      iphoneForm.auto_night_dim = res.config.auto_night_dim !== false
+    }
+  } catch {} finally {
+    iphoneBusy.value = false
+  }
+}
+
+async function saveIphoneConfig() {
+  iphoneBusy.value = true
+  try {
+    const body = { ...iphoneForm }
+    if (!body.ssh_password) delete body.ssh_password
+    await apiFetch('/api/kiosk/iphone/config', { method: 'POST', body })
+    iphoneForm.ssh_password = ''
+    emit('toast', t('✓ 已儲存 iPhone 6 副屏與電池保護設定'))
+    await loadIphoneStatus(true)
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    iphoneBusy.value = false
+  }
+}
+
+async function issueKioskPairUrl() {
+  iphoneBusy.value = true
+  try {
+    const res = await apiFetch('/api/kiosk/issue-token', { method: 'POST', body: {} })
+    const pairUrl = `${res.kiosk_url}#ktoken=${encodeURIComponent(res.token)}`
+    try {
+      await navigator.clipboard.writeText(pairUrl)
+      emit('toast', t('✓ 已複製 365 天免登入副屏配對網址！直接在 iPhone 6 Safari 開啟即可'))
+    } catch {
+      window.prompt(t('請複製此配對網址於 iPhone 6 Safari 開啟：'), pairUrl)
+    }
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    iphoneBusy.value = false
+  }
+}
+
+async function runIphoneCmd(action) {
+  iphoneBusy.value = true
+  try {
+    await apiFetch('/api/kiosk/iphone/command', { method: 'POST', body: { action } })
+    emit('toast', t('✓ 已送出 iPhone 6 遠端指令：{act}', { act: action }))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    iphoneBusy.value = false
+  }
+}
+
+async function runIphoneGuardCheck() {
+  iphoneBusy.value = true
+  try {
+    const res = await apiFetch('/api/kiosk/iphone/guard-check', { method: 'POST', body: {} })
+    emit('toast', res.status === 'ok'
+      ? t('✓ 電池保護巡檢完成：目前 {pct}%（動作：{act}）', { pct: res.battery_pct, act: res.action })
+      : (res.reason || res.status))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    iphoneBusy.value = false
+  }
 }
 
 async function applyTftControl(patch) {
@@ -556,7 +772,10 @@ async function logoutAllDevices() {
 }
 
 onMounted(() => {
-  if (props.section === 'all' || props.section === 'tft_ops') loadTftControl()
+  if (props.section === 'all' || props.section === 'tft_ops') {
+    loadTftControl()
+    loadIphoneStatus(false)
+  }
   if (props.section === 'all' || props.section === 'lan') loadLan(false)
   if (props.section === 'all' || props.section === 'ups') loadUps()
   if (props.section === 'all' || props.section === 'nas_files') loadNasFiles('')

@@ -41,6 +41,7 @@ from core.demo_sandbox import build_demo_snapshot, is_demo_mode, seed_demo_datab
 from core.net_env import detect_default_user, detect_local_ip, find_node_ip
 from routers.v12_ops_router import create_v12_ops_router
 from routers.femme_bot_router import create_femme_bot_router
+from routers.kiosk_router import create_kiosk_router
 from core.licensing import LicenseManager
 from core.runtime_config import get_cors_origins
 from core.ssh_security import list_pinned_hosts, reset_host_fingerprint
@@ -220,6 +221,14 @@ def _check_rbac_permission(role: str, method: str, path: str) -> Optional[str]:
             return None
         return "操作員 (operator) 權限不足，此系統安全、基礎設施或帳號配置操作需管理員 (admin) 權限"
 
+    if r == "kiosk":
+        # 最小權限副屏角色：僅允許讀取 Kiosk 總覽與執行預定義安全快捷動作（絕不可存取設定、SSH、帳號或 API 金鑰）
+        if m in ("GET", "HEAD", "OPTIONS") and path in ("/api/kiosk/overview", "/api/kiosk/iphone/status", "/api/health"):
+            return None
+        if m == "POST" and path == "/api/kiosk/action":
+            return None
+        return "副屏終端 (kiosk) 權限受限，僅可存取機櫃看板與安全快捷操作"
+
     return "未知的使用者角色權限"
 
 
@@ -373,6 +382,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     app.include_router(create_cs_grad_router(listener))
     app.include_router(create_v12_ops_router(listener))
     app.include_router(create_femme_bot_router(listener))
+    app.include_router(create_kiosk_router(listener))
     app.include_router(create_embed_proxy_router(listener))
     app.include_router(create_quant_router(listener))
     app.include_router(create_devstudio_router(listener))

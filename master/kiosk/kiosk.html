@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Rack Kiosk" />
+  <meta name="format-detection" content="telephone=no" />
+  <title>Rack Master · iPhone 6 Kiosk</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #070b14; color: #f1f5f9;
+      font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "PingFang TC", sans-serif;
+      overflow: hidden;
+    }
+    .app {
+      display: -webkit-flex; display: flex;
+      -webkit-flex-direction: column; flex-direction: column;
+      height: 100%; width: 100%;
+      padding-top: constant(safe-area-inset-top);
+      padding-top: env(safe-area-inset-top);
+    }
+    .topbar {
+      display: -webkit-flex; display: flex;
+      -webkit-align-items: center; align-items: center;
+      -webkit-justify-content: space-between; justify-content: space-between;
+      padding: 10px 14px 8px 14px;
+      background: #0d1424;
+      border-bottom: 1px solid #1e293b;
+      -webkit-flex-shrink: 0; flex-shrink: 0;
+    }
+    .brand { font-size: 13px; font-weight: 700; letter-spacing: 0.08em; color: #38bdf8; }
+    .status-pills { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
+    .pill {
+      font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px;
+      margin-left: 6px; border: 1px solid #334155; background: #111827; color: #cbd5e1;
+    }
+    .pill.ok { border-color: #10b981; color: #34d399; background: rgba(16,185,129,0.14); }
+    .pill.warn { border-color: #f59e0b; color: #fbbf24; background: rgba(245,158,11,0.15); }
+    .pill.crit { border-color: #f43f5e; color: #fda4af; background: rgba(244,63,94,0.22); }
+
+    .main {
+      -webkit-flex: 1; flex: 1;
+      overflow-y: auto; -webkit-overflow-scrolling: touch;
+      padding: 12px 14px 16px 14px;
+    }
+    .card {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 14px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+    .clock-card {
+      display: -webkit-flex; display: flex;
+      -webkit-align-items: center; align-items: center;
+      -webkit-justify-content: space-between; justify-content: space-between;
+      background: linear-gradient(135deg, #0f172a 0%, #111c36 100%);
+    }
+    .clock-time { font-size: 40px; font-weight: 800; letter-spacing: 0.04em; line-height: 1.05; color: #ffffff; font-variant-numeric: tabular-nums; }
+    .clock-date { font-size: 12px; color: #94a3b8; margin-top: 4px; }
+    .clock-right { text-align: right; }
+    .metric-big { font-size: 24px; font-weight: 800; color: #38bdf8; }
+    .metric-sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+
+    .alert-box {
+      background: rgba(225, 29, 72, 0.2);
+      border: 1px solid #fb7185;
+      border-radius: 12px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      color: #ffe4e6;
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .alert-box.warn {
+      background: rgba(217, 119, 6, 0.2);
+      border-color: #fbbf24;
+      color: #fef3c7;
+    }
+
+    .grid-2 {
+      display: -webkit-flex; display: flex;
+      -webkit-flex-wrap: wrap; flex-wrap: wrap;
+      margin: 0 -5px;
+    }
+    .col-2 { width: 50%; padding: 0 5px; margin-bottom: 10px; }
+    .kpi {
+      background: #0f172a; border: 1px solid #1e293b; border-radius: 12px; padding: 10px 12px;
+    }
+    .kpi-label { font-size: 11px; color: #94a3b8; margin-bottom: 4px; }
+    .kpi-val { font-size: 20px; font-weight: 800; color: #f8fafc; }
+    .kpi-val.pos { color: #34d399; }
+    .kpi-val.neg { color: #fb7185; }
+    .kpi-foot { font-size: 11px; color: #64748b; margin-top: 3px; }
+
+    .node-row {
+      display: -webkit-flex; display: flex;
+      -webkit-align-items: center; align-items: center;
+      -webkit-justify-content: space-between; justify-content: space-between;
+      padding: 7px 0; border-bottom: 1px solid #1e293b; font-size: 13px;
+    }
+    .node-row:last-child { border-bottom: none; padding-bottom: 0; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; }
+    .dot.on { background: #10b981; }
+    .dot.off { background: #ef4444; }
+    .node-meta { font-size: 12px; color: #94a3b8; font-family: Menlo, monospace; }
+
+    .btn {
+      display: block; width: 100%;
+      padding: 13px 12px; border-radius: 12px;
+      border: 1px solid #334155; background: #162036;
+      color: #f8fafc; font-size: 14px; font-weight: 700;
+      text-align: center; cursor: pointer; margin-bottom: 10px;
+    }
+    .btn:active { opacity: 0.72; }
+    .btn.primary { background: #0284c7; border-color: #38bdf8; }
+    .btn.on { background: rgba(16,185,129,0.22); border-color: #34d399; color: #a7f3d0; }
+    .btn.danger { background: rgba(225,29,72,0.2); border-color: #fb7185; color: #fecdd3; }
+    .ha-btn { min-height: 74px; padding: 10px; display: -webkit-flex; display: flex; -webkit-flex-direction: column; flex-direction: column; -webkit-justify-content: center; justify-content: center; -webkit-align-items: center; align-items: center; }
+    .ha-state { font-size: 11px; margin-top: 5px; opacity: 0.8; }
+
+    .tabbar {
+      display: -webkit-flex; display: flex;
+      background: #0b1220; border-top: 1px solid #1e293b;
+      padding-bottom: constant(safe-area-inset-bottom);
+      padding-bottom: env(safe-area-inset-bottom);
+      -webkit-flex-shrink: 0; flex-shrink: 0;
+    }
+    .tab-btn {
+      -webkit-flex: 1; flex: 1;
+      border: none; background: transparent; color: #64748b;
+      padding: 9px 4px 10px 4px; font-size: 11px; font-weight: 700;
+      text-align: center; cursor: pointer;
+    }
+    .tab-btn .ico { display: block; font-size: 18px; margin-bottom: 2px; }
+    .tab-btn.active { color: #38bdf8; background: rgba(56,189,248,0.08); }
+
+    .login-wrap {
+      max-width: 340px; margin: 36px auto; padding: 20px;
+      background: #0f172a; border: 1px solid #1e293b; border-radius: 16px;
+    }
+    .login-title { font-size: 18px; font-weight: 800; margin: 0 0 6px 0; color: #38bdf8; }
+    .login-sub { font-size: 12px; color: #94a3b8; margin: 0 0 16px 0; line-height: 1.5; }
+    .inp {
+      width: 100%; padding: 12px; margin-bottom: 10px;
+      border-radius: 10px; border: 1px solid #334155;
+      background: #070b14; color: #ffffff; font-size: 15px;
+    }
+    .err-msg { color: #fb7185; font-size: 12px; margin-bottom: 10px; }
+
+    .dim-overlay {
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      background: #000000; z-index: 9999;
+      display: none;
+      -webkit-flex-direction: column; flex-direction: column;
+      -webkit-align-items: center; align-items: center;
+      -webkit-justify-content: center; justify-content: center;
+      text-align: center;
+    }
+    .dim-overlay.show { display: -webkit-flex; display: flex; }
+    .dim-clock { font-size: 64px; font-weight: 800; color: #334155; letter-spacing: 0.06em; }
+    .dim-sub { font-size: 13px; color: #1e293b; margin-top: 12px; }
+
+    .toast {
+      position: fixed; top: 52px; left: 50%;
+      -webkit-transform: translateX(-50%); transform: translateX(-50%);
+      background: #0284c7; color: #fff; padding: 8px 14px;
+      border-radius: 999px; font-size: 12px; font-weight: 700;
+      z-index: 5000; display: none; white-space: nowrap;
+    }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="toast" class="toast"></div>
+
+  <!-- 全黑防燒屏／夜間省電時鐘層（點任意位置喚醒） -->
+  <div id="dimOverlay" class="dim-overlay" onclick="toggleDimMode(false)">
+    <div id="dimClock" class="dim-clock">00:00</div>
+    <div id="dimInfo" class="dim-sub">點一下螢幕喚醒機櫃面板</div>
+  </div>
+
+  <!-- 首次登入／配對畫面 -->
+  <div id="loginView" class="main hidden">
+    <div class="login-wrap">
+      <h1 class="login-title">📱 Rack Master Kiosk</h1>
+      <p class="login-sub">iPhone 6 (iOS 12) 專屬 4.7 吋高清副屏。登入一次後將自動換發 365 天長效副屏憑證，免重複輸入密碼。</p>
+      <div id="loginErr" class="err-msg hidden"></div>
+      <input id="inpUser" class="inp" type="text" placeholder="管理員帳號" autocapitalize="none" autocorrect="off" />
+      <input id="inpPass" class="inp" type="password" placeholder="管理員密碼" />
+      <button class="btn primary" onclick="doLogin()">登入並綁定 365 天副屏</button>
+    </div>
+  </div>
+
+  <!-- 主 Kiosk 儀表板 -->
+  <div id="appView" class="app hidden">
+    <div class="topbar">
+      <div class="brand">RACK KIOSK</div>
+      <div class="status-pills">
+        <span id="pillStorage" class="pill ok">SSD</span>
+        <span id="pillBat" class="pill">--%</span>
+        <span id="pillNet" class="pill ok">連線中</span>
+      </div>
+    </div>
+
+    <div class="main">
+      <!-- 分頁 1：總覽 -->
+      <div id="pageOverview">
+        <div id="alertsWrap"></div>
+
+        <div class="card clock-card">
+          <div>
+            <div id="clockTime" class="clock-time">--:--</div>
+            <div id="clockDate" class="clock-date">----/--/--</div>
+          </div>
+          <div class="clock-right">
+            <div id="nodesCount" class="metric-big">-/-</div>
+            <div id="maxTemp" class="metric-sub">最高溫 --°C</div>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="col-2">
+            <div class="kpi">
+              <div class="kpi-label">OKX 實盤淨值 (<span id="okxMode">--</span>)</div>
+              <div id="okxEq" class="kpi-val">$--</div>
+              <div id="okxMeta" class="kpi-foot">24h 成交: 0</div>
+            </div>
+          </div>
+          <div class="col-2">
+            <div class="kpi">
+              <div class="kpi-label">今日損益</div>
+              <div id="okxPnl" class="kpi-val">--</div>
+              <div id="okxVerdict" class="kpi-foot">狀態正常</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="kpi-label" style="margin-bottom:6px;">機櫃節點狀態</div>
+          <div id="nodesList">載入中...</div>
+        </div>
+      </div>
+
+      <!-- 分頁 2：智慧家庭 -->
+      <div id="pageHa" class="hidden">
+        <div class="card">
+          <div class="kpi-label">Home Assistant 一鍵控制</div>
+          <div id="haStatusText" class="kpi-foot">偵測中...</div>
+        </div>
+        <div id="haGrid" class="grid-2"></div>
+      </div>
+
+      <!-- 分頁 3：快捷指令 -->
+      <div id="pageQuick" class="hidden">
+        <button id="btnNight" class="btn" onclick="runAction('toggle_night_mode')">🌙 切換機櫃夜間模式</button>
+        <button class="btn primary" onclick="toggleDimMode(true)">🕶️ 進入全黑省電時鐘模式</button>
+        <button class="btn" onclick="runAction('sync_okx')">🔄 立即同步 OKX 帳戶</button>
+        <button class="btn" onclick="playBeep()">🔔 測試機櫃警報提示音</button>
+        <button class="btn" onclick="fetchOverview(true)">↻ 強制重新整理數據</button>
+      </div>
+
+      <!-- 分頁 4：本機與電池保護 -->
+      <div id="pageDevice" class="hidden">
+        <div class="card">
+          <div class="kpi-label">iPhone 6 副屏與電池膨脹防護</div>
+          <div id="devDetails" style="font-size:13px;line-height:1.8;margin-top:6px;color:#cbd5e1;">載入中...</div>
+        </div>
+        <button class="btn" onclick="fetchOverview(true)">🔍 立即重讀本機電量與狀態</button>
+        <button class="btn danger" onclick="doLogout()">登出並清除此裝置憑證</button>
+      </div>
+    </div>
+
+    <div class="tabbar">
+      <button id="tabOverview" class="tab-btn active" onclick="switchTab('overview')"><span class="ico">🖥️</span>總覽</button>
+      <button id="tabHa" class="tab-btn" onclick="switchTab('ha')"><span class="ico">🏡</span>智家</button>
+      <button id="tabQuick" class="tab-btn" onclick="switchTab('quick')"><span class="ico">⚡</span>快捷</button>
+      <button id="tabDevice" class="tab-btn" onclick="switchTab('device')"><span class="ico">📱</span>本機</button>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var TOKEN_KEY = "rm_kiosk_jwt_v1";
+      var currentTab = "overview";
+      var lastAlertKey = "";
+      var pollTimer = null;
+      var dimManual = false;
+
+      function $(id) { return document.getElementById(id); }
+
+      function showToast(msg) {
+        var el = $("toast");
+        el.innerHTML = msg;
+        el.style.display = "block";
+        setTimeout(function () { el.style.display = "none"; }, 2200);
+      }
+
+      function getToken() {
+        try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; }
+      }
+
+      function setToken(tok) {
+        try {
+          if (tok) localStorage.setItem(TOKEN_KEY, tok);
+          else localStorage.removeItem(TOKEN_KEY);
+        } catch (e) {}
+      }
+
+      function consumeHashToken() {
+        var h = window.location.hash || "";
+        if (h.indexOf("ktoken=") !== -1) {
+          var part = h.split("ktoken=")[1].split("&")[0];
+          if (part && part.length > 20) {
+            setToken(decodeURIComponent(part));
+            try { window.history.replaceState(null, "", window.location.pathname); } catch (e) {}
+          }
+        }
+      }
+
+      function apiRequest(method, url, bodyObj, cb) {
+        var xhr = new XMLHttpRequest();
+        xhr.open(method, url, true);
+        xhr.setRequestHeader("Content-Type", "application/json");
+        var tok = getToken();
+        if (tok) {
+          xhr.setRequestHeader("Authorization", "Bearer " + tok);
+        }
+        xhr.timeout = 8000;
+        xhr.onreadystatechange = function () {
+          if (xhr.readyState !== 4) return;
+          var data = null;
+          try { data = JSON.parse(xhr.responseText || "{}"); } catch (e) { data = {}; }
+          cb(xhr.status, data);
+        };
+        xhr.ontimeout = function () { cb(0, { detail: "連線逾時" }); };
+        xhr.onerror = function () { cb(0, { detail: "網路錯誤" }); };
+        xhr.send(bodyObj ? JSON.stringify(bodyObj) : null);
+      }
+
+      function pad2(n) { return n < 10 ? "0" + n : "" + n; }
+
+      function updateClock() {
+        var d = new Date();
+        var hm = pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+        var hms = hm + ":" + pad2(d.getSeconds());
+        var days = ["日", "一", "二", "三", "四", "五", "六"];
+        var dateStr = d.getFullYear() + "/" + pad2(d.getMonth() + 1) + "/" + pad2(d.getDate()) + " 週" + days[d.getDay()];
+        $("clockTime").innerHTML = hms;
+        $("clockDate").innerHTML = dateStr;
+        $("dimClock").innerHTML = hm;
+      }
+
+      function escHtml(str) {
+        return String(str || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      window.playBeep = function () {
+        try {
+          var AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          var ctx = new AudioCtx();
+          var osc = ctx.createOscillator();
+          var gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.value = 880;
+          gain.gain.value = 0.18;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          setTimeout(function () {
+            osc.frequency.value = 1174;
+          }, 160);
+          setTimeout(function () {
+            osc.stop();
+            ctx.close();
+          }, 360);
+        } catch (e) {}
+      };
+
+      window.toggleDimMode = function (on) {
+        dimManual = !!on;
+        if (on) $("dimOverlay").className = "dim-overlay show";
+        else $("dimOverlay").className = "dim-overlay";
+      };
+
+      window.switchTab = function (tab) {
+        currentTab = tab;
+        var map = {
+          overview: ["pageOverview", "tabOverview"],
+          ha: ["pageHa", "tabHa"],
+          quick: ["pageQuick", "tabQuick"],
+          device: ["pageDevice", "tabDevice"]
+        };
+        for (var k in map) {
+          if (!map.hasOwnProperty(k)) continue;
+          $(map[k][0]).className = (k === tab) ? "" : "hidden";
+          $(map[k][1]).className = (k === tab) ? "tab-btn active" : "tab-btn";
+        }
+      };
+
+      function renderOverview(d) {
+        $("pillNet").innerHTML = "在線";
+        $("pillNet").className = "pill ok";
+
+        var st = d.storage || {};
+        if (st.failover_active || st.ssd_present === false) {
+          $("pillStorage").innerHTML = "SD 備援";
+          $("pillStorage").className = "pill crit";
+        } else {
+          $("pillStorage").innerHTML = "NVMe SSD";
+          $("pillStorage").className = "pill ok";
+        }
+
+        var iph = d.iphone || {};
+        if (typeof iph.battery_pct === "number") {
+          $("pillBat").innerHTML = (iph.charging ? "⚡" : "🔋") + iph.battery_pct + "%";
+          $("pillBat").className = iph.battery_pct <= 25 ? "pill warn" : "pill ok";
+        } else {
+          $("pillBat").innerHTML = "Kiosk";
+          $("pillBat").className = "pill";
+        }
+
+        $("nodesCount").innerHTML = (d.nodes_online || 0) + "/" + (d.nodes_total || 0);
+        $("maxTemp").innerHTML = d.max_temp_c ? ("最高溫 " + d.max_temp_c + "°C") : "溫度正常";
+
+        // 告警橫幅
+        var alerts = d.alerts || [];
+        var aHtml = "";
+        var hasCritical = false;
+        for (var i = 0; i < alerts.length; i++) {
+          var al = alerts[i];
+          if (al.level === "critical") hasCritical = true;
+          aHtml += '<div class="alert-box ' + (al.level === "warning" ? "warn" : "") + '">⚠️ ' + escHtml(al.msg) + '</div>';
+        }
+        $("alertsWrap").innerHTML = aHtml;
+        if (hasCritical) {
+          var ak = alerts[0].msg;
+          if (ak !== lastAlertKey) {
+            lastAlertKey = ak;
+            window.toggleDimMode(false);
+            window.playBeep();
+          }
+        } else {
+          lastAlertKey = "";
+        }
+
+        // OKX 數據
+        var q = d.quant || {};
+        $("okxMode").innerHTML = q.mode === "live" ? "實盤" : "模擬";
+        $("okxEq").innerHTML = (typeof q.equity_usd === "number") ? ("$" + q.equity_usd.toFixed(2)) : "$--";
+        $("okxMeta").innerHTML = "24h 成交: " + (q.fills_24h || 0);
+        if (typeof q.daily_pnl_usd === "number") {
+          var sign = q.daily_pnl_usd >= 0 ? "+" : "";
+          $("okxPnl").innerHTML = sign + "$" + q.daily_pnl_usd.toFixed(2);
+          $("okxPnl").className = "kpi-val " + (q.daily_pnl_usd >= 0 ? "pos" : "neg");
+        } else {
+          $("okxPnl").innerHTML = "--";
+          $("okxPnl").className = "kpi-val";
+        }
+        $("okxVerdict").innerHTML = q.error ? ("異常：" + escHtml(q.error).slice(0, 18)) : (q.kill_switch ? "急停鎖定中" : (q.verdict || "風控正常"));
+
+        // 節點列表
+        var nodes = d.nodes || [];
+        var nHtml = "";
+        for (var j = 0; j < nodes.length; j++) {
+          var n = nodes[j];
+          nHtml += '<div class="node-row"><div><span class="dot ' + (n.online ? "on" : "off") + '"></span>' + escHtml(n.name) + '</div>';
+          nHtml += '<div class="node-meta">' + (n.online ? ("CPU " + n.cpu + "% · " + (n.temp ? n.temp + "°C" : "--")) : "離線") + '</div></div>';
+        }
+        $("nodesList").innerHTML = nHtml || "尚無節點資料";
+
+        // Home Assistant
+        $("haStatusText").innerHTML = d.ha_online ? "已連線 Home Assistant" : "Home Assistant 離線或未設定";
+        var controls = d.ha_controls || [];
+        var hHtml = "";
+        for (var k = 0; k < controls.length; k++) {
+          var c = controls[k];
+          var isOn = c.state === "on";
+          hHtml += '<div class="col-2"><button class="btn ha-btn ' + (isOn ? "on" : "") + '" onclick="toggleHa(\'' + escHtml(c.entity_id) + '\')">' +
+            '<span>' + (c.kind === "script" ? "▶ " : (isOn ? "💡 " : "⭕ ")) + escHtml(c.name) + '</span>' +
+            '<span class="ha-state">' + (c.kind === "script" ? "點擊執行" : (isOn ? "開啟中" : "已關閉")) + '</span>' +
+            '</button></div>';
+        }
+        $("haGrid").innerHTML = hHtml || '<div class="col-2" style="width:100%"><div class="card" style="color:#94a3b8;font-size:13px;">尚無可控制的智慧家庭開關</div></div>';
+
+        // 夜間模式按鈕與自動暗屏
+        $("btnNight").innerHTML = d.night_mode ? "☀️ 關閉夜間模式（喚醒機櫃）" : "🌙 開啟機櫃夜間模式";
+        $("btnNight").className = d.night_mode ? "btn on" : "btn";
+        if (d.night_mode && iph.auto_night_dim && !hasCritical && !dimManual) {
+          $("dimOverlay").className = "dim-overlay show";
+          $("dimInfo").innerHTML = "機櫃夜間模式中 · 點一下喚醒";
+        }
+
+        // 本機狀態
+        var devLines = [];
+        devLines.push("USB 直連 Pi 4：<b>" + (iph.usb_connected ? "已連接" : "未連接") + "</b>");
+        devLines.push("越獄 SSH 連線：<b>" + (iph.ssh_reachable ? "已連線" : "尚未連線") + "</b>");
+        devLines.push("目前電量：<b>" + (typeof iph.battery_pct === "number" ? (iph.battery_pct + "%") : "未讀到") + (iph.charging ? "（充電中）" : "") + "</b>");
+        if (iph.battery_temp_c) devLines.push("電池溫度：<b>" + iph.battery_temp_c + "°C</b>");
+        devLines.push("防膨脹充電保護：<b>" + (iph.guard_enabled ? ("啟用中 (" + iph.battery_min + "%–" + iph.battery_max + "%)") : "未啟用") + "</b>");
+        $("devDetails").innerHTML = devLines.join("<br/>");
+      }
+
+      window.fetchOverview = function (manual) {
+        apiRequest("GET", "/api/kiosk/overview", null, function (status, data) {
+          if (status === 401 || status === 403) {
+            setToken("");
+            showLogin("憑證已過期或已登出，請重新登入");
+            return;
+          }
+          if (status !== 200) {
+            $("pillNet").innerHTML = "斷線";
+            $("pillNet").className = "pill crit";
+            if (manual) showToast("讀取失敗 (" + status + ")");
+            return;
+          }
+          renderOverview(data);
+          if (manual) showToast("已更新最新機櫃狀態");
+        });
+      };
+
+      window.toggleHa = function (entityId) {
+        showToast("送出指令中...");
+        apiRequest("POST", "/api/kiosk/action", { action: "toggle_ha", entity_id: entityId }, function (status) {
+          if (status === 200) {
+            showToast("已切換開關");
+            setTimeout(function () { window.fetchOverview(false); }, 600);
+          } else {
+            showToast("切換失敗 (" + status + ")");
+          }
+        });
+      };
+
+      window.runAction = function (act) {
+        showToast("執行中...");
+        apiRequest("POST", "/api/kiosk/action", { action: act }, function (status, data) {
+          if (status === 200) {
+            showToast("指令完成");
+            setTimeout(function () { window.fetchOverview(false); }, 800);
+          } else {
+            showToast((data && data.detail) ? data.detail : "執行失敗");
+          }
+        });
+      };
+
+      function showLogin(errMsg) {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        $("appView").className = "app hidden";
+        $("loginView").className = "main";
+        if (errMsg) {
+          $("loginErr").innerHTML = escHtml(errMsg);
+          $("loginErr").className = "err-msg";
+        } else {
+          $("loginErr").className = "err-msg hidden";
+        }
+      }
+
+      function enterApp() {
+        $("loginView").className = "main hidden";
+        $("appView").className = "app";
+        window.fetchOverview(false);
+        if (pollTimer) clearInterval(pollTimer);
+        pollTimer = setInterval(function () { window.fetchOverview(false); }, 5000);
+      }
+
+      window.doLogin = function () {
+        var u = ($("inpUser").value || "").replace(/^\s+|\s+$/g, "");
+        var p = $("inpPass").value || "";
+        if (!u || !p) { showLogin("請輸入帳號與密碼"); return; }
+        apiRequest("POST", "/api/auth/login", { username: u, password: p }, function (status, data) {
+          if (status !== 200) {
+            showLogin((data && data.detail) ? data.detail : "帳號或密碼錯誤");
+            return;
+          }
+          var shortTok = data.access_token || data.token || "";
+          if (shortTok) setToken(shortTok);
+          // 立即換發 365 天最小權限副屏 Token
+          apiRequest("POST", "/api/kiosk/issue-token", {}, function (st2, d2) {
+            if (st2 === 200 && d2 && d2.token) {
+              setToken(d2.token);
+            }
+            enterApp();
+            showToast("已綁定 365 天副屏模式");
+          });
+        });
+      };
+
+      window.doLogout = function () {
+        setToken("");
+        showLogin("已清除副屏憑證");
+      };
+
+      // 初始化
+      consumeHashToken();
+      updateClock();
+      setInterval(updateClock, 1000);
+      if (getToken()) {
+        enterApp();
+      } else {
+        showLogin("");
+      }
+    })();
+  </script>
+</body>
+</html>

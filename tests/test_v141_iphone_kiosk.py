@@ -1,0 +1,108 @@
+import asyncio
+import os
+import re
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MASTER_DIR = os.path.join(ROOT, "master")
+if MASTER_DIR not in sys.path:
+    sys.path.insert(0, MASTER_DIR)
+
+from core.database import DatabaseManager
+from services.iphone_kiosk_service import IPhoneKioskService, parse_ideviceinfo_kv
+
+
+class _FakeHA:
+    def __init__(self):
+        self.calls = []
+
+    async def toggle_entity(self, entity_id: str, state: str = "toggle"):
+        self.calls.append((entity_id, state))
+        return {"status": "success", "entity_id": entity_id, "state": state}
+
+
+class TestV141IPhoneKiosk(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.db = DatabaseManager(self.tmp.name)
+        self.ha = _FakeHA()
+        self.svc = IPhoneKioskService(self.db, ha_service=self.ha)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_01_encrypted_ssh_password_and_config_bounds(self):
+        saved = self.svc.save_config({
+            "connection_mode": "usb",
+            "host": "127.0.0.1",
+            "port": 2222,
+            "username": "root",
+            "ssh_password": "my-secret-ios-password",
+            "ha_charger_entity": "switch.iphone_charger",
+            "battery_min": 40,
+            "battery_max": 75,
+            "battery_guard_enabled": True,
+        })
+        self.assertTrue(saved["has_ssh_password"])
+        self.assertNotIn("ssh_password", saved)
+        self.assertNotIn("ssh_password_enc", saved)
+        self.assertTrue(saved["kiosk_url"].endswith("/kiosk"))
+
+        raw = self.db.get_meta("rack_iphone_kiosk_cfg_v1")
+        self.assertNotIn("my-secret-ios-password", raw)
+        self.assertEqual(self.svc.get_config(include_secret=True)["ssh_password"], "my-secret-ios-password")
+
+    def test_02_parse_ideviceinfo_and_battery_guard(self):
+        kv = parse_ideviceinfo_kv("ProductType: iPhone7,2\nProductVersion: 12.5.7\nBatteryCurrentCapacity: 78\n")
+        self.assertEqual(kv["ProductType"], "iPhone7,2")
+        self.assertEqual(kv["ProductVersion"], "12.5.7")
+
+        self.svc.save_config({
+            "ha_charger_entity": "switch.iphone_charger",
+            "battery_min": 40,
+            "battery_max": 75,
+            "battery_guard_enabled": True,
+        })
+        # 模擬 78% -> 自動斷電 (off)
+        self.svc.get_full_status = lambda force=False: {"battery_pct": 78, "charging": True}
+        r1 = asyncio.run(self.svc.evaluate_battery_guard_async(force=True))
+        self.assertEqual(r1["action"], "turn_off")
+        self.assertEqual(self.ha.calls[-1], ("switch.iphone_charger", "off"))
+
+        # 模擬 38% -> 自動復電 (on)
+        self.svc.get_full_status = lambda force=False: {"battery_pct": 38, "charging": False}
+        r2 = asyncio.run(self.svc.evaluate_battery_guard_async(force=True))
+        self.assertEqual(r2["action"], "turn_on")
+        self.assertEqual(self.ha.calls[-1], ("switch.iphone_charger", "on"))
+
+        # 模擬 60% -> 維持現狀 (hold)
+        prev_len = len(self.ha.calls)
+        self.svc.get_full_status = lambda force=False: {"battery_pct": 60, "charging": False}
+        r3 = asyncio.run(self.svc.evaluate_battery_guard_async(force=True))
+        self.assertEqual(r3["action"], "hold")
+        self.assertEqual(len(self.ha.calls), prev_len)
+
+    def test_03_kiosk_html_strict_es5_ios12_compatibility(self):
+        kiosk_path = os.path.join(MASTER_DIR, "kiosk", "kiosk.html")
+        self.assertTrue(os.path.exists(kiosk_path))
+        with open(kiosk_path, "r", encoding="utf-8") as f:
+            html = f.read()
+        m = re.search(r"<script>([\s\S]*?)</script>", html)
+        self.assertIsNotNone(m)
+        js = m.group(1)
+        for forbidden in ("const ", "let ", "=>", "?.", "??", "async "):
+            self.assertNotIn(forbidden, js, f"iOS 12 ES5 不相容語法出現在 kiosk.html: {forbidden}")
+
+    def test_04_kiosk_role_least_privilege_rbac(self):
+        import server as srv
+        self.assertIsNone(srv._check_rbac_permission("kiosk", "GET", "/api/kiosk/overview"))
+        self.assertIsNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/action"))
+        self.assertIsNotNone(srv._check_rbac_permission("kiosk", "GET", "/api/system/users"))
+        self.assertIsNotNone(srv._check_rbac_permission("kiosk", "POST", "/api/plugins"))
+        self.assertIsNotNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/iphone/command"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
