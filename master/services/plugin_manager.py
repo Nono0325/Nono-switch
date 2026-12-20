@@ -91,7 +91,22 @@ OFFICIAL_CATALOG: List[Dict[str, Any]] = [
         "icon": "⚙️",
         "group": "system",
         "version": "11.0.0",
-        "description": "Ed25519 授權、Auto-OTA v2 自動更新、RBAC 權限與插件管理中心",
+        "description": "Ed25519 授權、Auto-OTA v2 自動更新、RBAC 權限與備援容災",
+        "tier": "community",
+        "core": True,
+        "removable": False,
+        "enabled": True,
+        "source": "core",
+        "config": {},
+    },
+    {
+        "id": "core_store",
+        "tab_id": "store",
+        "name": "Rack Store 插件商店",
+        "icon": "🧩",
+        "group": "system",
+        "version": "13.1.0",
+        "description": "統一管理原生插件、Docker 容器套件、場景套件包、GitHub Manifest v2 安裝與設定匯出還原",
         "tier": "community",
         "core": True,
         "removable": False,
@@ -486,7 +501,79 @@ DOCKER_PLUGIN_CATALOG: List[Dict[str, Any]] = [
         "env": ["TZ=Asia/Taipei"],
         "description": "私人家庭影院伺服器，自動刮削海報與字幕，手機／電腦／電視直連 AGX NVMe 順暢播放",
     },
+    {
+        "id": "docker_paperless",
+        "code": "P11",
+        "name": "Paperless-ngx 文件歸檔",
+        "icon": "🗂️",
+        "group": "ai",
+        "container_name": "rack-paperless",
+        "image": "ghcr.io/paperless-ngx/paperless-ngx:latest",
+        "default_node": "jetson_agx",
+        "host_port": 8010,
+        "container_port": 8000,
+        "min_ram_mb": 450,
+        "data_dir": "/mnt/Xavier/paperless",
+        "volumes": [
+            "/mnt/Xavier/paperless/data:/usr/src/paperless/data",
+            "/mnt/Xavier/paperless/media:/usr/src/paperless/media",
+            "/mnt/Xavier/paperless/consume:/usr/src/paperless/consume",
+        ],
+        "env": ["PAPERLESS_OCR_LANGUAGE=chi_tra+eng", "PAPERLESS_TIME_ZONE=Asia/Taipei"],
+        "description": "全離線 OCR 文件掃描、發票收據自動分類與全文秒搜資料庫",
+    },
+    {
+        "id": "docker_beszel",
+        "code": "P12",
+        "name": "Beszel 輕量多機監控",
+        "icon": "📉",
+        "group": "ops",
+        "container_name": "rack-beszel",
+        "image": "henrygd/beszel:latest",
+        "default_node": "kali_pi4_8g",
+        "host_port": 8090,
+        "container_port": 8090,
+        "min_ram_mb": 64,
+        "data_dir": "/opt/rack-plugins/beszel",
+        "volumes": ["/opt/rack-plugins/beszel:/beszel_data"],
+        "env": ["TZ=Asia/Taipei"],
+        "description": "超省記憶體 (<30MB) 歷史效能圖表與 Docker 容器細粒度監控中心",
+    },
 ]
+
+# E1: 場景一鍵套件包 (Starter Bundles)
+STARTER_BUNDLES: List[Dict[str, Any]] = [
+    {
+        "id": "minimal",
+        "icon": "🏠",
+        "name": "極簡穩定機櫃包",
+        "description": "僅保留受保護核心模組＋2.8 吋螢幕＋網路診斷，最乾淨無干擾",
+        "plugin_ids": ["addon_tft", "addon_net_diag"],
+    },
+    {
+        "id": "ai_workstation",
+        "icon": "🤖",
+        "name": "AI 算力與機器人包",
+        "description": "整合 Open WebUI、OpenClaw、模型算力池與 Femme Soule Discord 機器人",
+        "plugin_ids": ["addon_openwebui", "addon_openclaw", "addon_ai_pool", "addon_femme_soule_bot", "addon_tft"],
+    },
+    {
+        "id": "home_cloud",
+        "icon": "🏡",
+        "name": "家庭私有雲與智慧宅包",
+        "description": "整合 Docker 私有雲艦隊、智慧家庭 HA、網路診斷與 2.8 吋螢幕",
+        "plugin_ids": ["addon_docker", "addon_ha", "addon_net_diag", "addon_tft"],
+    },
+    {
+        "id": "finance_intel",
+        "icon": "📈",
+        "name": "金融監控與情報雷達包",
+        "description": "整合 OKX 帳戶與量化中心、每日國際新聞與 GitHub 熱門專案雷達",
+        "plugin_ids": ["addon_quant", "addon_news", "addon_github", "addon_tft"],
+    },
+]
+
+_STARTER_BUNDLE_MAP = {b["id"]: b for b in STARTER_BUNDLES}
 
 _DOCKER_PLUGIN_MAP = {p["id"]: p for p in DOCKER_PLUGIN_CATALOG}
 
@@ -872,3 +959,430 @@ class PluginManager:
         except Exception:
             pass
         return {"status": "uninstalled", "id": plugin_id, "purge_data": purge_data}
+
+    # ==========================================================================
+    #  E0: 跨裝置 UI 偏好同步（常用釘選 & 折疊狀態，自動與 enabled_tabs 對齊）
+    # ==========================================================================
+    UI_PREFS_KEY = "rack_ui_prefs_v1"
+    DEFAULT_PINNED_TABS = ["rack", "quant", "femme_soule", "news", "store"]
+
+    def get_ui_prefs(self) -> Dict[str, Any]:
+        reg = self.list_plugins()
+        enabled_set = set(reg.get("enabled_tabs") or []) | {"rack", "settings", "store"}
+        raw = self.db.get_meta(self.UI_PREFS_KEY)
+        prefs: Dict[str, Any] = {}
+        if raw:
+            try:
+                prefs = json.loads(raw) or {}
+            except Exception:
+                prefs = {}
+        pinned = prefs.get("pinned_tabs")
+        if not isinstance(pinned, list):
+            pinned = list(self.DEFAULT_PINNED_TABS)
+        # 嚴格過濾已刪除／已停用的插件，確保手機與電腦永遠一致
+        cleaned_pinned = []
+        for t in pinned:
+            ts = str(t or "").strip()
+            if ts and ts in enabled_set and ts not in cleaned_pinned:
+                cleaned_pinned.append(ts)
+        if "rack" not in cleaned_pinned:
+            cleaned_pinned.insert(0, "rack")
+        collapsed = prefs.get("collapsed_groups")
+        if not isinstance(collapsed, dict):
+            collapsed = {}
+        return {
+            "pinned_tabs": cleaned_pinned[:12],
+            "collapsed_groups": {str(k): bool(v) for k, v in collapsed.items()},
+            "updated_at": int(prefs.get("updated_at") or 0),
+        }
+
+    def save_ui_prefs(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        cur = self.get_ui_prefs()
+        reg = self.list_plugins()
+        enabled_set = set(reg.get("enabled_tabs") or []) | {"rack", "settings", "store"}
+        if isinstance(payload.get("pinned_tabs"), list):
+            new_p = []
+            for t in payload["pinned_tabs"]:
+                ts = str(t or "").strip()
+                if ts and ts in enabled_set and ts not in new_p:
+                    new_p.append(ts)
+            cur["pinned_tabs"] = new_p[:12]
+        if isinstance(payload.get("collapsed_groups"), dict):
+            cur["collapsed_groups"] = {str(k): bool(v) for k, v in payload["collapsed_groups"].items()}
+        cur["updated_at"] = int(time.time())
+        self.db.set_meta(self.UI_PREFS_KEY, json.dumps(cur, ensure_ascii=False))
+        return self.get_ui_prefs()
+
+    # ==========================================================================
+    #  E1: 場景一鍵套件包 (Starter Bundles)
+    # ==========================================================================
+    def list_bundles(self) -> List[Dict[str, Any]]:
+        installed_enabled = {p["id"] for p in self._ensure_initialized() if p.get("enabled", True)}
+        out = []
+        for b in STARTER_BUNDLES:
+            pids = b["plugin_ids"]
+            matched = sum(1 for pid in pids if pid in installed_enabled)
+            out.append({
+                **b,
+                "total_count": len(pids),
+                "installed_count": matched,
+                "active": matched == len(pids),
+                "plugin_names": [(_OFFICIAL_MAP.get(pid) or {}).get("name", pid) for pid in pids],
+            })
+        return out
+
+    def apply_bundle(self, bundle_id: str, exclusive: bool = False) -> Dict[str, Any]:
+        spec = _STARTER_BUNDLE_MAP.get(bundle_id)
+        if not spec:
+            raise KeyError(f"找不到場景套件包：{bundle_id}")
+        target_ids = set(spec["plugin_ids"])
+        items = self._ensure_initialized()
+        by_id = {p["id"]: p for p in items}
+        now = int(time.time())
+        added, enabled, disabled = [], [], []
+
+        for pid in target_ids:
+            if pid in by_id:
+                if not by_id[pid].get("enabled", True):
+                    by_id[pid]["enabled"] = True
+                    by_id[pid]["updated_at"] = now
+                    enabled.append(pid)
+            elif pid in _OFFICIAL_MAP:
+                item = copy.deepcopy(_OFFICIAL_MAP[pid])
+                item["enabled"] = True
+                item["installed_at"] = now
+                item["updated_at"] = now
+                items.append(item)
+                by_id[pid] = item
+                added.append(pid)
+
+        if exclusive:
+            for p in items:
+                if not p.get("core") and p.get("source") == "official" and p["id"] not in target_ids:
+                    if p.get("enabled", True):
+                        p["enabled"] = False
+                        p["updated_at"] = now
+                        disabled.append(p["id"])
+
+        self._save_all(items)
+        return {
+            "status": "applied",
+            "bundle_id": bundle_id,
+            "bundle_name": spec["name"],
+            "added": added,
+            "enabled": enabled,
+            "disabled": disabled,
+            "registry": self.list_plugins(),
+            "bundles": self.list_bundles(),
+            "ui_prefs": self.get_ui_prefs(),
+        }
+
+    # ==========================================================================
+    #  E2: Plugin Manifest v2 (GitHub Repo / JSON URL 審查與一鍵安裝)
+    # ==========================================================================
+    @staticmethod
+    def _normalize_manifest_urls(raw_url: str) -> List[str]:
+        from urllib.parse import urlparse
+        import ipaddress
+        url = (raw_url or "").strip()
+        if not url.startswith(("https://", "http://")):
+            raise ValueError("Manifest 來源網址必須以 https:// 或 http:// 開頭")
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if not host or host in ("localhost", "127.0.0.1", "::1"):
+            raise ValueError("安全防護：禁止讀取本機迴環位址作為遠端 Manifest")
+        try:
+            ip_obj = ipaddress.ip_address(host)
+            if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved:
+                raise ValueError("安全防護：禁止讀取私網或保留位址作為遠端 Manifest")
+        except ValueError as ve:
+            if "安全防護" in str(ve):
+                raise
+        # 支援直接貼 GitHub Repo URL（如 https://github.com/owner/repo）自動轉 raw rack-plugin.json
+        if host == "github.com":
+            parts = [p for p in parsed.path.strip("/").split("/") if p]
+            if len(parts) >= 2:
+                owner, repo = parts[0], parts[1].removesuffix(".git")
+                if len(parts) >= 5 and parts[2] == "blob":
+                    branch = parts[3]
+                    rel = "/".join(parts[4:])
+                    return [f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{rel}"]
+                return [
+                    f"https://raw.githubusercontent.com/{owner}/{repo}/main/rack-plugin.json",
+                    f"https://raw.githubusercontent.com/{owner}/{repo}/master/rack-plugin.json",
+                ]
+        return [url]
+
+    @staticmethod
+    def validate_manifest_v2(manifest: Dict[str, Any], source_url: str = "") -> Dict[str, Any]:
+        if not isinstance(manifest, dict):
+            raise ValueError("Manifest 格式錯誤：必須為 JSON 物件")
+        name = str(manifest.get("name") or "").strip()
+        if not name:
+            raise ValueError("Manifest 缺少必要欄位 `name`")
+        raw_id = str(manifest.get("id") or "").strip().lower()
+        if not raw_id:
+            slug = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "ext"
+            raw_id = f"ext_{slug[:24]}"
+        if not PLUGIN_ID_RE.match(raw_id):
+            raise ValueError("Manifest `id` 僅允許小寫英數、底線與連字號 (2-48 字元)")
+        ptype = str(manifest.get("type") or "web_embed").strip().lower()
+        if ptype not in ("web_embed", "docker_app", "widget_webhook"):
+            ptype = "web_embed"
+        group = str(manifest.get("group") or "extras").strip().lower()
+        if group not in VALID_GROUPS:
+            group = "extras"
+        embed_url = str(manifest.get("embed_url") or manifest.get("url") or "").strip()
+        if embed_url and not embed_url.startswith(("http://", "https://", "/")):
+            raise ValueError("Manifest `embed_url` 必須以 http://、https:// 或 / 開頭")
+        permissions = manifest.get("permissions")
+        if not isinstance(permissions, list):
+            permissions = ["ui_tab"] if embed_url else []
+        return {
+            "id": raw_id,
+            "name": name[:48],
+            "icon": str(manifest.get("icon") or "🧩").strip()[:8],
+            "version": str(manifest.get("version") or "1.0.0").strip()[:24],
+            "author": str(manifest.get("author") or "Community").strip()[:48],
+            "type": ptype,
+            "group": group,
+            "description": str(manifest.get("description") or "社群 Manifest v2 外掛插件").strip()[:200],
+            "embed_url": embed_url,
+            "open_mode": "new_tab" if str(manifest.get("open_mode") or "").lower() == "new_tab" else "iframe",
+            "permissions": [str(p)[:32] for p in permissions[:8]],
+            "manifest_url": source_url,
+            "config": manifest.get("config") if isinstance(manifest.get("config"), dict) else {},
+        }
+
+    async def fetch_and_install_manifest(
+        self,
+        url: str = "",
+        manifest_inline: Optional[Dict[str, Any]] = None,
+        preview_only: bool = False,
+    ) -> Dict[str, Any]:
+        import httpx
+        resolved_url = (url or "").strip()
+        raw_manifest = manifest_inline
+        if raw_manifest is None:
+            candidates = self._normalize_manifest_urls(resolved_url)
+            last_err = ""
+            async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+                for cand in candidates:
+                    try:
+                        r = await client.get(cand, headers={"User-Agent": "RackMaster-Store/13.1"})
+                        if r.status_code == 200:
+                            raw_manifest = r.json()
+                            resolved_url = cand
+                            break
+                        last_err = f"HTTP {r.status_code}"
+                    except Exception as e:
+                        last_err = str(e) or type(e).__name__
+            if raw_manifest is None:
+                raise RuntimeError(f"無法讀取遠端 rack-plugin.json（{last_err or '找不到檔案'}）")
+
+        validated = self.validate_manifest_v2(raw_manifest, source_url=resolved_url)
+        if preview_only:
+            return {"status": "preview", "manifest": validated}
+
+        # 若已安裝同 ID 則更新版本與欄位，否則安裝新插件
+        items = self._ensure_initialized()
+        existing = next((p for p in items if p["id"] == validated["id"]), None)
+        if existing:
+            if existing.get("core"):
+                raise ValueError("禁止覆蓋受保護的核心模組")
+            cfg = dict(existing.get("config") or {})
+            cfg.update(validated.get("config") or {})
+            cfg["manifest_url"] = resolved_url
+            cfg["author"] = validated["author"]
+            cfg["plugin_type"] = validated["type"]
+            updated = self.update_plugin(validated["id"], {
+                "name": validated["name"],
+                "icon": validated["icon"],
+                "version": validated["version"],
+                "group": validated["group"],
+                "description": validated["description"],
+                "embed_url": validated["embed_url"],
+                "open_mode": validated["open_mode"],
+                "enabled": True,
+                "config": cfg,
+            })
+            return {"status": "updated", "plugin": updated, "manifest": validated, "registry": self.list_plugins()}
+
+        cfg = dict(validated.get("config") or {})
+        cfg["manifest_url"] = resolved_url
+        cfg["author"] = validated["author"]
+        cfg["plugin_type"] = validated["type"]
+        installed = self.install_plugin({
+            "id": validated["id"],
+            "name": validated["name"],
+            "icon": validated["icon"],
+            "version": validated["version"],
+            "group": validated["group"],
+            "description": validated["description"],
+            "embed_url": validated["embed_url"],
+            "open_mode": validated["open_mode"],
+            "config": cfg,
+        })
+        return {"status": "installed", "plugin": installed, "manifest": validated, "registry": self.list_plugins()}
+
+    # ==========================================================================
+    #  E3: 插件設定一鍵匯出／匯入 (plugins-profile.json) + 首頁動態 Widget 插槽
+    # ==========================================================================
+    def export_profile(self) -> Dict[str, Any]:
+        items = self._ensure_initialized()
+        return {
+            "schema": "rack-master-plugins-v2",
+            "exported_at": int(time.time()),
+            "official_states": [
+                {"id": p["id"], "enabled": bool(p.get("enabled", True)), "name": p.get("name"), "icon": p.get("icon")}
+                for p in items if p.get("source") in ("core", "official")
+            ],
+            "removed_official_ids": [
+                c["id"] for c in OFFICIAL_CATALOG
+                if not c["core"] and c["id"] not in {p["id"] for p in items}
+            ],
+            "custom_plugins": [copy.deepcopy(p) for p in items if p.get("source") == "custom"],
+            "ui_prefs": self.get_ui_prefs(),
+        }
+
+    def import_profile(self, profile: Dict[str, Any]) -> Dict[str, Any]:
+        if not isinstance(profile, dict) or profile.get("schema") != "rack-master-plugins-v2":
+            raise ValueError("設定檔格式不符，需要 schema = rack-master-plugins-v2")
+        now = int(time.time())
+        removed_ids = set(profile.get("removed_official_ids") or [])
+        state_map = {
+            str(s.get("id")): s for s in (profile.get("official_states") or [])
+            if isinstance(s, dict) and s.get("id")
+        }
+        rebuilt: List[Dict[str, Any]] = []
+        for c in OFFICIAL_CATALOG:
+            if not c["core"] and c["id"] in removed_ids:
+                continue
+            item = copy.deepcopy(c)
+            st = state_map.get(c["id"])
+            if st:
+                if not c["core"] and "enabled" in st:
+                    item["enabled"] = bool(st["enabled"])
+                if st.get("name"):
+                    item["name"] = str(st["name"])[:48]
+                if st.get("icon"):
+                    item["icon"] = str(st["icon"])[:8]
+            item["installed_at"] = now
+            item["updated_at"] = now
+            rebuilt.append(item)
+
+        seen_custom = {p["id"] for p in rebuilt}
+        for cp in (profile.get("custom_plugins") or []):
+            if not isinstance(cp, dict):
+                continue
+            pid = str(cp.get("id") or "").strip().lower()
+            if not pid or pid in seen_custom or not PLUGIN_ID_RE.match(pid):
+                continue
+            embed_url = str(cp.get("embed_url") or "").strip()
+            if embed_url and not embed_url.startswith(("http://", "https://", "/")):
+                continue
+            seen_custom.add(pid)
+            rebuilt.append({
+                "id": pid,
+                "tab_id": f"plugin_{pid}",
+                "name": str(cp.get("name") or pid)[:48],
+                "icon": str(cp.get("icon") or "🧩")[:8],
+                "group": cp.get("group") if cp.get("group") in VALID_GROUPS else "extras",
+                "version": str(cp.get("version") or "1.0.0")[:24],
+                "description": str(cp.get("description") or "")[:200],
+                "tier": "community",
+                "core": False,
+                "removable": True,
+                "enabled": bool(cp.get("enabled", True)),
+                "source": "custom",
+                "embed_url": embed_url,
+                "open_mode": "new_tab" if cp.get("open_mode") == "new_tab" else "iframe",
+                "config": cp.get("config") if isinstance(cp.get("config"), dict) else {},
+                "installed_at": now,
+                "updated_at": now,
+            })
+
+        # 記錄所有官方插件皆已看過，避免 removed_official_ids 在下次讀取時被自動復活
+        self.db.set_meta(
+            "rack_plugins_seen_official_v1",
+            json.dumps(sorted(c["id"] for c in OFFICIAL_CATALOG)),
+        )
+        self._save_all(rebuilt)
+        if isinstance(profile.get("ui_prefs"), dict):
+            self.save_ui_prefs(profile["ui_prefs"])
+        return {
+            "status": "imported",
+            "registry": self.list_plugins(),
+            "bundles": self.list_bundles(),
+            "ui_prefs": self.get_ui_prefs(),
+        }
+
+    def build_dashboard_widgets(self, snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
+        """E3: 依目前『已啟用』插件動態產生首頁摘要 Widget（刪掉或停用插件即自動消失）"""
+        reg = self.list_plugins()
+        enabled_tabs = set(reg.get("enabled_tabs") or [])
+        widgets: List[Dict[str, Any]] = []
+
+        if "femme_soule" in enabled_tabs:
+            widgets.append({
+                "id": "w_femme_soule",
+                "tab": "femme_soule",
+                "icon": "🍷",
+                "title": "Femme Soule Bot",
+                "value": "Discord AI 陪聊",
+                "sub": "點擊管理人設、貼圖與模型",
+                "tone": "indigo",
+            })
+        if "ha" in enabled_tabs:
+            ha = snapshot.get("homeassistant") or {}
+            sw_cnt = len(ha.get("switches") or []) + len(ha.get("scripts") or [])
+            widgets.append({
+                "id": "w_ha",
+                "tab": "ha",
+                "icon": "🏡",
+                "title": "智慧家庭 HA",
+                "value": f"{sw_cnt} 個實體" if sw_cnt else ("已連線" if ha.get("online") else "待連線"),
+                "sub": "Google Home Matter 橋接",
+                "tone": "emerald" if ha.get("online") else "slate",
+            })
+        if "news" in enabled_tabs:
+            widgets.append({
+                "id": "w_news",
+                "tab": "news",
+                "icon": "📰",
+                "title": "每日國際新聞",
+                "value": "AI 晨報就緒",
+                "sub": "自訂關注領域與重點摘要",
+                "tone": "sky",
+            })
+        if "github_trending" in enabled_tabs:
+            widgets.append({
+                "id": "w_github",
+                "tab": "github_trending",
+                "icon": "🐙",
+                "title": "GitHub 熱門專案",
+                "value": "本週趨勢雷達",
+                "sub": "30 秒本地 AI README 速讀",
+                "tone": "amber",
+            })
+        if "docker" in enabled_tabs:
+            widgets.append({
+                "id": "w_docker",
+                "tab": "docker",
+                "icon": "🐳",
+                "title": "容器私有雲艦隊",
+                "value": "跨節點容器管理",
+                "sub": "一鍵升級快照與安全回滾",
+                "tone": "sky",
+            })
+        for cn in (reg.get("custom_nav") or [])[:4]:
+            widgets.append({
+                "id": f"w_{cn['plugin_id']}",
+                "tab": cn["id"],
+                "icon": cn.get("icon") or "🧩",
+                "title": cn.get("label") or cn["plugin_id"],
+                "value": "自訂插件",
+                "sub": cn.get("description") or cn.get("embed_url") or "點擊開啟工作台",
+                "tone": "violet",
+            })
+        return widgets

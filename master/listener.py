@@ -438,6 +438,8 @@ class RackListener:
             snapshot["compute_queue"] = {"busy": False, "queued_count": 0}
         try:
             snapshot["plugins_nav"] = self.plugin_manager.list_plugins()
+            snapshot["ui_prefs"] = self.plugin_manager.get_ui_prefs()
+            snapshot["plugin_widgets"] = self.plugin_manager.build_dashboard_widgets(snapshot)
         except Exception:
             pass
         return snapshot

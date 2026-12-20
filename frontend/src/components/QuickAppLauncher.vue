@@ -68,9 +68,16 @@ import { useI18n } from '../i18n'
 
 const { t } = useI18n()
 const props = defineProps({
-  embedConfig: { type: Object, default: () => ({}) }
+  embedConfig: { type: Object, default: () => ({}) },
+  enabledTabs: { type: Array, default: null }
 })
 const emit = defineEmits(['navigate', 'toast'])
+
+function isTabEnabled(tabId) {
+  if (!tabId) return true
+  if (!Array.isArray(props.enabledTabs)) return true
+  return props.enabledTabs.includes(tabId)
+}
 
 const agBlockRate = ref(null)
 const courseDocs = ref(0)
@@ -107,33 +114,35 @@ const tiles = computed(() => {
   const memosHref = subUrl('notes', appUrls.value.memos)
   const n8nHref = subUrl('n8n', appUrls.value.n8n)
   const statusHref = subUrl('status', appUrls.value.uptime_kuma)
-  return [
+  const all = [
     nasHref
-      ? { id: 'nas_web', icon: '📁', title: 'Cloud NAS', sub: nasHref.replace(/^https?:\/\//, ''), href: nasHref }
-      : { id: 'nas_web', icon: '📁', title: 'Cloud NAS', sub: t('NAS 與時光機'), tab: 'nas' },
-    { id: 'courses', icon: '🎓', title: t('課程講義秒查'), sub: t('PPT / PDF 秒搜'), tab: 'courses', badge: courseDocs.value > 0 ? String(courseDocs.value) : '' },
-    { id: 'openwebui', icon: '💬', title: 'Open WebUI', sub: t('本地 AI 對話台'), tab: 'openwebui' },
-    { id: 'models', icon: '🔥', title: t('模型雷達'), sub: t('一鍵拉取新模型'), tab: 'ai' },
+      ? { id: 'nas_web', icon: '📁', title: 'Cloud NAS', sub: nasHref.replace(/^https?:\/\//, ''), href: nasHref, tabReq: 'nas' }
+      : { id: 'nas_web', icon: '📁', title: 'Cloud NAS', sub: t('NAS 與時光機'), tab: 'nas', tabReq: 'nas' },
+    { id: 'courses', icon: '🎓', title: t('課程講義秒查'), sub: t('PPT / PDF 秒搜'), tab: 'courses', tabReq: 'courses', badge: courseDocs.value > 0 ? String(courseDocs.value) : '' },
+    { id: 'openwebui', icon: '💬', title: 'Open WebUI', sub: t('本地 AI 對話台'), tab: 'openwebui', tabReq: 'openwebui' },
+    { id: 'models', icon: '🔥', title: t('模型雷達'), sub: t('一鍵拉取新模型'), tab: 'ai', tabReq: 'ai' },
     memosHref
-      ? { id: 'memos', icon: '📝', title: t('Memos 筆記'), sub: memosHref.replace(/^https?:\/\//, ''), href: memosHref, online: appStatus.value.memos }
-      : { id: 'memos', icon: '📝', title: t('Memos 筆記'), sub: t('私有雲筆記'), tab: 'docker', online: appStatus.value.memos },
+      ? { id: 'memos', icon: '📝', title: t('Memos 筆記'), sub: memosHref.replace(/^https?:\/\//, ''), href: memosHref, tabReq: 'docker', online: appStatus.value.memos }
+      : { id: 'memos', icon: '📝', title: t('Memos 筆記'), sub: t('私有雲筆記'), tab: 'docker', tabReq: 'docker', online: appStatus.value.memos },
     n8nHref
-      ? { id: 'n8n', icon: '⚡', title: t('n8n 自動化'), sub: n8nHref.replace(/^https?:\/\//, ''), href: n8nHref, online: appStatus.value.n8n }
-      : { id: 'n8n', icon: '⚡', title: t('n8n 自動化'), sub: t('工作流引擎'), tab: 'docker', online: appStatus.value.n8n },
+      ? { id: 'n8n', icon: '⚡', title: t('n8n 自動化'), sub: n8nHref.replace(/^https?:\/\//, ''), href: n8nHref, tabReq: 'docker', online: appStatus.value.n8n }
+      : { id: 'n8n', icon: '⚡', title: t('n8n 自動化'), sub: t('工作流引擎'), tab: 'docker', tabReq: 'docker', online: appStatus.value.n8n },
     statusHref
-      ? { id: 'status', icon: '📊', title: t('狀態看板'), sub: statusHref.replace(/^https?:\/\//, ''), href: statusHref, online: appStatus.value.uptime_kuma }
-      : { id: 'status', icon: '📊', title: t('狀態看板'), sub: t('服務監控'), tab: 'docker', online: appStatus.value.uptime_kuma },
-    { id: 'adguard', icon: '🛡️', title: 'AdGuard DNS', sub: t('全屋去廣告防護'), tab: 'netsec', badge: agBlockRate.value !== null ? `${agBlockRate.value}%` : '' },
+      ? { id: 'status', icon: '📊', title: t('狀態看板'), sub: statusHref.replace(/^https?:\/\//, ''), href: statusHref, tabReq: 'docker', online: appStatus.value.uptime_kuma }
+      : { id: 'status', icon: '📊', title: t('狀態看板'), sub: t('服務監控'), tab: 'docker', tabReq: 'docker', online: appStatus.value.uptime_kuma },
+    { id: 'adguard', icon: '🛡️', title: 'AdGuard DNS', sub: t('全屋去廣告防護'), tab: 'netsec', tabReq: 'netsec', badge: agBlockRate.value !== null ? `${agBlockRate.value}%` : '' },
   ]
+  return all.filter(item => isTabEnabled(item.tabReq || item.tab))
 })
 
 async function loadMeta() {
   try {
-    const [ag, ka, cs] = await Promise.all([
+    const reqs = [
       apiFetch('/api/v80/adguard/overview').catch(() => null),
-      apiFetch('/api/v80/kali-apps/overview').catch(() => null),
-      apiFetch('/api/v80/courses/overview').catch(() => null),
-    ])
+      isTabEnabled('docker') ? apiFetch('/api/v80/kali-apps/overview').catch(() => null) : Promise.resolve(null),
+      isTabEnabled('courses') ? apiFetch('/api/v80/courses/overview').catch(() => null) : Promise.resolve(null),
+    ]
+    const [ag, ka, cs] = await Promise.all(reqs)
     if (ag && ag.online) agBlockRate.value = ag.block_rate_pct ?? 0
     if (cs) courseDocs.value = cs.total_docs || 0
     if (ka && Array.isArray(ka.apps)) {

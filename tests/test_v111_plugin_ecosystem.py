@@ -88,9 +88,10 @@ class TestV111PluginEcosystem(unittest.TestCase):
             self.assertIn(tab, reg["enabled_tabs"])
 
         cat = self.pm.list_docker_catalog()
-        self.assertEqual(len(cat), 6)
+        self.assertGreaterEqual(len(cat), 8)
         codes = [c["code"] for c in cat]
-        self.assertEqual(codes, ["P5", "P6", "P7", "P8", "P9", "P10"])
+        for expected in ("P5", "P6", "P7", "P8", "P9", "P10", "P11", "P12"):
+            self.assertIn(expected, codes)
 
         # 驗證 dry-run 指令安全組合
         self.db.upsert_device({

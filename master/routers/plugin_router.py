@@ -13,7 +13,56 @@ def create_plugin_router(listener) -> APIRouter:
     def get_plugins():
         data = listener.plugin_manager.list_plugins()
         data["docker_catalog"] = listener.plugin_manager.list_docker_catalog(docker_fleet=listener.docker_fleet)
+        data["bundles"] = listener.plugin_manager.list_bundles()
+        data["ui_prefs"] = listener.plugin_manager.get_ui_prefs()
         return data
+
+    @router.get("/ui-prefs")
+    def get_ui_prefs():
+        return listener.plugin_manager.get_ui_prefs()
+
+    @router.post("/ui-prefs")
+    def save_ui_prefs(payload: dict):
+        return listener.plugin_manager.save_ui_prefs(payload or {})
+
+    @router.get("/bundles")
+    def get_starter_bundles():
+        return {"bundles": listener.plugin_manager.list_bundles()}
+
+    @router.post("/bundles/{bundle_id}/apply")
+    def apply_starter_bundle(bundle_id: str, payload: dict = None):
+        exclusive = bool((payload or {}).get("exclusive", False))
+        try:
+            return listener.plugin_manager.apply_bundle(bundle_id, exclusive=exclusive)
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.post("/manifest/install")
+    async def install_from_manifest(payload: dict):
+        p = payload or {}
+        try:
+            return await listener.plugin_manager.fetch_and_install_manifest(
+                url=str(p.get("url") or ""),
+                manifest_inline=p.get("manifest") if isinstance(p.get("manifest"), dict) else None,
+                preview_only=bool(p.get("preview_only", False)),
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.get("/profile/export")
+    def export_plugins_profile():
+        return listener.plugin_manager.export_profile()
+
+    @router.post("/profile/import")
+    def import_plugins_profile(payload: dict):
+        try:
+            return listener.plugin_manager.import_profile(payload or {})
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     @router.get("/docker-catalog")
     def get_docker_plugin_catalog():

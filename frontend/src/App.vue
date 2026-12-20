@@ -383,6 +383,8 @@
           :quant-summary="snapshot.quant_summary"
           :storage-ha="snapshot.storage_ha"
           :embed-config="embedConfig"
+          :enabled-tabs="enabledTabsList"
+          :plugin-widgets="snapshot.plugin_widgets || []"
           :active-alerts-count="snapshot.active_alerts_count"
           @control="handleControl"
           @open-ssh="sshTarget = $event"
@@ -481,6 +483,13 @@
           @toast="showToast"
         />
 
+        <!-- E1/E2: Rack Store 獨立插件商店與 Manifest v2 擴充中心 -->
+        <PluginStoreView v-else-if="currentTab === 'store'"
+          @toast="showToast"
+          @navigate="navigateToTab"
+          @refresh="fetchSnapshot"
+        />
+
         <!-- 使用者自訂插件工作台 -->
         <div v-else-if="activeCustomPlugin" class="rm-card p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -533,25 +542,20 @@
         </div>
       </div>
 
-      <!-- M4: 手機 / iPad 底部 4 鍵單手快捷導覽列 -->
+      <!-- E0/M4: 手機 / iPad 底部 4 鍵動態單手快捷列（100% 依已啟用與常用釘選即時同步，不顯示已刪除插件） -->
       <nav class="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-rack-panel/95 backdrop-blur-md border-t border-rack-border px-2 py-1.5 grid grid-cols-4 gap-1">
         <button @click="selectNav('rack')"
           class="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium transition"
           :class="currentTab === 'rack' ? 'text-sky-400 bg-sky-500/15' : 'rm-text-secondary'">
           <span class="text-base leading-none">🏠</span>
-          <span class="mt-0.5">{{ $t('總覽') }}</span>
+          <span class="mt-0.5 truncate max-w-full px-1">{{ $t('總覽') }}</span>
         </button>
-        <button @click="selectNav('quant')"
-          class="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium transition"
-          :class="currentTab === 'quant' ? 'text-sky-400 bg-sky-500/15' : 'rm-text-secondary'">
-          <span class="text-base leading-none">📈</span>
-          <span class="mt-0.5">OKX</span>
-        </button>
-        <button @click="selectNav('courses')"
-          class="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium transition"
-          :class="currentTab === 'courses' ? 'text-sky-400 bg-sky-500/15' : 'rm-text-secondary'">
-          <span class="text-base leading-none">🎓</span>
-          <span class="mt-0.5">{{ $t('課程') }}</span>
+        <button v-for="mItem in mobileQuickItems" :key="'mob-' + mItem.id"
+          @click="selectNav(mItem.id)"
+          class="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium transition min-w-0"
+          :class="currentTab === mItem.id ? 'text-sky-400 bg-sky-500/15' : 'rm-text-secondary'">
+          <span class="text-base leading-none">{{ mItem.icon }}</span>
+          <span class="mt-0.5 truncate max-w-full px-1">{{ mItem.shortLabel || mItem.label }}</span>
         </button>
         <button @click="mobileNavOpen = true"
           class="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium transition rm-text-secondary">
@@ -567,6 +571,8 @@
         :ha="snapshot.homeassistant"
         :night-active="Boolean(snapshot.night_mode?.active)"
         :theme="theme"
+        :enabled-tabs="enabledTabsList"
+        :embed-config="embedConfig"
         @close="cmdPaletteOpen = false"
         @navigate="navigateToTab"
         @open-ssh="sshTarget = $event"
@@ -623,6 +629,7 @@ const TAB_LOADERS = {
   nas: () => import('./views/IntegrationsView.vue'),
   ha: () => import('./views/IntegrationsView.vue'),
   settings: () => import('./views/SettingsOtaView.vue'),
+  store: () => import('./views/PluginStoreView.vue'),
   tft: () => import('./components/V5OperationsSuiteCard.vue'),
   voice_notes: () => import('./views/PluginAppsView.vue'),
   subscriptions: () => import('./views/PluginAppsView.vue'),
@@ -654,6 +661,7 @@ const GitHubTrendingView = defineAsyncComponent(TAB_LOADERS.github_trending)
 const CourseHubView = defineAsyncComponent(TAB_LOADERS.courses)
 const IntegrationsView = defineAsyncComponent(TAB_LOADERS.nas)
 const SettingsOtaView = defineAsyncComponent(TAB_LOADERS.settings)
+const PluginStoreView = defineAsyncComponent(TAB_LOADERS.store)
 const V5OperationsSuiteCard = defineAsyncComponent(TAB_LOADERS.tft)
 const PluginAppsView = defineAsyncComponent(TAB_LOADERS.voice_notes)
 const CSGradAssistantView = defineAsyncComponent(TAB_LOADERS.cs_grad)
@@ -685,7 +693,7 @@ const prefsOpen = ref(false)
 const alertsOpen = ref(false)
 const wsConnected = ref(false)
 
-const DEFAULT_PINNED_TABS = ['rack', 'quant', 'courses', 'cs_grad', 'femme_soule']
+const DEFAULT_PINNED_TABS = ['rack', 'quant', 'femme_soule', 'news', 'store']
 function loadPinnedTabs() {
   try {
     const raw = localStorage.getItem('rm_pinned_tabs')
@@ -697,8 +705,20 @@ function loadPinnedTabs() {
   return [...DEFAULT_PINNED_TABS]
 }
 const pinnedTabIds = ref(loadPinnedTabs())
+let lastServerPrefsTs = 0
 function isTabPinned(id) {
   return pinnedTabIds.value.includes(id)
+}
+function persistUiPrefsToServer() {
+  apiFetch('/api/plugins/ui-prefs', {
+    method: 'POST',
+    body: {
+      pinned_tabs: pinnedTabIds.value,
+      collapsed_groups: collapsedGroups.value
+    }
+  }).then(res => {
+    if (res?.updated_at) lastServerPrefsTs = Number(res.updated_at)
+  }).catch(() => {})
 }
 function togglePinTab(id) {
   const idx = pinnedTabIds.value.indexOf(id)
@@ -708,6 +728,7 @@ function togglePinTab(id) {
     pinnedTabIds.value = [...pinnedTabIds.value, id]
   }
   try { localStorage.setItem('rm_pinned_tabs', JSON.stringify(pinnedTabIds.value)) } catch {}
+  persistUiPrefsToServer()
 }
 
 function loadCollapsedGroups() {
@@ -724,6 +745,32 @@ function isGroupCollapsed(grpId) {
 function toggleNavGroup(grpId) {
   collapsedGroups.value = { ...collapsedGroups.value, [grpId]: !collapsedGroups.value[grpId] }
   try { localStorage.setItem('rm_collapsed_nav_groups', JSON.stringify(collapsedGroups.value)) } catch {}
+  persistUiPrefsToServer()
+}
+
+function syncUiPrefsFromSnapshot(data) {
+  const up = data?.ui_prefs
+  if (!up || typeof up !== 'object') return
+  const srvTs = Number(up.updated_at || 0)
+  if (srvTs > 0 && srvTs >= lastServerPrefsTs) {
+    lastServerPrefsTs = srvTs
+    if (Array.isArray(up.pinned_tabs)) {
+      pinnedTabIds.value = up.pinned_tabs
+      try { localStorage.setItem('rm_pinned_tabs', JSON.stringify(up.pinned_tabs)) } catch {}
+    }
+    if (up.collapsed_groups && typeof up.collapsed_groups === 'object') {
+      collapsedGroups.value = up.collapsed_groups
+      try { localStorage.setItem('rm_collapsed_nav_groups', JSON.stringify(up.collapsed_groups)) } catch {}
+    }
+  } else if (Array.isArray(data?.plugins_nav?.enabled_tabs)) {
+    // 即使伺服器尚無偏好時間戳，也立即過濾掉已被刪除的釘選分頁
+    const enSet = new Set([...data.plugins_nav.enabled_tabs, 'rack', 'settings', 'store'])
+    const filtered = pinnedTabIds.value.filter(id => enSet.has(id))
+    if (filtered.length !== pinnedTabIds.value.length) {
+      pinnedTabIds.value = filtered
+      try { localStorage.setItem('rm_pinned_tabs', JSON.stringify(filtered)) } catch {}
+    }
+  }
 }
 
 function toggleSidebar() {
@@ -977,6 +1024,7 @@ const navGroups = computed(() => {
       items: [
         { id: 'privacy_ai', icon: '🧪', label: t('隱私 AI 實驗室') },
         { id: 'tft', icon: '🖥️', label: t('2.8 吋實體螢幕') },
+        { id: 'store', icon: '🧩', label: t('Rack Store 插件商店') },
         { id: 'settings', icon: '⚙️', label: t('系統設定與 OTA') }
       ]
     }
@@ -993,7 +1041,7 @@ const navGroups = computed(() => {
   return rawGroups
     .map(grp => {
       const kept = grp.items
-        .filter(item => enabledSet.has(item.id) || item.id === 'rack' || item.id === 'settings')
+        .filter(item => enabledSet.has(item.id) || item.id === 'rack' || item.id === 'settings' || item.id === 'store')
         .map(item => {
           const ov = overrides[item.id]
           if (!ov) return item
@@ -1011,6 +1059,12 @@ const navGroups = computed(() => {
     .filter(grp => grp.items.length > 0)
 })
 
+const enabledTabsList = computed(() => {
+  const arr = snapshot.value.plugins_nav?.enabled_tabs
+  if (!Array.isArray(arr)) return null
+  return Array.from(new Set([...arr, 'rack', 'settings', 'store']))
+})
+
 const pinnedNavItems = computed(() => {
   const map = new Map()
   for (const grp of navGroups.value) {
@@ -1019,6 +1073,39 @@ const pinnedNavItems = computed(() => {
     }
   }
   return pinnedTabIds.value.map(id => map.get(id)).filter(Boolean)
+})
+
+// E0: 手機底部中間 2 格動態捷徑（永遠只顯示已啟用的常用插件，絕不殘留已刪除插件）
+const mobileQuickItems = computed(() => {
+  const picked = []
+  const seen = new Set(['rack'])
+  for (const item of pinnedNavItems.value) {
+    if (!seen.has(item.id)) {
+      picked.push({ ...item, shortLabel: item.id === 'quant' ? 'OKX' : item.label.slice(0, 5) })
+      seen.add(item.id)
+      if (picked.length >= 2) return picked
+    }
+  }
+  for (const grp of navGroups.value) {
+    for (const item of grp.items) {
+      if (!seen.has(item.id)) {
+        picked.push({ ...item, shortLabel: item.id === 'quant' ? 'OKX' : item.label.slice(0, 5) })
+        seen.add(item.id)
+        if (picked.length >= 2) return picked
+      }
+    }
+  }
+  return picked
+})
+
+// E0: 前端路由守衛（若其他裝置刪除了當前檢視的插件，自動導回首頁不殘留空殼）
+watch([currentTab, enabledTabsList], ([tab, enList]) => {
+  if (!enList || tab === 'rack' || tab === 'settings' || tab === 'store') return
+  const customIds = new Set((snapshot.value.plugins_nav?.custom_nav || []).map(c => c.id))
+  if (!enList.includes(tab) && !customIds.has(tab)) {
+    selectNav('rack')
+    showToast(t('該插件已停用或移除，已自動返回首頁'))
+  }
 })
 
 const activeCustomPlugin = computed(() => {
@@ -1057,9 +1144,14 @@ function navigateToTab(target) {
     energy: 'energy',
     nas: 'nas',
     ha: 'ha',
+    femme_soule: 'femme_soule',
+    github_trending: 'github_trending',
+    net_diag: 'net_diag',
+    tft: 'tft',
+    store: 'store',
     settings: 'settings'
   }
-  selectNav(mapAlias[target] || 'rack')
+  selectNav(mapAlias[target] || target || 'rack')
 }
 
 function showToast(msg, type = 'info') {
@@ -1135,6 +1227,7 @@ async function fetchSnapshot() {
   try {
     const data = await apiFetch('/api/status')
     snapshot.value = data
+    syncUiPrefsFromSnapshot(data)
     if (data.license) license.value = data.license
     if (data.rack_name) rackName.value = data.rack_name
   } catch {}
@@ -1166,6 +1259,7 @@ function connectWebSocket() {
       }
       lastAlertCount = nextAlerts
       snapshot.value = data
+      syncUiPrefsFromSnapshot(data)
       if (data.license) license.value = data.license
     } catch {}
   }

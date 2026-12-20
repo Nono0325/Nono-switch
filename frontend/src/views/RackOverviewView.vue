@@ -50,21 +50,25 @@
         <span>⚡</span>
         <span>{{ pcPoolNode?.online ? (pcPoolNode?.compute_pool?.compute_pool_active ? $t('RTX 4070 已併入（點此釋放）') : $t('併入 RTX 4070 算力')) : $t('喚醒 RTX 4070 (WoL)') }}</span>
       </button>
-      <button @click="$emit('navigate', 'quant')"
+      <button v-if="isTabEnabled('quant')" @click="$emit('navigate', 'quant')"
         class="px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-300 transition">
         {{ $t('📈 OKX 帳戶與今日復盤 →') }}
       </button>
-      <button @click="$emit('navigate', 'courses')"
+      <button v-if="isTabEnabled('courses')" @click="$emit('navigate', 'courses')"
         class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-primary transition">
         {{ $t('🎓 課程講義秒查 →') }}
       </button>
-      <button @click="$emit('navigate', 'femme_soule')"
+      <button v-if="isTabEnabled('femme_soule')" @click="$emit('navigate', 'femme_soule')"
         class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost border border-rack-border transition">
         {{ $t('🍷 Femme Soule Bot') }}
       </button>
-      <button @click="$emit('navigate', 'tft')"
+      <button v-if="isTabEnabled('tft')" @click="$emit('navigate', 'tft')"
         class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost border border-rack-border transition">
         {{ $t('🖥️ 2.8 吋實體螢幕') }}
+      </button>
+      <button @click="$emit('navigate', 'store')"
+        class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost border border-rack-border transition">
+        {{ $t('🧩 插件商店') }}
       </button>
       <button @click="sendQuickBriefing" :disabled="quickBusy"
         class="px-3 py-1.5 rounded-lg text-xs font-medium rm-btn-ghost border border-rack-border transition">
@@ -146,8 +150,8 @@
       </div>
     </section>
 
-    <!-- M3: OKX 帳戶 10 秒晨檢直達卡 -->
-    <section v-if="quantSummary?.okx_total_eq_usd != null"
+    <!-- M3: OKX 帳戶 10 秒晨檢直達卡（僅在 OKX 插件啟用時顯示） -->
+    <section v-if="isTabEnabled('quant') && quantSummary?.okx_total_eq_usd != null"
       @click="$emit('navigate', 'quant')"
       class="rm-card p-4 sm:px-5 border-sky-500/35 hover:border-sky-400/60 cursor-pointer transition flex flex-col sm:flex-row sm:items-center justify-between gap-3">
       <div class="flex flex-wrap items-center gap-3">
@@ -177,8 +181,32 @@
       </div>
     </section>
 
+    <!-- E3: 首頁動態插件 Widget 插槽（裝上即自動顯示、刪掉即自動消失） -->
+    <section v-if="(pluginWidgets || []).length" class="space-y-2.5">
+      <div class="flex items-center justify-between">
+        <span class="text-[11px] font-mono uppercase tracking-[0.14em] rm-text-muted">{{ $t('已啟用插件捷徑卡片') }}</span>
+        <button @click="$emit('navigate', 'store')" class="text-[11px] text-sky-400 hover:text-sky-300 transition">
+          {{ $t('管理插件商店 →') }}
+        </button>
+      </div>
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <button v-for="w in pluginWidgets" :key="w.id" @click="$emit('navigate', w.tab)"
+          class="rm-card p-3.5 text-left hover:border-sky-500/45 transition space-y-1 group">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold rm-text truncate flex items-center gap-1.5">
+              <span>{{ w.icon }}</span>
+              <span class="truncate">{{ $td(w.title) }}</span>
+            </span>
+            <span class="text-[10px] rm-text-muted group-hover:text-sky-400 transition">→</span>
+          </div>
+          <div class="text-xs font-mono font-semibold text-sky-400 truncate">{{ $td(w.value) }}</div>
+          <div class="text-[10px] rm-text-muted truncate">{{ $td(w.sub) }}</div>
+        </button>
+      </div>
+    </section>
+
     <!-- v8.5 方案 B：DSM 風格全機櫃服務一鍵啟動器 -->
-    <QuickAppLauncher :embed-config="embedConfig" @navigate="$emit('navigate', $event)" @toast="(m, tp) => $emit('toast', m, tp)" />
+    <QuickAppLauncher :embed-config="embedConfig" :enabled-tabs="enabledTabs" @navigate="$emit('navigate', $event)" @toast="(m, tp) => $emit('toast', m, tp)" />
 
     <div v-if="pendingDevices?.length" class="rm-card p-5 border-emerald-500/40 space-y-3">
       <div class="flex items-center gap-2 text-xs font-medium text-emerald-500">
@@ -715,8 +743,16 @@ const props = defineProps({
   quantSummary: { type: Object, default: () => ({}) },
   storageHa: { type: Object, default: () => ({}) },
   embedConfig: { type: Object, default: () => ({}) },
+  enabledTabs: { type: Array, default: null },
+  pluginWidgets: { type: Array, default: () => [] },
   activeAlertsCount: { type: Number, default: 0 }
 })
+
+function isTabEnabled(tabId) {
+  if (!tabId || ['rack', 'settings', 'store'].includes(tabId)) return true
+  if (!Array.isArray(props.enabledTabs)) return true
+  return props.enabledTabs.includes(tabId)
+}
 
 const compactNodes = ref(localStorage.getItem('rm_rack_compact_nodes') !== '0')
 const expandedNodeIds = reactive({})
