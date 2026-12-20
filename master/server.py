@@ -228,7 +228,10 @@ def _check_rbac_permission(role: str, method: str, path: str) -> Optional[str]:
             or path.startswith("/api/kiosk/music/")
         ):
             return None
-        if m == "POST" and (path == "/api/kiosk/action" or path.startswith("/api/kiosk/music/")):
+        if m == "POST" and (
+            path == "/api/kiosk/action"
+            or (path.startswith("/api/kiosk/music/") and path != "/api/kiosk/music/ytm/auth")
+        ):
             return None
         if m == "DELETE" and path.startswith("/api/kiosk/music/favorites/"):
             return None

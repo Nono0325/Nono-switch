@@ -163,4 +163,64 @@ def create_kiosk_router(listener) -> APIRouter:
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    # --- Google 帳號 YouTube Music 個人化推薦 ---
+    @router.get("/api/kiosk/music/ytm/status")
+    def get_ytm_status():
+        return listener.kiosk_music.get_ytm_status()
+
+    @router.post("/api/kiosk/music/ytm/auth")
+    async def save_ytm_auth(payload: dict):
+        raw_input = str((payload or {}).get("raw_input") or "")
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.kiosk_music.save_ytm_auth, raw_input)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"YouTube Music 帳號驗證失敗：{e}")
+
+    @router.delete("/api/kiosk/music/ytm/auth")
+    def clear_ytm_auth():
+        return listener.kiosk_music.clear_ytm_auth()
+
+    @router.get("/api/kiosk/music/ytm/home")
+    async def get_ytm_home(force: bool = False):
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.kiosk_music.get_ytm_home, force)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"讀取推薦失敗：{e}")
+
+    @router.get("/api/kiosk/music/ytm/liked")
+    async def get_ytm_liked():
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.kiosk_music.get_ytm_liked, 40)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"讀取喜歡音樂失敗：{e}")
+
+    @router.get("/api/kiosk/music/ytm/playlists")
+    async def get_ytm_playlists():
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.kiosk_music.get_ytm_library_playlists, 25)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"讀取個人歌單失敗：{e}")
+
+    @router.get("/api/kiosk/music/ytm/playlist/{playlist_id}")
+    async def get_ytm_playlist_tracks(playlist_id: str):
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.kiosk_music.get_ytm_playlist_tracks, playlist_id, 40)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"讀取歌單曲目失敗：{e}")
+
     return router

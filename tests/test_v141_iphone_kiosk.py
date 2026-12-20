@@ -135,6 +135,34 @@ class TestV141IPhoneKiosk(unittest.TestCase):
         after = ms.remove_favorite("dQw4w9WgXcQ")
         self.assertEqual(len(after), 0)
 
+    def test_06_ytm_browser_curl_and_header_parser_and_rbac(self):
+        import server as srv
+        from services.kiosk_music_service import parse_ytm_browser_input
+
+        # kiosk 角色不可覆蓋 YTM 認證，僅可讀取推薦
+        self.assertIsNone(srv._check_rbac_permission("kiosk", "GET", "/api/kiosk/music/ytm/home"))
+        self.assertIsNotNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/music/ytm/auth"))
+        self.assertIsNotNone(srv._check_rbac_permission("kiosk", "DELETE", "/api/kiosk/music/ytm/auth"))
+
+        # 支援 Chrome Copy as cURL (bash)
+        curl_bash = (
+            "curl 'https://music.youtube.com/youtubei/v1/browse' \\\n"
+            "  -H 'x-goog-authuser: 0' \\\n"
+            "  -b 'SAPISID=abc123; __Secure-3PAPISID=xyz789; SID=s1'"
+        )
+        parsed = parse_ytm_browser_input(curl_bash)
+        self.assertIn("cookie: SAPISID=abc123", parsed)
+        self.assertIn("x-goog-authuser: 0", parsed)
+
+        # 支援直接貼 Request Headers
+        raw_hdr = "user-agent: Mozilla/5.0\ncookie: SAPISID=foo; SID=bar\nx-goog-authuser: 1\n"
+        parsed2 = parse_ytm_browser_input(raw_hdr)
+        self.assertIn("x-goog-authuser: 1", parsed2)
+
+        # 無 Cookie 時應報錯
+        with self.assertRaises(ValueError):
+            parse_ytm_browser_input("user-agent: Mozilla/5.0")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -241,6 +241,35 @@
           </div>
         </div>
       </div>
+
+      <!-- Google 帳號 YouTube Music 個人化推薦綁定（加密保存於 SQLite Vault） -->
+      <div class="p-3 rounded-xl bg-rack-panel border border-rack-border space-y-2.5 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2 flex-wrap">
+            <div class="font-semibold rm-text">{{ $t('🎧 Google YouTube Music 個人化推薦綁定（同步至 iPhone 6 音樂點歌台）') }}</div>
+            <span class="text-[10px] px-2 py-0.5 rounded-full font-mono border"
+              :class="ytm.linked ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/35' : 'bg-zinc-500/15 rm-text-muted border-rack-border'">
+              {{ ytm.linked ? ($t('● 已綁定：') + (ytm.account_name || 'YouTube Music')) : $t('○ 尚未綁定') }}
+            </span>
+          </div>
+          <button v-if="ytm.linked" @click="unlinkYtm" :disabled="ytmBusy"
+            class="px-2.5 py-1 rounded-lg border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 text-[11px] transition">
+            {{ $t('解除綁定') }}
+          </button>
+        </div>
+        <div class="text-[11px] rm-text-muted leading-relaxed">
+          {{ $t('步驟：1) 在瀏覽器開啟 music.youtube.com（確認已登入 Google）→ 2) 按 F12 切到「網路 (Network)」篩選輸入 browse 並點頁面上的「媒體庫」→ 3) 對任一筆 browse 按右鍵「複製為 cURL」貼到下方送出即可（憑證全程以 AES-GCM 加密存於本機，絕不外傳）。') }}
+        </div>
+        <div class="flex flex-col sm:flex-row gap-2">
+          <textarea v-model="ytmRawInput" rows="2"
+            :placeholder="$t('貼上從 music.youtube.com 複製的 cURL 或 Request Headers...')"
+            class="flex-1 px-2.5 py-1.5 rounded-lg bg-rack-dark border border-rack-border rm-text font-mono text-[11px] outline-none resize-y"></textarea>
+          <button @click="bindYtmAccount" :disabled="ytmBusy || !ytmRawInput.trim()"
+            class="px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white font-semibold text-xs shrink-0 self-end sm:self-stretch transition">
+            {{ ytmBusy ? $t('⏳ 驗證中...') : $t('🔗 驗證並加密綁定') }}
+          </button>
+        </div>
+      </div>
     </div>
 
     <div v-if="section !== 'tft_ops'" class="grid grid-cols-1 gap-4 text-xs" :class="section === 'all' ? 'lg:grid-cols-2' : ''">
@@ -546,6 +575,47 @@ async function runIphoneGuardCheck() {
   }
 }
 
+const ytmBusy = ref(false)
+const ytm = ref({ linked: false, account_name: '', channel_handle: '' })
+const ytmRawInput = ref('')
+
+async function loadYtmStatus() {
+  try {
+    ytm.value = await apiFetch('/api/kiosk/music/ytm/status')
+  } catch {}
+}
+
+async function bindYtmAccount() {
+  if (!ytmRawInput.value.trim()) return
+  ytmBusy.value = true
+  try {
+    const res = await apiFetch('/api/kiosk/music/ytm/auth', {
+      method: 'POST',
+      body: { raw_input: ytmRawInput.value }
+    })
+    ytm.value = res
+    ytmRawInput.value = ''
+    emit('toast', t('✓ 已加密綁定 YouTube Music 帳號：{name}，iPhone 6 即可同步個人推薦！', { name: res.account_name || 'YouTube Music' }))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    ytmBusy.value = false
+  }
+}
+
+async function unlinkYtm() {
+  if (!window.confirm(t('確定解除 YouTube Music 帳號綁定並清除加密憑證？'))) return
+  ytmBusy.value = true
+  try {
+    ytm.value = await apiFetch('/api/kiosk/music/ytm/auth', { method: 'DELETE' })
+    emit('toast', t('✓ 已解除 YouTube Music 帳號綁定'))
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    ytmBusy.value = false
+  }
+}
+
 async function applyTftControl(patch) {
   tftBusy.value = true
   try {
@@ -775,6 +845,7 @@ onMounted(() => {
   if (props.section === 'all' || props.section === 'tft_ops') {
     loadTftControl()
     loadIphoneStatus(false)
+    loadYtmStatus()
   }
   if (props.section === 'all' || props.section === 'lan') loadLan(false)
   if (props.section === 'all' || props.section === 'ups') loadUps()

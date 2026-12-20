@@ -32,7 +32,77 @@ ALLOWED_YT_HOSTS = {
     "youtu.be",
 }
 FAVS_META_KEY = "rack_kiosk_music_favs_v1"
+YTM_AUTH_META_KEY = "rack_kiosk_ytm_auth_v1"
 MAX_CACHE_FILES = 60
+PLAYLIST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,80}$")
+
+
+def parse_ytm_browser_input(raw_input: str) -> str:
+    """彈性解析使用者貼上的 cURL (bash/cmd)、Raw Request Headers 或純 Cookie 字串，產出標準 headers_raw"""
+    text = (raw_input or "").strip()
+    if not text:
+        raise ValueError("請貼上從 music.youtube.com 複製的 cURL 或 Request Headers")
+
+    headers: Dict[str, str] = {}
+
+    # 1. 支援 Chrome / Edge 「複製為 cURL (bash / cmd)」格式（含 -H / --header / -b / --cookie）
+    if text.lower().startswith("curl "):
+        # 處理 Windows cmd 的 ^ 換行/跳脫與 bash 的 \ 換行
+        cleaned = text.replace("^\r\n", " ").replace("^\n", " ").replace("\\\r\n", " ").replace("\\\n", " ")
+        cleaned = cleaned.replace('^"', '"').replace("^%", "%").replace("^&", "&")
+        # 抓取 -H '...' / -H "..." / --header ...
+        for m in re.finditer(r"""(?:-H|--header)\s+(?:'([^']+)'|"([^"]+)")""", cleaned):
+            hdr = (m.group(1) or m.group(2) or "").strip()
+            if ":" in hdr:
+                k, v = hdr.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        # 抓取 -b '...' / --cookie '...'
+        for m in re.finditer(r"""(?:-b|--cookie)\s+(?:'([^']+)'|"([^"]+)")""", cleaned):
+            ck = (m.group(1) or m.group(2) or "").strip()
+            if ck:
+                headers["cookie"] = ck
+    else:
+        # 2. Raw Request Headers（每行 key: value）或純 Cookie 字串
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        parsed_any = False
+        for ln in lines:
+            if ln.startswith(":"):  # HTTP/2 pseudo-headers (:authority, :method)
+                continue
+            if ":" in ln:
+                k, v = ln.split(":", 1)
+                kl = k.strip().lower()
+                if kl and " " not in kl and len(kl) <= 40:
+                    headers[kl] = v.strip()
+                    parsed_any = True
+        if not parsed_any and ("SAPISID=" in text or "__Secure-3PAPISID=" in text or "SID=" in text):
+            headers["cookie"] = text
+
+    cookie = headers.get("cookie", "").strip()
+    if not cookie or ("SAPISID" not in cookie and "SID=" not in cookie):
+        raise ValueError("未偵測到有效的 YouTube Music 登入 Cookie（請確認已登入 music.youtube.com 並複製 browse 請求的 cURL 或 Request Headers）")
+
+    # 補齊 ytmusicapi 必要預設標頭
+    ua = headers.get("user-agent") or (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+    )
+    authuser = headers.get("x-goog-authuser") or "0"
+    accept_lang = headers.get("accept-language") or "zh-TW,zh;q=0.9,en;q=0.8"
+
+    out_lines = [
+        "accept: */*",
+        f"accept-language: {accept_lang}",
+        "content-type: application/json",
+        f"cookie: {cookie}",
+        "origin: https://music.youtube.com",
+        "referer: https://music.youtube.com/",
+        f"user-agent: {ua}",
+        f"x-goog-authuser: {authuser}",
+        "x-origin: https://music.youtube.com",
+    ]
+    if headers.get("x-goog-visitor-id"):
+        out_lines.append(f"x-goog-visitor-id: {headers['x-goog-visitor-id']}")
+    return "\n".join(out_lines)
 
 
 def format_duration(secs: Any) -> str:
@@ -55,6 +125,8 @@ class KioskMusicService:
         base_dir = data_dir or getattr(db, "data_dir", None) or "/tmp"
         self.cache_dir = os.path.join(base_dir, "kiosk_music_cache")
         os.makedirs(self.cache_dir, exist_ok=True)
+        self._ytm_home_cache: Optional[Dict[str, Any]] = None
+        self._ytm_home_ts: float = 0.0
 
     @staticmethod
     def _ytdlp_cmd() -> List[str]:
@@ -296,3 +368,200 @@ class KioskMusicService:
         cur = [t for t in self.list_favorites() if t["id"] != vid]
         self.db.set_meta(FAVS_META_KEY, json.dumps(cur, ensure_ascii=False))
         return self.list_favorites()
+
+    # ==========================================================================
+    #  Google 帳號 YouTube Music 個人化推薦 (ytmusicapi + Vault 加密保存)
+    # ==========================================================================
+    def _load_ytm_record(self) -> Dict[str, Any]:
+        raw = self.db.get_meta(YTM_AUTH_META_KEY)
+        if not raw:
+            return {}
+        try:
+            obj = json.loads(raw)
+            return obj if isinstance(obj, dict) else {}
+        except Exception:
+            return {}
+
+    def get_ytm_status(self) -> Dict[str, Any]:
+        rec = self._load_ytm_record()
+        has_auth = bool(rec.get("auth_enc"))
+        return {
+            "linked": has_auth,
+            "account_name": str(rec.get("account_name") or ""),
+            "channel_handle": str(rec.get("channel_handle") or ""),
+            "updated_at": int(rec.get("updated_at") or 0),
+        }
+
+    def _build_ytm_client(self):
+        try:
+            from ytmusicapi import YTMusic
+        except ImportError:
+            raise RuntimeError("主控端尚未安裝 ytmusicapi")
+        rec = self._load_ytm_record()
+        enc = str(rec.get("auth_enc") or "")
+        if not enc:
+            raise ValueError("尚未綁定 Google YouTube Music 帳號")
+        auth_dict = json.loads(self.db.security.decrypt_secret(enc))
+        return YTMusic(auth=auth_dict, language="zh_TW")
+
+    def save_ytm_auth(self, raw_input: str) -> Dict[str, Any]:
+        """解析 cURL / Headers、即時向 YouTube Music 驗證身分並加密寫入 Vault"""
+        try:
+            import ytmusicapi
+            from ytmusicapi import YTMusic
+        except ImportError:
+            raise RuntimeError("主控端尚未安裝 ytmusicapi")
+
+        headers_raw = parse_ytm_browser_input(raw_input)
+        auth_json_str = ytmusicapi.setup(headers_raw=headers_raw)
+        auth_dict = json.loads(auth_json_str)
+
+        ytm = YTMusic(auth=auth_dict, language="zh_TW")
+        account_name = ""
+        channel_handle = ""
+        try:
+            info = ytm.get_account_info() or {}
+            account_name = str(info.get("accountName") or "")[:48]
+            channel_handle = str(info.get("channelHandle") or "")[:48]
+        except Exception:
+            pass
+
+        # 驗證真的能讀取個人化首頁推薦
+        home = ytm.get_home(limit=1)
+        if not isinstance(home, list):
+            raise RuntimeError("YouTube Music 驗證失敗，請確認已登入帳號後重新複製")
+
+        rec = {
+            "auth_enc": self.db.security.encrypt_secret(auth_json_str),
+            "account_name": account_name or "YouTube Music 帳號",
+            "channel_handle": channel_handle,
+            "updated_at": int(time.time()),
+        }
+        self.db.set_meta(YTM_AUTH_META_KEY, json.dumps(rec, ensure_ascii=False))
+        self._ytm_home_cache = None
+        self._ytm_home_ts = 0.0
+        return {"status": "linked", **self.get_ytm_status()}
+
+    def clear_ytm_auth(self) -> Dict[str, Any]:
+        self.db.set_meta(YTM_AUTH_META_KEY, "")
+        self._ytm_home_cache = None
+        self._ytm_home_ts = 0.0
+        return {"status": "unlinked", **self.get_ytm_status()}
+
+    def _normalize_ytm_track(self, item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        if not isinstance(item, dict):
+            return None
+        vid = str(item.get("videoId") or "").strip()
+        if not VIDEO_ID_RE.match(vid):
+            return None
+        artists = item.get("artists") or []
+        if isinstance(artists, list):
+            artist_str = ", ".join(str(a.get("name") or "") for a in artists if isinstance(a, dict) and a.get("name"))
+        else:
+            artist_str = str(artists or "")
+        dur_str = str(item.get("duration") or "")
+        if not dur_str and item.get("duration_seconds"):
+            dur_str = format_duration(item.get("duration_seconds"))
+        return {
+            "id": vid,
+            "title": str(item.get("title") or vid)[:90],
+            "artist": (artist_str or "YouTube Music")[:48],
+            "duration_str": dur_str,
+            "cached": os.path.exists(self._cache_path(vid)),
+        }
+
+    def get_ytm_home(self, force: bool = False) -> Dict[str, Any]:
+        now = time.time()
+        if not force and self._ytm_home_cache is not None and (now - self._ytm_home_ts) < 600:
+            return dict(self._ytm_home_cache)
+
+        ytm = self._build_ytm_client()
+        raw_shelves = ytm.get_home(limit=4) or []
+        tracks: List[Dict[str, Any]] = []
+        playlists: List[Dict[str, Any]] = []
+        seen_vids = set()
+        seen_pids = set()
+
+        for shelf in raw_shelves:
+            if not isinstance(shelf, dict):
+                continue
+            shelf_title = str(shelf.get("title") or "為你推薦")[:40]
+            for it in (shelf.get("contents") or []):
+                if not isinstance(it, dict):
+                    continue
+                tr = self._normalize_ytm_track(it)
+                if tr and tr["id"] not in seen_vids:
+                    seen_vids.add(tr["id"])
+                    tr["shelf"] = shelf_title
+                    tracks.append(tr)
+                    continue
+                pid = str(it.get("playlistId") or "").strip()
+                if pid and PLAYLIST_ID_RE.match(pid) and pid not in seen_pids:
+                    seen_pids.add(pid)
+                    playlists.append({
+                        "playlist_id": pid,
+                        "title": str(it.get("title") or "推薦合輯")[:64],
+                        "sub": str(it.get("description") or shelf_title)[:60],
+                    })
+
+        res = {
+            "linked": True,
+            "account_name": self.get_ytm_status().get("account_name", ""),
+            "tracks": tracks[:30],
+            "playlists": playlists[:12],
+            "updated_at": int(now),
+        }
+        self._ytm_home_cache = res
+        self._ytm_home_ts = now
+        return dict(res)
+
+    def get_ytm_liked(self, limit: int = 40) -> Dict[str, Any]:
+        ytm = self._build_ytm_client()
+        pl = ytm.get_playlist("LM", limit=max(10, min(80, int(limit or 40)))) or {}
+        tracks = []
+        seen = set()
+        for it in (pl.get("tracks") or []):
+            tr = self._normalize_ytm_track(it)
+            if tr and tr["id"] not in seen:
+                seen.add(tr["id"])
+                tracks.append(tr)
+        return {
+            "title": str(pl.get("title") or "我喜歡的音樂"),
+            "tracks": tracks,
+        }
+
+    def get_ytm_library_playlists(self, limit: int = 25) -> Dict[str, Any]:
+        ytm = self._build_ytm_client()
+        pls = ytm.get_library_playlists(limit=max(5, min(50, int(limit or 25)))) or []
+        out = []
+        for p in pls:
+            if not isinstance(p, dict):
+                continue
+            pid = str(p.get("playlistId") or "").strip()
+            if not pid or not PLAYLIST_ID_RE.match(pid):
+                continue
+            out.append({
+                "playlist_id": pid,
+                "title": str(p.get("title") or pid)[:64],
+                "sub": str(p.get("count") or p.get("description") or "播放清單")[:48],
+            })
+        return {"playlists": out}
+
+    def get_ytm_playlist_tracks(self, playlist_id: str, limit: int = 40) -> Dict[str, Any]:
+        pid = (playlist_id or "").strip()
+        if not PLAYLIST_ID_RE.match(pid):
+            raise ValueError("無效的播放清單 ID")
+        ytm = self._build_ytm_client()
+        pl = ytm.get_playlist(pid, limit=max(10, min(80, int(limit or 40)))) or {}
+        tracks = []
+        seen = set()
+        for it in (pl.get("tracks") or []):
+            tr = self._normalize_ytm_track(it)
+            if tr and tr["id"] not in seen:
+                seen.add(tr["id"])
+                tracks.append(tr)
+        return {
+            "playlist_id": pid,
+            "title": str(pl.get("title") or pid)[:64],
+            "tracks": tracks,
+        }

@@ -294,11 +294,28 @@
         </div>
 
         <div class="subtabs">
-          <button id="subQueue" class="subtab active" onclick="switchMusicSub('queue')">🔍 搜尋 / 播放佇列</button>
-          <button id="subFavs" class="subtab" onclick="switchMusicSub('favs')">⭐ 我的收藏歌單 (<span id="favCount">0</span>)</button>
+          <button id="subYtm" class="subtab active" onclick="switchMusicSub('ytm')">✨ 為你推薦</button>
+          <button id="subQueue" class="subtab" onclick="switchMusicSub('queue')">🔍 搜尋佇列</button>
+          <button id="subFavs" class="subtab" onclick="switchMusicSub('favs')">⭐ 收藏 (<span id="favCount">0</span>)</button>
         </div>
 
-        <div id="musicQueueWrap">
+        <div id="musicYtmWrap">
+          <div id="ytmNotLinked" class="card hidden" style="font-size:12px;color:#cbd5e1;line-height:1.7;">
+            🎧 <b>尚未綁定 Google YouTube Music 帳號</b><br/>
+            請在電腦打開 Rack Master →「<b>🖥️ 2.8 吋實體螢幕</b>」→ 貼上一次 YouTube Music 請求標頭（加密儲存於本機 Vault），即可同步你的<b>首頁個人推薦、我喜歡的音樂與所有歌單</b>！
+          </div>
+          <div id="ytmLinkedArea" class="hidden">
+            <div class="subtabs" style="margin-bottom:8px;">
+              <button id="ytmBtnHome" class="subtab active" onclick="loadYtmFeed('home', false)">🎯 首頁推薦</button>
+              <button id="ytmBtnLiked" class="subtab" onclick="loadYtmFeed('liked', false)">❤️ 我喜歡的</button>
+              <button id="ytmBtnPls" class="subtab" onclick="loadYtmFeed('playlists', false)">📂 我的歌單</button>
+              <button class="subtab" style="-webkit-flex:0 0 46px;flex:0 0 46px;" onclick="loadYtmFeed(ytmMode, true)">↻</button>
+            </div>
+            <div id="ytmBody"><div class="card" style="font-size:12px;color:#94a3b8;">載入個人化推薦中...</div></div>
+          </div>
+        </div>
+
+        <div id="musicQueueWrap" class="hidden">
           <div id="musicQueueHint" class="card" style="font-size:12px;color:#94a3b8;line-height:1.6;">
             🎵 由 Pi 4 機櫃解析 YouTube / YouTube Music 純音訊串流（M4A 無廣告），支援鎖屏背景播放與自動連播！<br/>可直接輸入歌名，或貼上單曲／播放清單網址。
           </div>
@@ -370,9 +387,13 @@
       var lastAlertKey = "";
       var pollTimer = null;
       var dimManual = false;
-      var musicSub = "queue";
+      var musicSub = "ytm";
       var musicQueue = [];
       var musicFavs = [];
+      var ytmMode = "home";
+      var ytmTracks = [];
+      var ytmPlaylists = [];
+      var ytmLinked = false;
       var currentTrackIdx = -1;
       var currentTrack = null;
       var loopOne = false;
@@ -495,6 +516,7 @@
         }
         if (tab === "music") {
           loadMusicFavs();
+          checkYtmStatusAndLoad();
         }
       };
 
@@ -542,11 +564,131 @@
 
       window.switchMusicSub = function (sub) {
         musicSub = sub;
+        $("subYtm").className = (sub === "ytm") ? "subtab active" : "subtab";
         $("subQueue").className = (sub === "queue") ? "subtab active" : "subtab";
         $("subFavs").className = (sub === "favs") ? "subtab active" : "subtab";
+        $("musicYtmWrap").className = (sub === "ytm") ? "" : "hidden";
         $("musicQueueWrap").className = (sub === "queue") ? "" : "hidden";
         $("musicFavsWrap").className = (sub === "favs") ? "" : "hidden";
         if (sub === "favs") loadMusicFavs();
+        if (sub === "ytm") checkYtmStatusAndLoad();
+      };
+
+      function checkYtmStatusAndLoad() {
+        apiRequest("GET", "/api/kiosk/music/ytm/status", null, function (st, d) {
+          if (st === 200 && d && d.linked) {
+            ytmLinked = true;
+            $("ytmNotLinked").className = "card hidden";
+            $("ytmLinkedArea").className = "";
+            if (!ytmTracks.length && !ytmPlaylists.length) {
+              window.loadYtmFeed("home", false);
+            }
+          } else {
+            ytmLinked = false;
+            $("ytmNotLinked").className = "card";
+            $("ytmLinkedArea").className = "hidden";
+          }
+        });
+      }
+
+      function renderYtmBody(headerTitle) {
+        var html = "";
+        if (headerTitle) {
+          html += '<div style="font-size:11px;color:#94a3b8;margin-bottom:6px;">' + escHtml(headerTitle) + '</div>';
+        }
+        if (ytmTracks.length > 0) {
+          html += '<button class="btn primary" style="padding:9px;font-size:13px;margin-bottom:8px;" onclick="playYtmTrack(0)">▶ 連播此清單（' + ytmTracks.length + ' 首）</button>';
+          for (var i = 0; i < ytmTracks.length; i++) {
+            var t = ytmTracks[i];
+            var isCur = currentTrack && currentTrack.id === t.id;
+            html += '<div class="music-row ' + (isCur ? "playing" : "") + '">' +
+              '<div class="music-info" onclick="playYtmTrack(' + i + ')">' +
+              '<div class="music-title">' + (isCur ? "▶ " : "") + escHtml(t.title) + '</div>' +
+              '<div class="music-sub">' + escHtml(t.artist) + (t.shelf ? (" · " + escHtml(t.shelf)) : "") + (t.duration_str ? (" · " + escHtml(t.duration_str)) : "") + '</div>' +
+              '</div>' +
+              '<button class="mini-btn fav" onclick="toggleFavYtm(' + i + ')">' + (isFavId(t.id) ? "★" : "☆") + '</button>' +
+              '</div>';
+          }
+        }
+        if (ytmPlaylists.length > 0) {
+          html += '<div style="font-size:11px;color:#38bdf8;font-weight:700;margin:10px 0 6px 0;">📂 推薦合輯 / 播放清單（點入展開播放）</div>';
+          for (var p = 0; p < ytmPlaylists.length; p++) {
+            var pl = ytmPlaylists[p];
+            html += '<div class="music-row" onclick="openYtmPlaylist(\'' + escHtml(pl.playlist_id) + '\', \'' + escHtml(pl.title).replace(/\'/g, "") + '\')">' +
+              '<div class="music-info">' +
+              '<div class="music-title">📀 ' + escHtml(pl.title) + '</div>' +
+              '<div class="music-sub">' + escHtml(pl.sub || "點擊載入所有曲目") + '</div>' +
+              '</div>' +
+              '<span style="color:#38bdf8;font-size:12px;font-weight:700;">開啟 →</span>' +
+              '</div>';
+          }
+        }
+        if (!ytmTracks.length && !ytmPlaylists.length) {
+          html = '<div class="card" style="font-size:12px;color:#94a3b8;">目前沒有推薦項目，請點右上角 ↻ 重新整理</div>';
+        }
+        $("ytmBody").innerHTML = html;
+      }
+
+      window.loadYtmFeed = function (mode, force) {
+        ytmMode = mode || "home";
+        $("ytmBtnHome").className = (ytmMode === "home") ? "subtab active" : "subtab";
+        $("ytmBtnLiked").className = (ytmMode === "liked") ? "subtab active" : "subtab";
+        $("ytmBtnPls").className = (ytmMode === "playlists") ? "subtab active" : "subtab";
+        $("ytmBody").innerHTML = '<div class="card" style="font-size:12px;color:#94a3b8;">⏳ 正在從你的 YouTube Music 載入...</div>';
+
+        var url = "/api/kiosk/music/ytm/home" + (force ? "?force=true" : "");
+        if (ytmMode === "liked") url = "/api/kiosk/music/ytm/liked";
+        if (ytmMode === "playlists") url = "/api/kiosk/music/ytm/playlists";
+
+        apiRequest("GET", url, null, function (st, d) {
+          if (st !== 200 || !d) {
+            $("ytmBody").innerHTML = '<div class="alert-box warn">⚠️ ' + escHtml((d && d.detail) ? d.detail : "讀取失敗，請重試") + '</div>';
+            return;
+          }
+          ytmTracks = d.tracks || [];
+          ytmPlaylists = d.playlists || [];
+          var hdr = (ytmMode === "home" && d.account_name) ? ("已同步：" + d.account_name + " 的首頁個人推薦") : (d.title || "");
+          renderYtmBody(hdr);
+        });
+      };
+
+      window.openYtmPlaylist = function (pid, title) {
+        showToast("載入歌單中...");
+        apiRequest("GET", "/api/kiosk/music/ytm/playlist/" + encodeURIComponent(pid), null, function (st, d) {
+          if (st !== 200 || !d || !d.tracks || !d.tracks.length) {
+            showToast("此歌單目前沒有可播曲目");
+            return;
+          }
+          musicQueue = d.tracks;
+          window.switchMusicSub("queue");
+          renderMusicLists();
+          showToast("已載入「" + (d.title || title) + "」共 " + musicQueue.length + " 首");
+          window.playFromQueue(0);
+        });
+      };
+
+      window.playYtmTrack = function (idx) {
+        if (idx < 0 || idx >= ytmTracks.length) return;
+        musicQueue = ytmTracks.slice(0);
+        currentTrackIdx = idx;
+        startTrack(musicQueue[idx]);
+      };
+
+      window.toggleFavYtm = function (idx) {
+        var t = ytmTracks[idx];
+        if (!t) return;
+        if (isFavId(t.id)) {
+          window.removeFavById(t.id);
+        } else {
+          apiRequest("POST", "/api/kiosk/music/favorites", t, function (st, d) {
+            if (st === 200 && d && d.favorites) {
+              musicFavs = d.favorites;
+              renderYtmBody("");
+              renderMusicLists();
+              showToast("已加入收藏");
+            }
+          });
+        }
       };
 
       function loadMusicFavs() {
