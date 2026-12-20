@@ -262,7 +262,8 @@ class IPhoneKioskService:
             ssh = self._open_ssh()
             cmd = (
                 "uname -m; echo '---'; uptime; echo '---'; "
-                "ioreg -rn AppleSmartBattery 2>/dev/null | grep -E 'CurrentCapacity|MaxCapacity|IsCharging|Temperature' | head -n 8"
+                "(/usr/sbin/ioreg -rn AppleARMPMUCharger; /usr/sbin/ioreg -rn AppleSmartBattery) 2>/dev/null "
+                "| grep -E '\"(CurrentCapacity|MaxCapacity|IsCharging|Temperature)\" =' | head -n 10"
             )
             _, stdout, _ = ssh.exec_command(cmd, timeout=6)
             raw = stdout.read().decode("utf-8", errors="ignore")
