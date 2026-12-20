@@ -507,13 +507,22 @@ class QuantTradingEngine:
         return 0.0
 
     def _clear_champion_positions(self, reason: str = ""):
-        """切換實盤／模擬模式時清空 champion 本地殘留倉位，避免把模擬盤持倉誤送至真實交易所平倉"""
+        """切換實盤／模擬模式時清空 champion 本地殘留倉位，並返還模擬成本現金，避免造成假性大幅回撤觸發熔斷"""
+        refund_usdt = 0.0
         with self.db._lock, self.db._connect() as conn:
-            cnt = conn.execute("SELECT COUNT(*) FROM quant_positions WHERE role = 'champion'").fetchone()[0]
+            rows = conn.execute("SELECT qty, avg_entry_px FROM quant_positions WHERE role = 'champion'").fetchall()
+            cnt = len(rows)
+            for r in rows:
+                refund_usdt += float(r["qty"] or 0.0) * float(r["avg_entry_px"] or 0.0)
             if cnt:
                 conn.execute("DELETE FROM quant_positions WHERE role = 'champion'")
-        if cnt and reason:
-            self._record_risk_event("info", "mode_position_sync", "", reason)
+        if cnt:
+            if refund_usdt > 0:
+                self.public_cfg["champion_cash_usdt"] = round(
+                    float(self.public_cfg.get("champion_cash_usdt", 10000.0)) + refund_usdt, 4
+                )
+            if reason:
+                self._record_risk_event("info", "mode_position_sync", "", reason)
 
     def _get_live_capital_snapshot(self) -> Tuple[float, float]:
         """取得 OKX 真實帳戶總淨值 (USD) 與可用 USDT，供實盤模式下單上限安全隔離使用"""
@@ -863,8 +872,17 @@ class QuantTradingEngine:
                 min_sell_qty = 1.0 / max(last_px, 1e-6)  # 低於約 $1 USD 視同無可賣實盤持倉
                 if real_avail < min_sell_qty:
                     pos_key = f"{role}:{intent.inst_id}"
+                    refund = 0.0
                     with self.db._lock, self.db._connect() as conn:
+                        row = conn.execute("SELECT qty, avg_entry_px FROM quant_positions WHERE pos_key = ?", (pos_key,)).fetchone()
+                        if row:
+                            refund = float(row["qty"] or 0.0) * float(row["avg_entry_px"] or 0.0)
                         conn.execute("DELETE FROM quant_positions WHERE pos_key = ?", (pos_key,))
+                    if refund > 0:
+                        self.public_cfg["champion_cash_usdt"] = round(
+                            float(self.public_cfg.get("champion_cash_usdt", 10000.0)) + refund, 4
+                        )
+                        self._save_config()
                     note = f"OKX 實盤帳戶 {base_ccy} 可用餘額為 {real_avail:.6g}（無對應實盤持倉，應為先前模擬盤殘留部位），已自動同步清理本地帳本並略過實盤賣單。"
                     self._record_risk_event("info", "live_ghost_pos_cleaned", intent.inst_id, note)
                     self.okx_sync_error = None
