@@ -17,6 +17,7 @@ import logging
 import datetime
 from typing import Dict, Any, List, Optional
 
+from urllib.parse import urlparse
 import httpx
 
 logger = logging.getLogger("RackQuant.OKXClient")
@@ -24,6 +25,34 @@ logger = logging.getLogger("RackQuant.OKXClient")
 OKX_BASE_URL = "https://www.okx.com"
 LIVE_TRADING_ENV_KEY = "RACK_QUANT_ALLOW_LIVE"
 LIVE_TRADING_ENV_MAGIC = "YES_I_ACCEPT_REAL_LOSS"
+OKX_PROXY_ENV_KEY = "RACK_OKX_PROXY_URL"
+ALLOWED_PROXY_SCHEMES = ("http", "https", "socks5", "socks5h")
+
+
+def validate_proxy_url(proxy_url: str) -> str:
+    """驗證 OKX 專用固定出口代理網址格式（支援 http/https/socks5/socks5h，空字串代表直連）"""
+    url = (proxy_url or "").strip()
+    if not url:
+        return ""
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in ALLOWED_PROXY_SCHEMES or not parsed.hostname:
+        raise ValueError("代理網址格式不正確，僅支援 http://、https://、socks5:// 或 socks5h://（含主機位址）")
+    return url
+
+
+def mask_proxy_url(proxy_url: str) -> str:
+    """遮罩代理網址中的帳密，僅保留協定與主機埠供前端確認"""
+    url = (proxy_url or "").strip()
+    if not url:
+        return ""
+    try:
+        p = urlparse(url)
+        host = p.hostname or ""
+        port = f":{p.port}" if p.port else ""
+        auth = "***@" if (p.username or p.password) else ""
+        return f"{p.scheme}://{auth}{host}{port}"
+    except Exception:
+        return "********"
 
 DEFAULT_HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux aarch64) RackQuant/1.0",
@@ -51,6 +80,7 @@ class OKXClient:
         execution_mode: str = "paper",  # paper | okx_demo | live
         base_url: str = OKX_BASE_URL,
         timeout: float = 8.0,
+        proxy_url: str = "",
     ):
         self.api_key = (api_key or "").strip()
         self.secret_key = (secret_key or "").strip()
@@ -58,6 +88,48 @@ class OKXClient:
         self.execution_mode = execution_mode if execution_mode in ("paper", "okx_demo", "live") else "paper"
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        raw_proxy = (proxy_url or os.environ.get(OKX_PROXY_ENV_KEY, "")).strip()
+        self.proxy_url = validate_proxy_url(raw_proxy) if raw_proxy else ""
+
+    def _build_http_client(self, headers: Optional[Dict[str, str]] = None) -> httpx.AsyncClient:
+        kwargs: Dict[str, Any] = {"timeout": self.timeout}
+        if headers is not None:
+            kwargs["headers"] = headers
+        if self.proxy_url:
+            try:
+                return httpx.AsyncClient(proxy=self.proxy_url, **kwargs)
+            except TypeError:
+                return httpx.AsyncClient(proxies=self.proxy_url, **kwargs)
+        return httpx.AsyncClient(**kwargs)
+
+    async def detect_egress_ip(self) -> Dict[str, Any]:
+        """透過目前 OKX 連線通道（直連或指定固定出口 Proxy）偵測實際對外出口 IP"""
+        t0 = time.time()
+        last_err = ""
+        endpoints = (
+            ("https://api.ipify.org?format=json", "ip"),
+            ("https://ipinfo.io/json", "ip"),
+        )
+        async with self._build_http_client(headers={"User-Agent": DEFAULT_HEADERS["User-Agent"]}) as client:
+            for url, key in endpoints:
+                try:
+                    resp = await client.get(url)
+                    resp.raise_for_status()
+                    data = resp.json()
+                    ip = str(data.get(key) or "").strip()
+                    if ip:
+                        return {
+                            "ok": True,
+                            "ip": ip,
+                            "via_proxy": bool(self.proxy_url),
+                            "proxy_masked": mask_proxy_url(self.proxy_url),
+                            "latency_ms": round((time.time() - t0) * 1000.0, 1),
+                            "city": str(data.get("city") or ""),
+                            "org": str(data.get("org") or ""),
+                        }
+                except Exception as e:
+                    last_err = str(e) or type(e).__name__
+        raise RuntimeError(f"無法偵測對外出口 IP（{last_err or '連線失敗'}）")
 
     @staticmethod
     def is_live_physically_unlocked() -> bool:
@@ -98,7 +170,7 @@ class OKXClient:
         return headers
 
     async def _public_get(self, path: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-        async with httpx.AsyncClient(timeout=self.timeout, headers=DEFAULT_HEADERS) as client:
+        async with self._build_http_client(headers=DEFAULT_HEADERS) as client:
             resp = await client.get(f"{self.base_url}{path}", params=params)
             resp.raise_for_status()
             data = resp.json()
@@ -123,7 +195,7 @@ class OKXClient:
         body_str = json.dumps(body, separators=(",", ":")) if body is not None else ""
         headers = self._sign_headers(method_u, req_path, body_str, force_demo=force_demo)
 
-        async with httpx.AsyncClient(timeout=self.timeout) as client:
+        async with self._build_http_client() as client:
             if method_u == "GET":
                 resp = await client.get(f"{self.base_url}{req_path}", headers=headers)
             else:

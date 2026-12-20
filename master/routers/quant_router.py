@@ -32,6 +32,15 @@ def create_quant_router(listener) -> APIRouter:
         except Exception as e:
             raise HTTPException(status_code=400, detail=f"OKX 連線測試失敗: {e}")
 
+    @router.post("/api/quant/egress-ip")
+    async def detect_quant_egress_ip(payload: dict = None):
+        payload = payload or {}
+        proxy_override = payload.get("proxy_url") if "proxy_url" in payload else None
+        try:
+            return await listener.quant.detect_egress_ip(proxy_url_override=proxy_override)
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=f"偵測出口 IP 失敗: {e}")
+
     @router.post("/api/quant/okx-account/refresh")
     async def refresh_okx_account_activity(hours: int = Query(24, ge=1, le=72)):
         try:

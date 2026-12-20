@@ -64,6 +64,10 @@
             class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition">
             {{ $t('📋 複製新 IP ({ip})', { ip: okxSyncErrorInfo.detected_ip }) }}
           </button>
+          <button v-if="quantTab !== 'settings'" @click="setQuantTab('settings')"
+            class="px-3 py-1.5 rounded-lg bg-sky-600/80 hover:bg-sky-500 text-white font-semibold text-xs transition">
+            {{ $t('🌐 設定固定出口 Proxy') }}
+          </button>
           <button @click="refreshOkxAccount" :disabled="busy"
             class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-semibold text-xs transition">
             {{ $t('🔄 重新同步') }}
@@ -768,6 +772,44 @@
               <input v-model="form.secret_key" type="password" placeholder="Secret Key" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none" />
               <input v-model="form.passphrase" type="password" placeholder="Passphrase" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none" />
             </div>
+
+            <!-- 方案 3: OKX 專用固定出口 Proxy（僅影響 OKX API，徹底解決家用浮動 IP 漂移） -->
+            <div class="pt-2 border-t border-slate-800/80 space-y-2">
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-slate-300 font-semibold">{{ $t('🌐 OKX 專用固定出口 Proxy（選配 · 徹底解決浮動 IP 漂移）') }}</span>
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded border"
+                  :class="overview.proxy_configured ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' : 'bg-slate-900 text-slate-400 border-slate-700'">
+                  {{ overview.proxy_configured ? $t('✓ 固定出口 Proxy 啟用中') : $t('目前直連家用網路') }}
+                </span>
+              </div>
+              <div class="flex flex-col sm:flex-row gap-2">
+                <input v-model="form.proxy_url" type="text" autocomplete="off"
+                  :placeholder="$t('socks5h://user:pass@固定IP主機:1080 或 http://...（留空為直連）')"
+                  class="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-2 text-slate-200 outline-none font-mono text-[11px]" />
+                <button @click="testEgressIp" :disabled="egressBusy || busy"
+                  class="px-3 py-2 rounded-lg bg-indigo-600/80 hover:bg-indigo-500 disabled:opacity-50 text-white font-semibold transition shrink-0">
+                  {{ egressBusy ? $t('⏳ 偵測中...') : $t('🔍 測試目前出口 IP') }}
+                </button>
+              </div>
+              <p class="text-[11px] text-slate-400">
+                {{ $t('僅 OKX API 流量經由此代理（支援 socks5 / socks5h / http / https），不影響全屋網路；帳密同樣以 AES-GCM 加密儲存。') }}
+              </p>
+              <div v-if="egressResult"
+                class="px-3 py-2 rounded-lg bg-slate-950/85 border border-sky-500/35 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <div class="font-mono text-slate-200">
+                  {{ $t('實際出口 IP：') }}
+                  <strong class="text-sky-300">{{ egressResult.ip }}</strong>
+                  <span class="text-slate-400 ml-2">
+                    ({{ egressResult.via_proxy ? $t('經由固定出口 Proxy') : $t('直連') }} · {{ egressResult.latency_ms }} ms)
+                  </span>
+                </div>
+                <button @click="copyDetectedIp(egressResult.ip)"
+                  class="px-2.5 py-1 rounded bg-sky-600/30 hover:bg-sky-600/50 text-sky-200 font-semibold transition">
+                  {{ $t('📋 複製此 IP 貼入 OKX 白名單') }}
+                </button>
+              </div>
+            </div>
+
             <div class="flex flex-wrap items-center gap-2 pt-1">
               <button @click="saveSettings" :disabled="busy"
                 class="px-4 py-2 rounded-lg text-white font-semibold transition"
@@ -1000,8 +1042,11 @@ const form = reactive({
   max_dd_pct: 8.0,
   api_key: '',
   secret_key: '',
-  passphrase: ''
+  passphrase: '',
+  proxy_url: ''
 })
+const egressBusy = ref(false)
+const egressResult = ref(null)
 
 const schedForm = reactive({
   weekly_train_enabled: true,
@@ -1113,6 +1158,7 @@ function syncFormFromOverview(data) {
   if (!form.api_key) form.api_key = masked.api_key || ''
   if (!form.secret_key) form.secret_key = masked.secret_key || ''
   if (!form.passphrase) form.passphrase = masked.passphrase || ''
+  if (!form.proxy_url && data?.proxy_masked) form.proxy_url = data.proxy_masked
   const sc = data?.schedules || {}
   if (sc.weekly_train_enabled !== undefined) schedForm.weekly_train_enabled = Boolean(sc.weekly_train_enabled)
   if (sc.weekly_train_weekday !== undefined) schedForm.weekly_train_weekday = Number(sc.weekly_train_weekday)
@@ -1313,6 +1359,7 @@ async function saveSettings() {
         api_key: form.api_key,
         secret_key: form.secret_key,
         passphrase: form.passphrase,
+        proxy_url: form.proxy_url,
         risk_config: {
           max_single_order_pct: form.max_single_pct / 100,
           max_daily_loss_pct: form.max_daily_loss_pct / 100,
@@ -1320,12 +1367,30 @@ async function saveSettings() {
         }
       }
     })
+    if (overview.value?.proxy_masked) form.proxy_url = overview.value.proxy_masked
     formBaseline.value = JSON.stringify(form)
     emit('toast', t('✓ 已透過 AES-GCM 加密儲存 OKX 設定與風控紅線'))
   } catch (e) {
     emit('toast', e.message, 'error')
   } finally {
     busy.value = false
+  }
+}
+
+async function testEgressIp() {
+  egressBusy.value = true
+  try {
+    const res = await apiFetch('/api/quant/egress-ip', {
+      method: 'POST',
+      body: { proxy_url: form.proxy_url }
+    })
+    egressResult.value = res
+    emit('toast', t('✓ 偵測完成：出口 IP 為 {ip}（{mode}）', { ip: res.ip, mode: res.via_proxy ? t('經由固定出口 Proxy') : t('直連') }))
+  } catch (e) {
+    egressResult.value = null
+    emit('toast', e.message, 'error')
+  } finally {
+    egressBusy.value = false
   }
 }
 

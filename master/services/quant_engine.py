@@ -26,7 +26,14 @@ except ImportError:
     HAS_PARAMIKO = False
 
 from core.database import DatabaseManager
-from services.okx_client import OKXClient, DangerousApiKeyError, LiveTradingLockedError
+from services.okx_client import (
+    OKXClient,
+    DangerousApiKeyError,
+    LiveTradingLockedError,
+    OKX_PROXY_ENV_KEY,
+    validate_proxy_url,
+    mask_proxy_url,
+)
 from services.quant_risk import (
     QuantRiskFirewall,
     OrderIntent,
@@ -147,13 +154,14 @@ class QuantTradingEngine:
         defaults = self._default_public_config()
         if not stored:
             self.public_cfg = defaults
-            self.secrets_cfg = {"api_key": "", "secret_key": "", "passphrase": ""}
+            self.secrets_cfg = {"api_key": "", "secret_key": "", "passphrase": "", "proxy_url": ""}
             self._save_config()
         else:
             self.secrets_cfg = {
                 "api_key": stored.pop("api_key", ""),
                 "secret_key": stored.pop("secret_key", ""),
                 "passphrase": stored.pop("passphrase", ""),
+                "proxy_url": stored.pop("proxy_url", ""),
             }
             merged = dict(defaults)
             merged.update(stored)
@@ -170,14 +178,31 @@ class QuantTradingEngine:
             self.public_cfg["risk_config"] = dict(self.firewall.config)
         self.db.set_service_config("quant", bool(self.public_cfg.get("enabled", True)), self.public_cfg, self.secrets_cfg)
 
-    def _build_okx_client(self, mode_override: Optional[str] = None) -> OKXClient:
+    def _build_okx_client(self, mode_override: Optional[str] = None, proxy_override: Optional[str] = None) -> OKXClient:
         mode = mode_override or self.public_cfg.get("execution_mode", "paper")
+        eff_proxy = self.secrets_cfg.get("proxy_url", "") if proxy_override is None else proxy_override
         return OKXClient(
             api_key=self.secrets_cfg.get("api_key", ""),
             secret_key=self.secrets_cfg.get("secret_key", ""),
             passphrase=self.secrets_cfg.get("passphrase", ""),
             execution_mode=mode,
+            proxy_url=eff_proxy,
         )
+
+    async def detect_egress_ip(self, proxy_url_override: Optional[str] = None) -> Dict[str, Any]:
+        """測試目前 OKX 通道（直連或指定固定出口 Proxy）對外呈現的實際出口 IP"""
+        saved_proxy = self.secrets_cfg.get("proxy_url", "")
+        saved_masked = mask_proxy_url(saved_proxy)
+        if proxy_url_override is None:
+            eff_proxy = saved_proxy
+        else:
+            raw = str(proxy_url_override).strip()
+            if raw in ("********", saved_masked) and saved_proxy:
+                eff_proxy = saved_proxy
+            else:
+                eff_proxy = validate_proxy_url(raw) if raw else ""
+        client = self._build_okx_client(proxy_override=eff_proxy)
+        return await client.detect_egress_ip()
 
     # ------------------------------------------------------------------
     # Model Registry (Champion / Challenger / Rollback)
@@ -1073,6 +1098,16 @@ class QuantTradingEngine:
                 self.okx_account_cache = None
                 self.public_cfg.pop("last_api_audit", None)
                 self.public_cfg.pop("okx_account_snapshot", None)
+
+            # 加密保存 OKX 專用固定出口 Proxy（支援 http/https/socks5/socks5h；傳入遮罩或 ******** 保留原值；傳空字串清除回直連）
+            if "proxy_url" in payload and payload["proxy_url"] is not None:
+                raw_proxy = str(payload["proxy_url"]).strip()
+                cur_proxy = self.secrets_cfg.get("proxy_url", "")
+                cur_masked = mask_proxy_url(cur_proxy)
+                if raw_proxy == "":
+                    self.secrets_cfg["proxy_url"] = ""
+                elif raw_proxy not in ("********", cur_masked):
+                    self.secrets_cfg["proxy_url"] = validate_proxy_url(raw_proxy)
 
             self._save_config()
             return self.get_overview()
@@ -2119,6 +2154,9 @@ class QuantTradingEngine:
                 "secret_key": "********" if self.secrets_cfg.get("secret_key") else "",
                 "passphrase": "********" if self.secrets_cfg.get("passphrase") else "",
             },
+            "proxy_configured": bool(self.secrets_cfg.get("proxy_url") or os.environ.get(OKX_PROXY_ENV_KEY)),
+            "proxy_masked": mask_proxy_url(self.secrets_cfg.get("proxy_url") or os.environ.get(OKX_PROXY_ENV_KEY, "")),
+            "proxy_source": "vault" if self.secrets_cfg.get("proxy_url") else ("env" if os.environ.get(OKX_PROXY_ENV_KEY) else "direct"),
             "last_api_audit": self.last_api_audit,
             "okx_account": self.okx_account_cache,
             "okx_sync_error": self.okx_sync_error,
