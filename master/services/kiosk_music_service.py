@@ -47,9 +47,11 @@ def parse_ytm_browser_input(raw_input: str) -> str:
 
     # 1. 支援 Chrome / Edge 「複製為 cURL (bash / cmd)」格式（含 -H / --header / -b / --cookie）
     if text.lower().startswith("curl "):
-        # 處理 Windows cmd 的 ^ 換行/跳脫與 bash 的 \ 換行
+        # 處理 Windows cmd 的 ^ 換行與跳脫字元（^", ^%, ^&, ^(, ^), ^{, ^}, ^\^"）與 bash 的 \ 換行
         cleaned = text.replace("^\r\n", " ").replace("^\n", " ").replace("\\\r\n", " ").replace("\\\n", " ")
-        cleaned = cleaned.replace('^"', '"').replace("^%", "%").replace("^&", "&")
+        cleaned = cleaned.replace('^\\^"', "'")
+        for src, dst in (('^"', '"'), ("^%", "%"), ("^&", "&"), ("^(", "("), ("^)", ")"), ("^{", "{"), ("^}", "}"), ("^[", "["), ("^]", "]")):
+            cleaned = cleaned.replace(src, dst)
         # 抓取 -H '...' / -H "..." / --header ...
         for m in re.finditer(r"""(?:-H|--header)\s+(?:'([^']+)'|"([^"]+)")""", cleaned):
             hdr = (m.group(1) or m.group(2) or "").strip()
@@ -81,11 +83,15 @@ def parse_ytm_browser_input(raw_input: str) -> str:
     if not cookie or ("SAPISID" not in cookie and "SID=" not in cookie):
         raise ValueError("未偵測到有效的 YouTube Music 登入 Cookie（請確認已登入 music.youtube.com 並複製 browse 請求的 cURL 或 Request Headers）")
 
-    # 補齊 ytmusicapi 必要預設標頭
-    ua = headers.get("user-agent") or (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
-    )
+    # 強制使用桌面版 Chrome User-Agent（避免使用者開著 DevTools 手機模擬器導致 YTM 回傳 Mobile 格式失敗）
+    raw_ua = headers.get("user-agent") or ""
+    if not raw_ua or "Mobile" in raw_ua or "Android" in raw_ua:
+        ua = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+        )
+    else:
+        ua = raw_ua
     authuser = headers.get("x-goog-authuser") or "0"
     accept_lang = headers.get("accept-language") or "zh-TW,zh;q=0.9,en;q=0.8"
 
@@ -100,6 +106,8 @@ def parse_ytm_browser_input(raw_input: str) -> str:
         f"x-goog-authuser: {authuser}",
         "x-origin: https://music.youtube.com",
     ]
+    if headers.get("authorization"):
+        out_lines.append(f"authorization: {headers['authorization']}")
     if headers.get("x-goog-visitor-id"):
         out_lines.append(f"x-goog-visitor-id: {headers['x-goog-visitor-id']}")
     return "\n".join(out_lines)
