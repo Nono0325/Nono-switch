@@ -24,11 +24,21 @@ class ComputeJobHandle:
         self._queue = queue
         self.job = job
 
-    def update(self, progress_pct: Optional[int] = None, stage: Optional[str] = None):
+    def update(
+        self,
+        progress_pct: Optional[int] = None,
+        stage: Optional[str] = None,
+        node_id: Optional[str] = None,
+        node_label: Optional[str] = None,
+    ):
         if progress_pct is not None:
             self.job["progress_pct"] = max(0, min(100, int(progress_pct)))
         if stage is not None:
             self.job["stage"] = str(stage)
+        if node_id:
+            self.job["node_id"] = str(node_id)
+        if node_label:
+            self.job["node_label"] = str(node_label)
         self.job["updated_at"] = time.time()
 
 
@@ -91,7 +101,8 @@ class XavierComputeQueue:
                     job["stage"] = "已完成"
             except Exception as exc:
                 job["status"] = "failed"
-                job["stage"] = f"執行異常：{str(exc)[:120]}"
+                err_detail = str(exc).strip() or type(exc).__name__
+                job["stage"] = f"執行異常：{err_detail[:120]}"
                 raise
             finally:
                 fin = time.time()

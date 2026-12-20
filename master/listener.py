@@ -399,8 +399,10 @@ class RackListener:
             snapshot.get("nodes"),
             night_active=bool(snapshot["night_mode"].get("active")),
         )
-        unack = [e for e in self.alerts.list_events(15) if not e.get("acknowledged")]
+        recent_events = self.alerts.list_events(15)
+        unack = [e for e in recent_events if not e.get("acknowledged")]
         snapshot["active_alerts_count"] = len(unack)
+        snapshot["recent_alerts"] = recent_events
         try:
             q_pf = self.quant._get_portfolio_state("champion")
             oa = self.quant.okx_account_cache if isinstance(self.quant.okx_account_cache, dict) else None
@@ -420,6 +422,8 @@ class RackListener:
                 "okx_key_env": oa.get("key_env") if oa else None,
                 "okx_fills_24h": int(oa.get("fills_24h_count") or 0) if oa else 0,
                 "okx_open_orders": int(oa.get("open_orders_count") or 0) if oa else 0,
+                "okx_updated_ts": oa.get("updated_ts") if oa else None,
+                "okx_sync_error": self.quant.okx_sync_error,
                 "latest_digest_date": latest_dig.get("date_str") if latest_dig else "",
                 "latest_digest_title": latest_dig.get("title") if latest_dig else "",
             }

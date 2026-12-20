@@ -105,7 +105,9 @@
           {{ workloads?.running_projects ?? 0 }} <span class="text-sm font-normal rm-text-muted">{{ $t('/ {total} 項', { total: workloads?.total_projects ?? 0 }) }}</span>
         </div>
         <div class="text-[11px] rm-text-muted truncate">
-          {{ computeQueue?.busy ? $t('Xavier 執行中：{title}', { title: computeQueue.active_job?.title || $t('AI 任務') }) : $t('Xavier 算力佇列待命中') }}
+          {{ computeQueue?.busy
+            ? $t('{node} 執行中：{title}', { node: computeQueue.active_job?.node_label || primaryAiNodeLabel, title: computeQueue.active_job?.title || $t('AI 任務') })
+            : $t('AI 算力佇列待命中（主力：{node}）', { node: primaryAiNodeLabel }) }}
         </div>
       </div>
 
@@ -162,7 +164,11 @@
           {{ $t('24h 成交 {fills} 筆 · 掛單 {open} 筆', { fills: quantSummary.okx_fills_24h ?? 0, open: quantSummary.okx_open_orders ?? 0 }) }}
         </span>
       </div>
-      <div class="flex items-center gap-2.5 shrink-0">
+      <div class="flex items-center gap-2.5 shrink-0 flex-wrap">
+        <span v-if="quantSummary?.okx_sync_error?.is_ip_whitelist"
+          class="text-[11px] font-mono px-2 py-0.5 rounded border bg-rose-500/20 text-rose-300 border-rose-500/50 animate-pulse">
+          {{ $t('⚠️ IP 變更 ({ip})', { ip: quantSummary.okx_sync_error.detected_ip || '50110' }) }}
+        </span>
         <span class="text-[11px] font-mono px-2 py-0.5 rounded border"
           :class="isTodayDigestReady ? 'bg-amber-500/15 text-amber-300 border-amber-500/35' : 'rm-inset border-rack-border rm-text-muted'">
           {{ isTodayDigestReady ? $t('今日復盤已就緒 ({date})', { date: quantSummary.latest_digest_date }) : $t('尚未產出今日復盤') }}
@@ -172,7 +178,7 @@
     </section>
 
     <!-- v8.5 方案 B：DSM 風格全機櫃服務一鍵啟動器 -->
-    <QuickAppLauncher @navigate="$emit('navigate', $event)" @toast="(m, tp) => $emit('toast', m, tp)" />
+    <QuickAppLauncher :embed-config="embedConfig" @navigate="$emit('navigate', $event)" @toast="(m, tp) => $emit('toast', m, tp)" />
 
     <div v-if="pendingDevices?.length" class="rm-card p-5 border-emerald-500/40 space-y-3">
       <div class="flex items-center gap-2 text-xs font-medium text-emerald-500">
@@ -234,18 +240,31 @@
     </section>
 
     <section class="space-y-4">
-      <div class="flex items-center justify-between">
+      <div class="flex items-center justify-between flex-wrap gap-2">
         <div>
           <h2 class="text-sm font-semibold rm-text">{{ $t('運算與主控節點') }}</h2>
           <p class="text-xs rm-text-muted mt-0.5">{{ $t('每台機器即時負載、當前執行的專案進度與獨立睡眠策略') }}</p>
         </div>
-        <span class="text-xs font-mono tabular-nums rm-text-muted">{{ $t('{count} 台主機', { count: computeNodes.length }) }}</span>
+        <div class="flex items-center gap-2">
+          <div class="inline-flex items-center p-0.5 rounded-lg border border-rack-border bg-rack-panel text-[11px]">
+            <button @click="setCompactNodes(true)" class="px-2.5 py-1 rounded-md transition font-medium"
+              :class="compactNodes ? 'bg-rack-elevated rm-text' : 'rm-text-muted hover:rm-text'">
+              {{ $t('精簡視圖') }}
+            </button>
+            <button @click="setCompactNodes(false)" class="px-2.5 py-1 rounded-md transition font-medium"
+              :class="!compactNodes ? 'bg-rack-elevated rm-text' : 'rm-text-muted hover:rm-text'">
+              {{ $t('詳細視圖') }}
+            </button>
+          </div>
+          <span class="text-xs font-mono tabular-nums rm-text-muted">{{ $t('{count} 台主機', { count: computeNodes.length }) }}</span>
+        </div>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <div class="grid grid-cols-1 lg:grid-cols-2" :class="compactNodes ? 'gap-4' : 'gap-6'">
         <div v-for="node in computeNodes" :key="node.id"
-          class="rm-card p-6 flex flex-col justify-between gap-6 transition hover:border-zinc-500/80">
-          <div class="space-y-5">
+          class="rm-card flex flex-col justify-between transition hover:border-zinc-500/80"
+          :class="isNodeExpanded(node.id) ? 'p-6 gap-6' : 'p-4 gap-3.5'">
+          <div :class="isNodeExpanded(node.id) ? 'space-y-5' : 'space-y-3'">
             <div class="flex items-start justify-between gap-3">
               <div class="min-w-0 space-y-1">
                 <div class="flex items-center gap-2.5">
@@ -306,10 +325,30 @@
               </div>
             </div>
 
+            <!-- P1-1: 精簡模式下只顯示專案摘要條，點擊展開完整明細 -->
+            <div v-if="!isNodeExpanded(node.id)" class="flex items-center justify-between gap-2 pt-1 text-[11px] rm-text-muted">
+              <div class="flex items-center gap-2 min-w-0 truncate">
+                <span class="font-mono">{{ $t('{count} 項服務', { count: nodeWorkloads(node.id).length }) }}</span>
+                <span>·</span>
+                <span class="font-mono truncate">↓ {{ node.network?.rx_speed || '0 B/s' }} ↑ {{ node.network?.tx_speed || '0 B/s' }}</span>
+              </div>
+              <button @click="toggleNodeExpand(node.id)"
+                class="px-2 py-0.5 rounded-md border border-rack-border rm-btn-ghost text-[11px] shrink-0 transition">
+                {{ $t('展開明細 ▾') }}
+              </button>
+            </div>
+
+            <template v-else>
             <div class="space-y-2.5 pt-1">
               <div class="flex items-center justify-between">
                 <span class="text-[11px] font-medium uppercase tracking-wider rm-text-muted">{{ $t('執行專案與進度') }}</span>
-                <span class="text-[11px] font-mono tabular-nums rm-text-muted">{{ $t('{count} 項', { count: nodeWorkloads(node.id).length }) }}</span>
+                <div class="flex items-center gap-2">
+                  <span class="text-[11px] font-mono tabular-nums rm-text-muted">{{ $t('{count} 項', { count: nodeWorkloads(node.id).length }) }}</span>
+                  <button v-if="compactNodes" @click="toggleNodeExpand(node.id)"
+                    class="px-2 py-0.5 rounded-md border border-rack-border rm-btn-ghost text-[10px] transition">
+                    {{ $t('收合 ▴') }}
+                  </button>
+                </div>
               </div>
 
               <div class="space-y-2">
@@ -388,6 +427,7 @@
                 <option value="keep_awake">{{ $t('保持開機 (不休眠)') }}</option>
               </select>
             </div>
+            </template>
 
             <div v-if="expandedHistory[node.id]" class="rm-inset p-3.5 space-y-3">
               <div class="flex items-center justify-between gap-2">
@@ -465,6 +505,15 @@
             <span class="text-[11px] font-mono px-2 py-0.5 rounded border border-rack-border rm-text-secondary">
               {{ nightMode?.active ? $t('休眠生效中') : $t('日間全速') }}
             </span>
+            <button @click="toggleNightSchedule"
+              class="text-[11px] font-mono px-2 py-0.5 rounded border transition"
+              :class="nightMode?.schedule_enabled
+                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                : 'rm-btn-ghost border-rack-border rm-text-muted'">
+              {{ nightMode?.schedule_enabled
+                ? $t('⏰ 自動排程 ON ({sleep}–{wake})', { sleep: nightMode?.sleep_time || '23:30', wake: nightMode?.wake_time || '07:30' })
+                : $t('⏰ 自動排程 OFF') }}
+            </button>
             <button @click="showCustomNodeModes = !showCustomNodeModes"
               class="text-xs rm-text-secondary hover:rm-text underline underline-offset-4 transition ml-1">
               {{ showCustomNodeModes ? $t('收合各機自訂') : $t('自訂各機模式') }}
@@ -665,7 +714,31 @@ const props = defineProps({
   computeQueue: { type: Object, default: () => ({ busy: false, queued_count: 0 }) },
   quantSummary: { type: Object, default: () => ({}) },
   storageHa: { type: Object, default: () => ({}) },
+  embedConfig: { type: Object, default: () => ({}) },
   activeAlertsCount: { type: Number, default: 0 }
+})
+
+const compactNodes = ref(localStorage.getItem('rm_rack_compact_nodes') !== '0')
+const expandedNodeIds = reactive({})
+function setCompactNodes(v) {
+  compactNodes.value = v
+  try { localStorage.setItem('rm_rack_compact_nodes', v ? '1' : '0') } catch {}
+}
+function isNodeExpanded(id) {
+  return !compactNodes.value || Boolean(expandedNodeIds[id])
+}
+function toggleNodeExpand(id) {
+  expandedNodeIds[id] = !expandedNodeIds[id]
+}
+function toggleNightSchedule() {
+  emit('night-settings', { schedule_enabled: !props.nightMode?.schedule_enabled })
+}
+const primaryAiNodeLabel = computed(() => {
+  const pc = props.nodes?.pc_rtx4070
+  if (pc?.online) return 'RTX 4070'
+  const agx = props.nodes?.jetson_agx
+  if (agx?.online) return 'Xavier'
+  return t('本地 AI')
 })
 
 const isTodayDigestReady = computed(() => {

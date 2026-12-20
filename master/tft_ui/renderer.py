@@ -148,8 +148,13 @@ def _extract_metrics(state: Dict[str, Any]) -> Dict[str, Any]:
         "monthly_ntd": monthly_ntd,
         "equity": float(qs.get("equity_usdt") or 10000.0),
         "ret_pct": float(qs.get("total_return_pct") or 0.0),
-        "positions": int(qs.get("open_positions") or 0),
-        "kill_switch": bool(qs.get("kill_switch") or False),
+        "positions": int(qs.get("positions_count") or qs.get("open_positions") or 0),
+        "kill_switch": bool(qs.get("kill_switch_active") or qs.get("kill_switch") or False),
+        "okx_eq_usd": qs.get("okx_total_eq_usd"),
+        "okx_delta_usd": float(qs.get("okx_daily_delta_usd") or 0.0),
+        "okx_verdict": qs.get("okx_verdict") or "持平",
+        "okx_ip_err": bool((qs.get("okx_sync_error") or {}).get("is_ip_whitelist")),
+        "okx_new_ip": str((qs.get("okx_sync_error") or {}).get("detected_ip") or ""),
         "btc_px": float(btc_px or 0),
         "btc_chg": float(btc_chg or 0),
         "eth_px": float(eth_px or 0),
@@ -411,9 +416,17 @@ def render_screen(
             d.text((174, 50), "ETH / USDT", fill=pal["muted"], font=_get_font(11))
             d.text((174, 70), f"${m['eth_px']:,.0f}" if m["eth_px"] else "--", fill=pal["green"] if m["eth_chg"] >= 0 else pal["rose"], font=_get_font(18))
             d.text((174, 100), f"24h {m['eth_chg']:+.2f}%", fill=pal["sub"], font=_get_font(12))
-            d.rounded_rectangle([12, 136, 308, 198], radius=8, fill=pal["surface2"], outline=pal["border"])
-            d.text((22, 146), f"模擬總淨值  {m['equity']:,.2f} USDT", fill=pal["text"], font=_get_font(16))
-            d.text((22, 172), f"累計報酬 {m['ret_pct']:+.2f}% · 持倉 {m['positions']} 筆 · 風控正常", fill=pal["green"] if m["ret_pct"] >= 0 else pal["rose"], font=_get_font(12))
+            d.rounded_rectangle([12, 136, 308, 198], radius=8, fill=pal["surface2"], outline=pal["rose"] if m["okx_ip_err"] else pal["border"])
+            if m["okx_ip_err"]:
+                d.text((22, 146), f"OKX IP 變更: {m['okx_new_ip'] or '50110'}", fill=pal["amber"], font=_get_font(15))
+                d.text((22, 172), "白名單阻擋中 · 請更新 OKX API 白名單", fill=pal["rose"], font=_get_font(12))
+            elif m["okx_eq_usd"] is not None:
+                okx_col = pal["green"] if m["okx_delta_usd"] > 0 else (pal["rose"] if m["okx_delta_usd"] < 0 else pal["accent"])
+                d.text((22, 146), f"OKX 真實資產  ${float(m['okx_eq_usd']):,.2f} USD", fill=pal["text"], font=_get_font(16))
+                d.text((22, 172), f"今日{m['okx_verdict']} {m['okx_delta_usd']:+.2f} · NVMe SSD {'異常' if m['sd_failover'] else '正常'}", fill=okx_col, font=_get_font(12))
+            else:
+                d.text((22, 146), f"模擬總淨值  {m['equity']:,.2f} USDT", fill=pal["text"], font=_get_font(16))
+                d.text((22, 172), f"累計報酬 {m['ret_pct']:+.2f}% · 持倉 {m['positions']} 筆 · 風控正常", fill=pal["green"] if m["ret_pct"] >= 0 else pal["rose"], font=_get_font(12))
             d.text((22, 212), "點左上切換風格 · 點下方進操控 >>", fill=pal["muted"], font=_get_font(11))
             return img
 
@@ -480,10 +493,22 @@ def render_screen(
             _draw_task_bar(d, pal, m["active_task"], y=184)
             d.text((22, 216), "輕觸螢幕進入操控面板 >>", fill=pal["muted"], font=_get_font(11))
         else:
-            d.rounded_rectangle([12, 178, 308, 228], radius=8, fill=pal["surface2"], outline=pal["border"])
-            ret_col = pal["green"] if m["ret_pct"] >= 0 else pal["rose"]
-            d.text((22, 186), f"量化模擬 {m['equity']:,.0f} U ({m['ret_pct']:+.2f}%) · 月估${m['monthly_ntd']}", fill=ret_col, font=_get_font(12))
-            d.text((22, 206), "點時鐘換風格 · 輕觸任一處進操控 >>", fill=pal["sub"], font=_get_font(11))
+            bar_outline = pal["rose"] if (m["sd_failover"] or m["okx_ip_err"]) else pal["border"]
+            d.rounded_rectangle([12, 178, 308, 228], radius=8, fill=pal["surface2"], outline=bar_outline, width=2 if (m["sd_failover"] or m["okx_ip_err"]) else 1)
+            if m["sd_failover"]:
+                d.text((22, 186), "🚨 備援 SD 運行中！請檢查主 NVMe SSD", fill=pal["rose"], font=_get_font(12))
+                d.text((22, 206), f"整櫃 {m['watts']:.0f}W · 輕觸進入容災控台 >>", fill=pal["amber"], font=_get_font(11))
+            elif m["okx_ip_err"]:
+                d.text((22, 186), f"⚠️ OKX IP 變更 {m['okx_new_ip'] or '50110'} (白名單攔截)", fill=pal["amber"], font=_get_font(12))
+                d.text((22, 206), f"NVMe SSD 正常 · 月估${m['monthly_ntd']} · 輕觸操控 >>", fill=pal["sub"], font=_get_font(11))
+            elif m["okx_eq_usd"] is not None:
+                okx_col = pal["green"] if m["okx_delta_usd"] > 0 else (pal["rose"] if m["okx_delta_usd"] < 0 else pal["accent"])
+                d.text((22, 186), f"OKX ${float(m['okx_eq_usd']):,.2f} ({m['okx_verdict']}) · SSD OK · 月估${m['monthly_ntd']}", fill=okx_col, font=_get_font(12))
+                d.text((22, 206), "點時鐘換風格 · 輕觸任一處進操控 >>", fill=pal["sub"], font=_get_font(11))
+            else:
+                ret_col = pal["green"] if m["ret_pct"] >= 0 else pal["rose"]
+                d.text((22, 186), f"量化模擬 {m['equity']:,.0f} U ({m['ret_pct']:+.2f}%) · 月估${m['monthly_ntd']}", fill=ret_col, font=_get_font(12))
+                d.text((22, 206), "點時鐘換風格 · 輕觸任一處進操控 >>", fill=pal["sub"], font=_get_font(11))
         return img
 
     if screen == "alert_banner":

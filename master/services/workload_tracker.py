@@ -176,7 +176,7 @@ class ClusterWorkloadTracker:
     def _build_master_projects(self, dev_jobs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         projects: List[Dict[str, Any]] = []
 
-        # 1. OKX 量化模擬引擎
+        # 1. OKX 實盤／模擬量化引擎
         if self.quant:
             try:
                 pf = self.quant._get_portfolio_state("champion")
@@ -187,15 +187,26 @@ class ClusterWorkloadTracker:
                 day_pct = min(100, int((days / 14.0) * 100))
                 ks = bool(self.quant.firewall.kill_switch_active)
                 br = bool(self.quant.firewall.daily_breaker_tripped or self.quant.firewall.drawdown_breaker_tripped)
-                status = "alert" if (ks or br) else "running"
-                detail = (
-                    "急停/熔斷保護已觸發"
-                    if (ks or br)
-                    else f"{mode} · 淨值 {pf['equity_usdt']:,.1f} U · 考核 Day {days:.1f}/14 ({closed} 筆)"
-                )
+                sync_err = getattr(self.quant, "okx_sync_error", None)
+                oa = getattr(self.quant, "okx_account_cache", None)
+                if ks or br:
+                    status = "alert"
+                    detail = "急停/熔斷保護已觸發"
+                elif sync_err and sync_err.get("is_ip_whitelist"):
+                    status = "alert"
+                    detail = f"{mode} · ⚠️ IP 白名單阻擋 ({sync_err.get('detected_ip') or '50110'})"
+                elif mode == "LIVE" and isinstance(oa, dict):
+                    status = "running"
+                    tot = float(oa.get("total_eq_usd") or 0.0)
+                    verd = oa.get("verdict") or "持平"
+                    fills = int(oa.get("fills_24h_count") or 0)
+                    detail = f"LIVE · 真實資產 ${tot:,.2f} USD ({verd}) · 24h {fills} 筆成交"
+                else:
+                    status = "running"
+                    detail = f"{mode} · 淨值 {pf['equity_usdt']:,.1f} U · 考核 Day {days:.1f}/14 ({closed} 筆)"
                 projects.append({
                     "id": "quant_engine",
-                    "name": "OKX 量化模擬引擎",
+                    "name": "OKX 實盤量化引擎" if mode == "LIVE" else "OKX 量化模擬引擎",
                     "category": "Finance",
                     "status": status,
                     "progress_pct": max(5, day_pct),

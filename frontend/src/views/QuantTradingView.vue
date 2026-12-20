@@ -43,6 +43,33 @@
       <div v-if="isLockedDown" class="mt-3 p-2.5 rounded-xl bg-rose-950/80 border border-rose-500/40 text-xs text-rose-200">
         {{ $t('⚠️ 鎖定原因：{reason}', { reason: $td(overview.risk?.kill_switch_reason || overview.risk?.breaker_reason || $t('風控安全熔斷已觸發，禁止一切開新倉委託。')) }) }}
       </div>
+
+      <!-- P0-1: OKX IP 白名單漂移 / API 同步異常顯眼警告橫幅 -->
+      <div v-if="okxSyncErrorInfo"
+        class="mt-3 p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+        :class="okxSyncErrorInfo.is_ip_whitelist ? 'bg-amber-950/75 border-amber-500/60 text-amber-100' : 'bg-rose-950/60 border-rose-500/45 text-rose-100'">
+        <div class="space-y-0.5 min-w-0">
+          <div v-if="okxSyncErrorInfo.is_ip_whitelist" class="font-semibold text-amber-200">
+            {{ $t('🚨 家中對外 IP 已變更為 {ip}，OKX 白名單阻擋連線 (50110)', { ip: okxSyncErrorInfo.detected_ip || '?' }) }}
+          </div>
+          <div v-else class="font-semibold text-rose-200">
+            {{ $t('⚠️ OKX 私有 API 同步異常') }}
+          </div>
+          <div class="text-[11px] opacity-90 break-all">
+            {{ okxSyncErrorInfo.is_ip_whitelist ? $t('目前顯示的是舊快取餘額；請複製新 IP 貼至 OKX API IP 白名單後點右側重新同步（申請固定 IP 可一勞永逸）。') : okxSyncErrorInfo.message }}
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0 flex-wrap">
+          <button v-if="okxSyncErrorInfo.detected_ip" @click="copyDetectedIp(okxSyncErrorInfo.detected_ip)"
+            class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition">
+            {{ $t('📋 複製新 IP ({ip})', { ip: okxSyncErrorInfo.detected_ip }) }}
+          </button>
+          <button @click="refreshOkxAccount" :disabled="busy"
+            class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 font-semibold text-xs transition">
+            {{ $t('🔄 重新同步') }}
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- 4 大功能分頁導覽列（最直覺日常動線：帳戶復盤 → 行情交易 → AI 回測 → 設定安全鎖） -->
@@ -79,6 +106,10 @@
             </span>
             <span v-if="overview.okx_account && !overview.okx_account.has_withdraw" class="text-[10px] px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
               {{ $t('無提幣權限') }}
+            </span>
+            <span v-if="okxSyncAgeInfo" class="text-[10px] px-2 py-0.5 rounded font-mono border"
+              :class="okxSyncAgeInfo.stale ? 'bg-amber-500/15 text-amber-300 border-amber-500/40' : 'bg-slate-900 text-slate-400 border-slate-700'">
+              {{ okxSyncAgeInfo.stale ? $t('⚠️ 快取 · {age}', { age: okxSyncAgeInfo.label }) : $t('✓ 同步於 {age}', { age: okxSyncAgeInfo.label }) }}
             </span>
           </div>
           <div class="flex items-center gap-2.5 flex-wrap">
@@ -924,6 +955,43 @@ const formBaseline = ref('')
 const schedBaseline = ref('')
 const settingsDirty = computed(() => Boolean(formBaseline.value) && JSON.stringify(form) !== formBaseline.value)
 const schedDirty = computed(() => Boolean(schedBaseline.value) && JSON.stringify(schedForm) !== schedBaseline.value)
+
+const okxSyncErrorInfo = computed(() => {
+  if (overview.value?.okx_sync_error) return overview.value.okx_sync_error
+  const le = overview.value?.last_error || ''
+  if (!le) return null
+  const mIp = le.match(/Your IP\s+([0-9a-fA-F.:]+)/)
+  return {
+    code: le.includes('50110') ? '50110' : '',
+    message: le,
+    detected_ip: mIp ? mIp[1] : '',
+    is_ip_whitelist: le.includes('50110') || le.includes('IP whitelist') || Boolean(mIp),
+  }
+})
+
+const okxSyncAgeInfo = computed(() => {
+  const ts = Number(overview.value?.okx_account?.updated_ts || 0)
+  if (!ts) return null
+  const mins = Math.max(0, Math.floor((Date.now() / 1000 - ts) / 60))
+  const stale = Boolean(okxSyncErrorInfo.value) || mins >= 30
+  let label = ''
+  if (mins < 1) label = t('剛剛')
+  else if (mins < 60) label = t('{m} 分鐘前', { m: mins })
+  else {
+    const hrs = Math.floor(mins / 60)
+    label = t('{h} 小時前', { h: hrs })
+  }
+  return { mins, stale, label }
+})
+
+async function copyDetectedIp(ip) {
+  try {
+    await navigator.clipboard.writeText(ip)
+    emit('toast', t('📋 已複製新對外 IP：{ip}，請貼至 OKX API 白名單！', { ip }))
+  } catch {
+    emit('toast', ip)
+  }
+}
 
 const form = reactive({
   execution_mode: 'paper',

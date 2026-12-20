@@ -9,6 +9,7 @@
 # ==============================================================================
 
 import os
+import re
 import uuid
 import math
 import json
@@ -16,7 +17,7 @@ import time
 import asyncio
 import logging
 import datetime
-from typing import Dict, Any, List, Optional
+from typing import Dict, Any, List, Optional, Tuple
 
 try:
     import paramiko
@@ -87,6 +88,8 @@ class QuantTradingEngine:
             self.public_cfg.get("okx_account_snapshot") if isinstance(self.public_cfg.get("okx_account_snapshot"), dict) else None
         )
         self._last_okx_account_sync_ts: float = float((self.okx_account_cache or {}).get("updated_ts") or 0.0)
+        self.okx_sync_error: Optional[Dict[str, Any]] = None
+        self._last_ip_alert_value: str = ""
 
         # Xavier 自我學習工作狀態
         self.training_status: Dict[str, Any] = {
@@ -419,10 +422,66 @@ class QuantTradingEngine:
             except asyncio.CancelledError:
                 break
             except Exception as e:
-                self.last_error = str(e)
-                logger.warning(f"[QuantEngine] 輪詢異常: {e}")
+                err_txt = str(e) or type(e).__name__
+                self.last_error = err_txt
+                if "OKX" in err_txt or "50110" in err_txt or "IP" in err_txt:
+                    self._record_okx_sync_error(e)
+                logger.warning(f"[QuantEngine] 輪詢異常: {err_txt}")
             interval = max(10, int(self.public_cfg.get("poll_interval_secs", 30)))
             await asyncio.sleep(interval)
+
+    def _parse_okx_sync_error(self, err_msg: str) -> Dict[str, Any]:
+        msg = str(err_msg or "").strip()
+        m_code = re.search(r"code=(\d+)", msg)
+        code = m_code.group(1) if m_code else ("50110" if "50110" in msg else "")
+        m_ip = re.search(r"Your IP\s+([0-9a-fA-F.:]+)", msg)
+        detected_ip = m_ip.group(1) if m_ip else ""
+        is_ip = code == "50110" or "IP whitelist" in msg or bool(detected_ip)
+        return {
+            "code": code,
+            "message": msg[:260],
+            "detected_ip": detected_ip,
+            "is_ip_whitelist": is_ip,
+            "ts": time.time(),
+        }
+
+    def _record_okx_sync_error(self, err: Exception):
+        err_txt = str(err) or type(err).__name__
+        parsed = self._parse_okx_sync_error(err_txt)
+        self.okx_sync_error = parsed
+        self.last_error = parsed["message"]
+        if parsed["is_ip_whitelist"]:
+            new_ip = parsed["detected_ip"] or "未知"
+            if new_ip != self._last_ip_alert_value:
+                self._last_ip_alert_value = new_ip
+                old_wl = (self.last_api_audit or {}).get("ip_whitelist") or "原白名單"
+                detail = f"家中對外 IP 已變更為 {new_ip}（原白名單：{old_wl}），OKX 私有 API 回報 50110 阻擋連線，請更新 OKX API IP 白名單。"
+                self._record_risk_event("warning", "okx_ip_whitelist", "", detail)
+                if self.alerts and hasattr(self.alerts, "record_custom_event"):
+                    try:
+                        self.alerts.record_custom_event(
+                            rule_id="okx_ip_whitelist",
+                            severity="warning",
+                            title=f"⚠️ OKX IP 白名單阻擋 ({new_ip})",
+                            message=detail,
+                            node_id="master_pi",
+                            allow_push=True,
+                        )
+                    except Exception:
+                        pass
+
+    def _get_live_capital_snapshot(self) -> Tuple[float, float]:
+        """取得 OKX 真實帳戶總淨值 (USD) 與可用 USDT，供實盤模式下單上限安全隔離使用"""
+        oa = self.okx_account_cache if isinstance(self.okx_account_cache, dict) else None
+        if not oa:
+            return 0.0, 0.0
+        total_eq = float(oa.get("total_eq_usd") or 0.0)
+        avail_usdt = 0.0
+        for b in (oa.get("balances") or []):
+            if str(b.get("ccy") or "").upper() == "USDT":
+                avail_usdt = float(b.get("avail_bal") or 0.0)
+                break
+        return max(0.0, total_eq), max(0.0, avail_usdt)
 
     async def _maybe_auto_sync_okx_account(self, max_age_secs: float = 900.0):
         """若已綁定 OKX API Key，啟動後與每 15 分鐘自動背景唯讀同步帳戶餘額、24h 成交與掛單"""
@@ -439,8 +498,9 @@ class QuantTradingEngine:
         try:
             await self.sync_okx_account_activity(hours=24)
         except Exception as e:
-            # 失敗時退避 5 分鐘再試，避免洗紀錄或打爆限流
+            # 失敗時退避 5 分鐘再試，並記錄結構化錯誤供前端顯示
             self._last_okx_account_sync_ts = now - max(0.0, max_age_secs - 300.0)
+            self._record_okx_sync_error(e)
             logger.debug(f"[QuantEngine] OKX 背景唯讀同步略過: {e}")
 
     async def check_schedules(self, now_dt: Optional[datetime.datetime] = None) -> Dict[str, Any]:
@@ -622,7 +682,22 @@ class QuantTradingEngine:
                         continue
 
                     if sig["action"] == "buy" and not pos:
-                        base_notional = pf["equity_usdt"] * self.firewall.config["max_single_order_pct"] * float(sig.get("size_scale", 0.8))
+                        exec_mode = self.public_cfg.get("execution_mode", "paper")
+                        if role == "champion" and exec_mode == "live":
+                            live_eq, live_avail_usdt = self._get_live_capital_snapshot()
+                            if live_eq <= 0 or live_avail_usdt < 5.0:
+                                logger.debug(
+                                    f"[QuantEngine] 實盤略過 {sym} 買入訊號：可用 USDT ({live_avail_usdt:.2f}) 不足 5.0 或尚無最新實盤餘額"
+                                )
+                                continue
+                            base_notional = min(
+                                live_eq * self.firewall.config["max_single_order_pct"] * float(sig.get("size_scale", 0.8)),
+                                live_avail_usdt * 0.95,
+                            )
+                            if base_notional < 5.0:
+                                continue
+                        else:
+                            base_notional = pf["equity_usdt"] * self.firewall.config["max_single_order_pct"] * float(sig.get("size_scale", 0.8))
                         res = await self._submit_intent(
                             OrderIntent(
                                 cl_ord_id=f"b{role[0]}{int(time.time())}{uuid.uuid4().hex[:6]}",
@@ -686,10 +761,25 @@ class QuantTradingEngine:
         mkt = self.market_cache.get(intent.inst_id) or {}
         demo_stats = self._get_demo_stats()
 
+        # P0-1 安全隔離：LIVE 實盤買單強制以真實 OKX 總資產與可用 USDT 進行風控審查，絕不混用模擬盤 $10,000 本金
+        fw_portfolio = pf
+        if role == "champion" and mode == "live" and intent.side == "buy":
+            live_eq, live_avail_usdt = self._get_live_capital_snapshot()
+            if live_eq <= 0:
+                reason_str = "尚無有效 OKX 實盤餘額快照，已安全攔截實盤買單（請先刷新 OKX 帳戶連線）"
+                self._record_risk_event("warning", "order_rejected", intent.inst_id, f"[champion] 拒單: {reason_str}")
+                return {"status": "rejected", "cl_ord_id": intent.cl_ord_id, "reasons": [reason_str], "checks": []}
+            fw_portfolio = {
+                **pf,
+                "equity_usdt": live_eq,
+                "cash_usdt": live_avail_usdt,
+                "exposure_pct": round(max(0.0, (live_eq - live_avail_usdt) / live_eq) * 100.0, 1) if live_eq > 0 else 0.0,
+            }
+
         decision = self.firewall.validate_order_intent(
             intent=intent,
             execution_mode="paper" if role == "challenger" else mode,
-            portfolio=pf,
+            portfolio=fw_portfolio,
             market=mkt,
             demo_stats=demo_stats,
             api_audit=self.last_api_audit,
@@ -1036,7 +1126,11 @@ class QuantTradingEngine:
         preferred_demo: Optional[bool] = None
         if isinstance(self.last_api_audit, dict) and self.last_api_audit.get("key_env") in ("demo", "live"):
             preferred_demo = self.last_api_audit["key_env"] == "demo"
-        act = await client.fetch_account_activity(force_demo=preferred_demo, hours=hours)
+        try:
+            act = await client.fetch_account_activity(force_demo=preferred_demo, hours=hours)
+        except Exception as e:
+            self._record_okx_sync_error(e)
+            raise
         pnl_info = self._record_okx_daily_equity(float(act.get("total_eq_usd") or 0.0))
         audit = self.last_api_audit if isinstance(self.last_api_audit, dict) else {}
         merged = {
@@ -1048,6 +1142,9 @@ class QuantTradingEngine:
         }
         self.okx_account_cache = merged
         self._last_okx_account_sync_ts = float(merged.get("updated_ts") or time.time())
+        self.okx_sync_error = None
+        self.last_error = ""
+        self._last_ip_alert_value = ""
         self.public_cfg["okx_account_snapshot"] = merged
         self._save_config()
         return merged
@@ -1477,11 +1574,13 @@ class QuantTradingEngine:
         summary_md = ""
         engine_used = "rule_fallback"
         used_model = "deterministic-summary"
+        used_node_id = ""
+        used_node_label = ""
 
         if not force_fallback:
             # 優先透過全機櫃本地模型自動路由 (RTX 4070 / Jetson AGX Xavier) 生成自然語言覆盤
             async def _invoke_quant_ollama():
-                nonlocal summary_md, engine_used, used_model, model_name
+                nonlocal summary_md, engine_used, used_model, model_name, used_node_id, used_node_label
                 lm = getattr(self, "local_models", None)
                 if lm is not None:
                     sel = (model_override if model_override is not None else self.public_cfg.get("digest_model") or "").strip()
@@ -1493,6 +1592,8 @@ class QuantTradingEngine:
                         summary_md = text
                         engine_used = "openclaw_ollama"
                         used_model = f"{res_gen['model']} ({res_gen['node_name']})"
+                        used_node_id = str(res_gen.get("node_id") or "")
+                        used_node_label = str(res_gen.get("node_name") or "")
                     return
 
                 async with httpx.AsyncClient(timeout=90.0) as client:
@@ -1529,7 +1630,12 @@ class QuantTradingEngine:
                         progress_pct=40,
                     ) as cq_handle:
                         await _invoke_quant_ollama()
-                        cq_handle.update(progress_pct=95, stage="日報撰寫完成")
+                        cq_handle.update(
+                            progress_pct=95,
+                            stage=f"日報撰寫完成 ({used_model})",
+                            node_id=used_node_id or None,
+                            node_label=used_node_label or None,
+                        )
                 else:
                     await _invoke_quant_ollama()
             except Exception as e:
@@ -2015,6 +2121,7 @@ class QuantTradingEngine:
             },
             "last_api_audit": self.last_api_audit,
             "okx_account": self.okx_account_cache,
+            "okx_sync_error": self.okx_sync_error,
             "last_tick_ts": self.last_tick_ts,
             "last_error": self.last_error,
             "portfolio": {

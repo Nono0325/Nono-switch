@@ -188,9 +188,86 @@
                 <span class="inline-block" :class="refreshSpinning ? 'animate-spin' : ''">↻</span>
               </button>
 
+              <!-- P0-2: 全站頂欄通知中心鈴鐺抽屜 -->
+              <div class="relative">
+                <button @click.stop="alertsOpen = !alertsOpen; if (alertsOpen) prefsOpen = false"
+                  class="relative w-8 h-8 rounded-xl border border-rack-border rm-btn-ghost inline-flex items-center justify-center text-xs transition"
+                  :class="totalAlertBadgeCount > 0 ? 'border-amber-500/50 text-amber-300' : ''"
+                  :title="$t('機櫃通知中心')">
+                  <span>🔔</span>
+                  <span v-if="totalAlertBadgeCount > 0"
+                    class="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-mono font-bold flex items-center justify-center shadow">
+                    {{ totalAlertBadgeCount > 9 ? '9+' : totalAlertBadgeCount }}
+                  </span>
+                </button>
+
+                <div v-if="alertsOpen" @click.stop
+                  class="absolute right-0 mt-2 w-80 sm:w-96 rm-card shadow-2xl p-3 space-y-2.5 z-50 border border-rack-border">
+                  <div class="flex items-center justify-between border-b border-rack-border pb-2">
+                    <div class="flex items-center gap-2">
+                      <span class="text-xs font-semibold rm-text">{{ $t('🔔 機櫃通知中心') }}</span>
+                      <span v-if="totalAlertBadgeCount > 0" class="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-300">
+                        {{ $t('{count} 則未讀', { count: totalAlertBadgeCount }) }}
+                      </span>
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <button v-if="(snapshot.active_alerts_count || 0) > 0" @click="acknowledgeAllAlerts"
+                        class="text-[11px] text-sky-400 hover:text-sky-300 transition">
+                        {{ $t('全部已讀') }}
+                      </button>
+                      <button @click="alertsOpen = false" class="text-xs rm-text-muted hover:rm-text">✕</button>
+                    </div>
+                  </div>
+
+                  <!-- 即時置頂：OKX IP 白名單 / 同步異常 -->
+                  <button v-if="snapshot.quant_summary?.okx_sync_error"
+                    @click="alertsOpen = false; selectNav('quant')"
+                    class="w-full text-left p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/45 hover:border-amber-400 transition space-y-0.5">
+                    <div class="flex items-center justify-between gap-2 text-[11px] font-semibold text-amber-200">
+                      <span class="truncate">
+                        {{ snapshot.quant_summary.okx_sync_error.is_ip_whitelist
+                          ? $t('🚨 OKX IP 白名單阻擋 ({ip})', { ip: snapshot.quant_summary.okx_sync_error.detected_ip || '50110' })
+                          : $t('⚠️ OKX 同步異常') }}
+                      </span>
+                      <span class="text-[10px] shrink-0 text-amber-300">{{ $t('前往處理 →') }}</span>
+                    </div>
+                    <div class="text-[10px] text-amber-100/80 line-clamp-2">
+                      {{ snapshot.quant_summary.okx_sync_error.message }}
+                    </div>
+                  </button>
+
+                  <div class="max-h-72 overflow-y-auto space-y-1.5 pr-0.5">
+                    <button v-for="ev in (snapshot.recent_alerts || []).slice(0, 12)" :key="ev.id || ev.ts"
+                      @click="openAlertTarget(ev)"
+                      class="w-full text-left p-2.5 rounded-xl border transition space-y-0.5"
+                      :class="ev.acknowledged ? 'rm-inset border-rack-border/60 opacity-75 hover:opacity-100' : 'bg-sky-500/10 border-sky-500/35 hover:border-sky-400'">
+                      <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                          <span class="w-1.5 h-1.5 rounded-full shrink-0"
+                            :class="ev.severity === 'critical' ? 'bg-rose-500' : (ev.severity === 'warning' ? 'bg-amber-400' : 'bg-sky-400')"></span>
+                          <span class="text-[11px] font-semibold rm-text truncate">{{ $td(ev.title) }}</span>
+                        </div>
+                        <span class="text-[10px] font-mono rm-text-muted shrink-0">{{ formatAlertTime(ev.ts) }}</span>
+                      </div>
+                      <div class="text-[10px] rm-text-secondary line-clamp-2 pl-3">{{ $td(ev.message) }}</div>
+                    </button>
+                    <div v-if="!(snapshot.recent_alerts || []).length && !snapshot.quant_summary?.okx_sync_error"
+                      class="py-6 text-center text-xs rm-text-muted">
+                      {{ $t('✓ 目前無任何告警，全機櫃平穩運行中') }}
+                    </div>
+                  </div>
+
+                  <div class="pt-1.5 border-t border-rack-border flex items-center justify-between text-[11px]">
+                    <button @click="alertsOpen = false; selectNav('energy')" class="text-sky-400 hover:text-sky-300 transition">
+                      {{ $t('管理告警規則與推播 →') }}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <!-- 個人與介面偏好下拉選單（整合語言 / 主題 / 自動刷新 / 帳號 / 登出） -->
               <div class="relative">
-                <button @click="prefsOpen = !prefsOpen"
+                <button @click.stop="prefsOpen = !prefsOpen; if (prefsOpen) alertsOpen = false"
                   class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-rack-border rm-btn-ghost text-xs font-medium transition">
                   <span>👤</span>
                   <span class="hidden sm:inline max-w-[80px] truncate">{{ currentUser?.username || 'Admin' }}</span>
@@ -245,7 +322,7 @@
           <!-- 主內容容器：工作台自動放寬至 1440px -->
           <main class="flex-1 w-full mx-auto px-4 sm:px-6 lg:px-8 py-6"
             :class="['openwebui', 'openclaw', 'courses', 'quant', 'devstudio'].includes(currentTab) ? 'max-w-[1440px]' : 'max-w-7xl'"
-            @click="prefsOpen = false">
+            @click="prefsOpen = false; alertsOpen = false">
         <!-- SSD 掉線自動容災降級橫幅（僅在由備援 SD 卡開機時顯示） -->
         <div v-if="snapshot.storage_ha && snapshot.storage_ha.boot_media === 'sd_failover'"
           class="mb-5 rounded-2xl px-5 py-3.5 bg-rose-950/85 border border-rose-500/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
@@ -305,6 +382,7 @@
           :compute-queue="snapshot.compute_queue"
           :quant-summary="snapshot.quant_summary"
           :storage-ha="snapshot.storage_ha"
+          :embed-config="embedConfig"
           :active-alerts-count="snapshot.active_alerts_count"
           @control="handleControl"
           @open-ssh="sshTarget = $event"
@@ -604,6 +682,7 @@ const currentTab = ref(resolveInitialTab())
 const sidebarCollapsed = ref(localStorage.getItem('rm_sidebar_collapsed') === '1')
 const mobileNavOpen = ref(false)
 const prefsOpen = ref(false)
+const alertsOpen = ref(false)
 const wsConnected = ref(false)
 
 const DEFAULT_PINNED_TABS = ['rack', 'quant', 'courses', 'cs_grad', 'femme_soule']
@@ -721,8 +800,40 @@ const snapshot = ref({
   workloads: { total_projects: 0, running_projects: 0, active_tasks: [], by_node: {} },
   compute_queue: { busy: false, queued_count: 0 },
   quant_summary: {},
-  active_alerts_count: 0
+  active_alerts_count: 0,
+  recent_alerts: []
 })
+
+const totalAlertBadgeCount = computed(() => {
+  const unack = Number(snapshot.value.active_alerts_count || 0)
+  const okxErr = snapshot.value.quant_summary?.okx_sync_error ? 1 : 0
+  return unack > 0 ? unack : okxErr
+})
+
+function formatAlertTime(ts) {
+  if (!ts) return ''
+  const d = new Date(ts * 1000)
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })
+}
+
+function openAlertTarget(ev) {
+  alertsOpen.value = false
+  const rid = String(ev?.rule_id || '')
+  if (rid.includes('okx') || rid.includes('quant')) selectNav('quant')
+  else if (rid.includes('ssd') || rid.includes('backup') || rid.includes('storage')) selectNav('settings')
+  else selectNav('energy')
+}
+
+async function acknowledgeAllAlerts() {
+  try {
+    await apiFetch('/api/alerts/acknowledge', { method: 'POST', body: {} })
+    snapshot.value.active_alerts_count = 0
+    snapshot.value.recent_alerts = (snapshot.value.recent_alerts || []).map(e => ({ ...e, acknowledged: 1 }))
+    showToast(t('✓ 已將所有機櫃通知標記為已讀'))
+  } catch (e) {
+    showToast(e.message, 'error')
+  }
+}
 
 let ws = null
 let reconnectTimer = null
