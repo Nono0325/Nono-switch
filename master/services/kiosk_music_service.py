@@ -113,6 +113,20 @@ def parse_ytm_browser_input(raw_input: str) -> str:
     return "\n".join(out_lines)
 
 
+def _pick_thumb(item: Dict[str, Any], video_id: str = "") -> str:
+    thumbs = item.get("thumbnails") or []
+    if isinstance(thumbs, list) and thumbs:
+        # 選中等大小（約 120-320px）最省 iPhone 6 記憶體又清晰
+        best = thumbs[min(len(thumbs) - 1, 1)] if len(thumbs) > 1 else thumbs[0]
+        if isinstance(best, dict) and best.get("url"):
+            u = str(best["url"]).strip()
+            if u.startswith(("https://", "http://")):
+                return u
+    if video_id and VIDEO_ID_RE.match(video_id):
+        return f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"
+    return ""
+
+
 def format_duration(secs: Any) -> str:
     try:
         total = int(float(secs))
@@ -247,6 +261,7 @@ class KioskMusicService:
                 "artist": str(e.get("uploader") or e.get("channel") or "YouTube Music")[:48],
                 "duration": int(float(dur)) if dur else 0,
                 "duration_str": format_duration(dur),
+                "thumb": _pick_thumb(e, vid),
                 "cached": os.path.exists(self._cache_path(vid)),
             })
 
@@ -354,6 +369,7 @@ class KioskMusicService:
                 "title": str(it.get("title") or vid)[:90],
                 "artist": str(it.get("artist") or "YouTube Music")[:48],
                 "duration_str": str(it.get("duration_str") or ""),
+                "thumb": str(it.get("thumb") or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"),
                 "cached": os.path.exists(self._cache_path(vid)),
             })
         return out
@@ -366,6 +382,7 @@ class KioskMusicService:
             "title": str(track.get("title") or vid)[:90],
             "artist": str(track.get("artist") or "YouTube Music")[:48],
             "duration_str": str(track.get("duration_str") or ""),
+            "thumb": str(track.get("thumb") or f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"),
         })
         cur = cur[:80]
         self.db.set_meta(FAVS_META_KEY, json.dumps(cur, ensure_ascii=False))
@@ -475,6 +492,7 @@ class KioskMusicService:
             "title": str(item.get("title") or vid)[:90],
             "artist": (artist_str or "YouTube Music")[:48],
             "duration_str": dur_str,
+            "thumb": _pick_thumb(item, vid),
             "cached": os.path.exists(self._cache_path(vid)),
         }
 
@@ -510,6 +528,7 @@ class KioskMusicService:
                         "playlist_id": pid,
                         "title": str(it.get("title") or "推薦合輯")[:64],
                         "sub": str(it.get("description") or shelf_title)[:60],
+                        "thumb": _pick_thumb(it),
                     })
 
         res = {
@@ -552,6 +571,7 @@ class KioskMusicService:
                 "playlist_id": pid,
                 "title": str(p.get("title") or pid)[:64],
                 "sub": str(p.get("count") or p.get("description") or "播放清單")[:48],
+                "thumb": _pick_thumb(p),
             })
         return {"playlists": out}
 
