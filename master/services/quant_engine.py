@@ -495,6 +495,26 @@ class QuantTradingEngine:
                     except Exception:
                         pass
 
+    def _get_live_coin_avail(self, ccy: str) -> float:
+        """取得 OKX 真實帳戶指定幣種的可用餘額（供實盤賣單防呆核對）"""
+        oa = self.okx_account_cache if isinstance(self.okx_account_cache, dict) else None
+        if not oa:
+            return 0.0
+        target = str(ccy or "").upper().split("-")[0]
+        for b in (oa.get("balances") or []):
+            if str(b.get("ccy") or "").upper() == target:
+                return max(0.0, float(b.get("avail_bal") or 0.0))
+        return 0.0
+
+    def _clear_champion_positions(self, reason: str = ""):
+        """切換實盤／模擬模式時清空 champion 本地殘留倉位，避免把模擬盤持倉誤送至真實交易所平倉"""
+        with self.db._lock, self.db._connect() as conn:
+            cnt = conn.execute("SELECT COUNT(*) FROM quant_positions WHERE role = 'champion'").fetchone()[0]
+            if cnt:
+                conn.execute("DELETE FROM quant_positions WHERE role = 'champion'")
+        if cnt and reason:
+            self._record_risk_event("info", "mode_position_sync", "", reason)
+
     def _get_live_capital_snapshot(self) -> Tuple[float, float]:
         """取得 OKX 真實帳戶總淨值 (USD) 與可用 USDT，供實盤模式下單上限安全隔離使用"""
         oa = self.okx_account_cache if isinstance(self.okx_account_cache, dict) else None
@@ -836,6 +856,23 @@ class QuantTradingEngine:
 
         # 若為 Champion 且模式為 okx_demo (或解鎖後的 live)，呼叫 OKX v5 API
         if role == "champion" and mode in ("okx_demo", "live"):
+            # 實盤賣單防呆：核對 OKX 真實可用餘額，避免本地殘留模擬盤倉位或已手動平倉部位反覆送出失敗賣單 (code=1 / 51008)
+            if mode == "live" and intent.side == "sell":
+                base_ccy = intent.inst_id.split("-")[0].upper()
+                real_avail = self._get_live_coin_avail(base_ccy)
+                min_sell_qty = 1.0 / max(last_px, 1e-6)  # 低於約 $1 USD 視同無可賣實盤持倉
+                if real_avail < min_sell_qty:
+                    pos_key = f"{role}:{intent.inst_id}"
+                    with self.db._lock, self.db._connect() as conn:
+                        conn.execute("DELETE FROM quant_positions WHERE pos_key = ?", (pos_key,))
+                    note = f"OKX 實盤帳戶 {base_ccy} 可用餘額為 {real_avail:.6g}（無對應實盤持倉，應為先前模擬盤殘留部位），已自動同步清理本地帳本並略過實盤賣單。"
+                    self._record_risk_event("info", "live_ghost_pos_cleaned", intent.inst_id, note)
+                    self.okx_sync_error = None
+                    self.last_error = ""
+                    return {"status": "skipped", "cl_ord_id": intent.cl_ord_id, "reasons": [note]}
+                if decision.adjusted_qty > real_avail:
+                    decision.adjusted_qty = round(real_avail * 0.999, 8)
+
             client = self._build_okx_client(mode)
             if intent.side == "buy":
                 okx_res = await client.place_spot_market_order(
@@ -1046,11 +1083,16 @@ class QuantTradingEngine:
         async with self._lock:
             req_mode = payload.get("execution_mode")
             if req_mode in ("paper", "okx_demo", "live"):
+                old_mode = self.public_cfg.get("execution_mode", "paper")
                 if req_mode == "live":
                     elig = self.firewall.check_live_unlock_eligibility(self._get_demo_stats(), self.last_api_audit)
                     if not elig["eligible"]:
                         failed_labels = [c["label"] for c in elig["checks"] if not c["passed"]]
                         raise LiveTradingLockedError("實盤模式已物理鎖定！尚未通過門檻：" + "、".join(failed_labels))
+                if req_mode != old_mode and ("live" in (req_mode, old_mode)):
+                    self._clear_champion_positions(
+                        f"執行模式由 {old_mode.upper()} 切換為 {req_mode.upper()}，已自動隔離清空舊模式本地殘留持倉，避免誤平倉。"
+                    )
                 self.public_cfg["execution_mode"] = req_mode
 
             for bool_key in (

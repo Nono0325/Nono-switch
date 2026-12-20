@@ -210,7 +210,14 @@ class OKXClient:
                     raise RuntimeError(f"OKX 私有 API 錯誤 (HTTP {resp.status_code} / code={data.get('code')}): {data.get('msg')}")
                 resp.raise_for_status()
             if isinstance(data, dict) and str(data.get("code", "0")) != "0":
-                raise RuntimeError(f"OKX 私有 API 錯誤 ({data.get('code')}): {data.get('msg')}")
+                rows = data.get("data")
+                detail = ""
+                if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+                    sc = rows[0].get("sCode") or ""
+                    sm = rows[0].get("sMsg") or ""
+                    if sc or sm:
+                        detail = f" / sCode={sc}: {sm}" if sc else f": {sm}"
+                raise RuntimeError(f"OKX 私有 API 錯誤 ({data.get('code')}){detail or (': ' + str(data.get('msg') or ''))}")
             return data if isinstance(data, dict) else {}
 
     # ------------------------------------------------------------------
