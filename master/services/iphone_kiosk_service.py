@@ -212,7 +212,7 @@ class IPhoneKioskService:
     # ------------------------------------------------------------------
     #  越獄 iPhone 6 SSH 遙測與指令執行（支援 Wi-Fi 與 USB iproxy）
     # ------------------------------------------------------------------
-    def _ensure_usb_iproxy(self, local_port: int = 2222, remote_port: int = 44) -> Dict[str, Any]:
+    def _ensure_usb_iproxy(self, local_port: int = 2222, remote_port: int = 22) -> Dict[str, Any]:
         if not shutil.which("iproxy"):
             return {"ok": False, "error": "主控未安裝 iproxy (libusbmuxd-tools)"}
         if self._iproxy_proc is not None and self._iproxy_proc.poll() is None:
@@ -237,7 +237,7 @@ class IPhoneKioskService:
         if not host:
             raise ValueError("尚未設定 iPhone SSH 主機位址")
         if cfg.get("connection_mode") == "usb" and host in ("127.0.0.1", "localhost"):
-            self._ensure_usb_iproxy(local_port=port, remote_port=44)
+            self._ensure_usb_iproxy(local_port=port, remote_port=22)
         return connect_ssh(host=host, username=user, password=pw, db=self.db, port=port, timeout=6.0)
 
     def probe_ssh_telemetry(self) -> Dict[str, Any]:
@@ -406,7 +406,7 @@ class IPhoneKioskService:
         kiosk_url = cfg["kiosk_url"]
 
         if act == "usb_tunnel":
-            return self._ensure_usb_iproxy(local_port=int(cfg.get("port") or 2222), remote_port=44)
+            return self._ensure_usb_iproxy(local_port=int(cfg.get("port") or 2222), remote_port=22)
 
         cmd_map = {
             "open_kiosk": f"uiopen {shlex.quote(kiosk_url)} 2>/dev/null || open {shlex.quote(kiosk_url)} 2>/dev/null || true",
