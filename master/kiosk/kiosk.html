@@ -555,6 +555,14 @@
       var ytmLinked = false;
       var currentTrackIdx = -1;
       var currentTrack = null;
+      var loadedTrackId = "";
+      var playReqSeq = 0;
+      var prefetchedStreams = {};
+      var prefetchInFlight = {};
+      var consecutiveFailCount = 0;
+      var audioErrorRetried = false;
+      var stallTimer = null;
+      var prefetchTimer = null;
       var loopOne = false;
       var musicBusy = false;
       var isAudioPlaying = false;
@@ -993,13 +1001,104 @@
         au.currentTime = frac * au.duration;
       };
 
-      function startTrack(track) {
+      function clearStallWatchdog() {
+        if (stallTimer) {
+          clearTimeout(stallTimer);
+          stallTimer = null;
+        }
+      }
+
+      function armStallWatchdog() {
+        clearStallWatchdog();
+        var au = $("musicAudio");
+        if (!au || !currentTrack || !loadedTrackId || au.paused) return;
+        var snapId = loadedTrackId;
+        var snapTime = au.currentTime || 0;
+        stallTimer = setTimeout(function () {
+          stallTimer = null;
+          var a = $("musicAudio");
+          if (!a || a.paused || loadedTrackId !== snapId) return;
+          if (Math.abs((a.currentTime || 0) - snapTime) < 0.25 && a.readyState < 3) {
+            showToast("偵測緩衝卡頓，自動重連串流...");
+            var saved = a.currentTime || 0;
+            try {
+              a.load();
+              if (saved > 1) { a.currentTime = saved; }
+              var pr = a.play();
+              if (pr && pr.catch) { pr.catch(function () {}); }
+            } catch (e) {}
+          }
+        }, 12000);
+      }
+
+      function schedulePrefetchNext() {
+        if (prefetchTimer) { clearTimeout(prefetchTimer); prefetchTimer = null; }
+        if (loopOne || !musicQueue || musicQueue.length < 2 || currentTrackIdx < 0) return;
+        var nextIdx = (currentTrackIdx + 1) % musicQueue.length;
+        var nextTrack = musicQueue[nextIdx];
+        if (!nextTrack || !nextTrack.id) return;
+        var existing = prefetchedStreams[nextTrack.id];
+        if (existing && (new Date().getTime() - existing.ts) < 14400000) return;
+        if (prefetchInFlight[nextTrack.id]) return;
+        prefetchTimer = setTimeout(function () {
+          prefetchTimer = null;
+          if (!nextTrack || !nextTrack.id || prefetchInFlight[nextTrack.id]) return;
+          prefetchInFlight[nextTrack.id] = true;
+          apiRequest("POST", "/api/kiosk/music/prepare", { video_id: nextTrack.id }, function (st, d) {
+            delete prefetchInFlight[nextTrack.id];
+            if (st === 200 && d && d.stream_url) {
+              nextTrack.cached = true;
+              prefetchedStreams[nextTrack.id] = { url: d.stream_url, ts: new Date().getTime() };
+            }
+          });
+        }, 1800);
+      }
+
+      function applyStreamAndPlay(track, streamUrl) {
+        var au = $("musicAudio");
+        if (!au || !track) return;
+        track.cached = true;
+        loadedTrackId = track.id;
+        audioErrorRetried = false;
+        $("nowPlayingTitle").innerHTML = escHtml(track.title);
+        $("nowPlayingArtist").innerHTML = escHtml(track.artist || "YouTube Music");
+        renderMusicLists();
+        au.src = streamUrl;
+        au.load();
+        try {
+          var pr = au.play();
+          if (pr && pr.catch) {
+            pr.catch(function () {
+              $("btnPlayPause").innerHTML = "▶";
+              $("immPlayBtn").innerHTML = "▶";
+            });
+          }
+        } catch (e) {}
+        try {
+          if (navigator.mediaSession) {
+            var artUrl = trackThumb(track);
+            navigator.mediaSession.metadata = new MediaMetadata({
+              title: track.title,
+              artist: track.artist || "Rack Master Music",
+              artwork: artUrl ? [{ src: artUrl, sizes: "320x180", type: "image/jpeg" }] : []
+            });
+          }
+        } catch (e) {}
+      }
+
+      function startTrack(track, isAutoNext) {
         if (!track || !track.id) return;
-        if (currentTrack && currentTrack.id === track.id && $("musicAudio").src) {
+        if (!isAutoNext && currentTrack && currentTrack.id === track.id && loadedTrackId === track.id && $("musicAudio").src) {
           window.togglePlayPause();
           return;
         }
+        if (!isAutoNext) {
+          consecutiveFailCount = 0;
+        }
+        clearStallWatchdog();
+        var mySeq = ++playReqSeq;
         currentTrack = track;
+        loadedTrackId = "";
         isAudioPlaying = false;
         $("playerDock").className = "player-dock";
         $("nowPlayingCover").src = trackThumb(track);
@@ -1009,41 +1108,51 @@
         syncImmHeader();
         fetchTrackLyrics(track);
         renderMusicLists();
+
+        // 若已預先快取且在 4 小時有效期內，同步立刻切歌（完美支援 iOS 12 鎖屏自動連播！）
+        var pre = prefetchedStreams[track.id];
+        if (pre && pre.url && (new Date().getTime() - pre.ts) < 14400000) {
+          applyStreamAndPlay(track, pre.url);
+          return;
+        }
+
         apiRequest("POST", "/api/kiosk/music/prepare", { video_id: track.id }, function (st, d) {
+          if (mySeq !== playReqSeq) return;
           if (st !== 200 || !d || !d.stream_url) {
-            $("nowPlayingTitle").innerHTML = "⚠️ 載入失敗：" + escHtml((d && d.detail) ? d.detail : "請重試");
+            loadedTrackId = "";
+            consecutiveFailCount += 1;
+            var errDetail = (d && d.detail) ? d.detail : "載入失敗";
+            $("nowPlayingTitle").innerHTML = "⚠️ 跳過失敗曲目：" + escHtml(track.title);
             $("btnPlayPause").innerHTML = "▶";
+            $("immPlayBtn").innerHTML = "▶";
+            showToast("解析失敗：" + String(errDetail).slice(0, 26));
+            if (musicQueue.length > 1 && consecutiveFailCount < 3) {
+              setTimeout(function () {
+                if (mySeq === playReqSeq) {
+                  window.playNextTrack(true);
+                }
+              }, 1400);
+            }
             return;
           }
-          track.cached = true;
-          $("nowPlayingTitle").innerHTML = escHtml(track.title);
-          $("nowPlayingArtist").innerHTML = escHtml(track.artist || "YouTube Music");
-          renderMusicLists();
-          var au = $("musicAudio");
-          au.src = d.stream_url;
-          au.load();
-          try {
-            var pr = au.play();
-            if (pr && pr.catch) { pr.catch(function () {}); }
-          } catch (e) {}
-          try {
-            if (navigator.mediaSession) {
-              var artUrl = trackThumb(track);
-              navigator.mediaSession.metadata = new MediaMetadata({
-                title: track.title,
-                artist: track.artist || "Rack Master Music",
-                artwork: artUrl ? [{ src: artUrl, sizes: "320x180", type: "image/jpeg" }] : []
-              });
-            }
-          } catch (e) {}
+          consecutiveFailCount = 0;
+          prefetchedStreams[track.id] = { url: d.stream_url, ts: new Date().getTime() };
+          applyStreamAndPlay(track, d.stream_url);
         });
       }
 
       window.togglePlayPause = function () {
         var au = $("musicAudio");
-        if (!au || !au.src) return;
+        if (!au) return;
+        if (!au.src || (currentTrack && loadedTrackId !== currentTrack.id)) {
+          if (currentTrack) startTrack(currentTrack, false);
+          return;
+        }
         if (au.paused) {
-          try { au.play(); } catch (e) {}
+          try {
+            var pr = au.play();
+            if (pr && pr.catch) { pr.catch(function () {}); }
+          } catch (e) {}
         } else {
           try { au.pause(); } catch (e) {}
         }
@@ -1054,10 +1163,49 @@
         $("btnPlayPause").innerHTML = "⏸";
         $("immPlayBtn").innerHTML = "⏸";
         renderMusicLists();
+        armStallWatchdog();
+      };
+
+      $("musicAudio").onplaying = function () {
+        isAudioPlaying = true;
+        consecutiveFailCount = 0;
+        clearStallWatchdog();
+        $("btnPlayPause").innerHTML = "⏸";
+        $("immPlayBtn").innerHTML = "⏸";
+        schedulePrefetchNext();
+      };
+
+      $("musicAudio").onwaiting = function () {
+        armStallWatchdog();
+      };
+
+      $("musicAudio").onstalled = function () {
+        armStallWatchdog();
+      };
+
+      $("musicAudio").onerror = function () {
+        clearStallWatchdog();
+        isAudioPlaying = false;
+        if (!currentTrack || !currentTrack.id) return;
+        delete prefetchedStreams[currentTrack.id];
+        if (!audioErrorRetried) {
+          audioErrorRetried = true;
+          loadedTrackId = "";
+          showToast("音訊串流中斷，自動重新載入...");
+          startTrack(currentTrack, true);
+        } else if (musicQueue.length > 1 && consecutiveFailCount < 3) {
+          consecutiveFailCount += 1;
+          showToast("此曲無法播放，自動跳下一首");
+          window.playNextTrack(true);
+        } else {
+          $("btnPlayPause").innerHTML = "▶";
+          $("immPlayBtn").innerHTML = "▶";
+        }
       };
 
       $("musicAudio").onpause = function () {
         isAudioPlaying = false;
+        clearStallWatchdog();
         $("btnPlayPause").innerHTML = "▶";
         $("immPlayBtn").innerHTML = "▶";
         renderMusicLists();
@@ -1097,17 +1245,17 @@
         }
       };
 
-      window.playFromQueue = function (idx) {
+      window.playFromQueue = function (idx, isAutoNext) {
         if (idx < 0 || idx >= musicQueue.length) return;
         currentTrackIdx = idx;
-        startTrack(musicQueue[idx]);
+        startTrack(musicQueue[idx], !!isAutoNext);
       };
 
       window.playFromFavs = function (idx) {
         if (idx < 0 || idx >= musicFavs.length) return;
         musicQueue = musicFavs.slice(0);
         currentTrackIdx = idx;
-        startTrack(musicQueue[idx]);
+        startTrack(musicQueue[idx], false);
       };
 
       window.playAllFavs = function () {
@@ -1115,16 +1263,16 @@
         window.playFromFavs(0);
       };
 
-      window.playNextTrack = function () {
+      window.playNextTrack = function (isAutoNext) {
         if (!musicQueue.length) return;
         var next = (currentTrackIdx + 1) % musicQueue.length;
-        window.playFromQueue(next);
+        window.playFromQueue(next, !!isAutoNext);
       };
 
       window.playPrevTrack = function () {
         if (!musicQueue.length) return;
         var prev = (currentTrackIdx - 1 + musicQueue.length) % musicQueue.length;
-        window.playFromQueue(prev);
+        window.playFromQueue(prev, false);
       };
 
       window.toggleLoop = function () {
@@ -1177,11 +1325,15 @@
       };
 
       $("musicAudio").onended = function () {
+        clearStallWatchdog();
         if (loopOne && currentTrack) {
           $("musicAudio").currentTime = 0;
-          try { $("musicAudio").play(); } catch (e) {}
+          try {
+            var pr = $("musicAudio").play();
+            if (pr && pr.catch) { pr.catch(function () {}); }
+          } catch (e) {}
         } else {
-          window.playNextTrack();
+          window.playNextTrack(true);
         }
       };
 

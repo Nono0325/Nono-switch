@@ -17,6 +17,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode, urlparse
@@ -199,6 +200,27 @@ class KioskMusicService:
         self._ytm_home_cache: Optional[Dict[str, Any]] = None
         self._ytm_home_ts: float = 0.0
         self._lyrics_cache: Dict[str, Dict[str, Any]] = {}
+        self._locks_guard = threading.Lock()
+        self._prepare_locks: Dict[str, threading.Lock] = {}
+
+    def _get_video_lock(self, video_id: str) -> threading.Lock:
+        with self._locks_guard:
+            lk = self._prepare_locks.get(video_id)
+            if lk is None:
+                lk = threading.Lock()
+                self._prepare_locks[video_id] = lk
+            return lk
+
+    @staticmethod
+    def _js_runtime_args() -> List[str]:
+        """自動偵測本機 Deno / Node.js 供 yt-dlp 2026+ EJS 解析 YouTube 音訊格式"""
+        deno_bin = shutil.which("deno")
+        if deno_bin:
+            return ["--js-runtimes", f"deno:{deno_bin}"]
+        node_bin = shutil.which("node") or shutil.which("nodejs")
+        if node_bin:
+            return ["--js-runtimes", f"node:{node_bin}"]
+        return []
 
     @staticmethod
     def _ytdlp_cmd() -> List[str]:
@@ -347,38 +369,83 @@ class KioskMusicService:
         except Exception:
             pass
 
+    def _cleanup_temp_files(self, vid: str) -> None:
+        try:
+            prefix = f"{vid}."
+            for fname in os.listdir(self.cache_dir):
+                if fname.startswith(prefix) and fname != f"{vid}.m4a":
+                    try:
+                        os.remove(os.path.join(self.cache_dir, fname))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
     def prepare_audio(self, video_id: str) -> Dict[str, Any]:
         vid = self.validate_video_id(video_id)
         out_path = self._cache_path(vid)
-        cached = os.path.exists(out_path) and os.path.getsize(out_path) > 4096
+        lock = self._get_video_lock(vid)
 
-        if not cached:
-            tmp_tmpl = os.path.join(self.cache_dir, f"{vid}.%(ext)s")
-            url = f"https://www.youtube.com/watch?v={vid}"
-            cmd = self._ytdlp_cmd() + [
-                "-f",
-                "140/bestaudio[ext=m4a]/bestaudio",
-                "--extract-audio",
-                "--audio-format",
-                "m4a",
-                "--no-playlist",
-                "--no-warnings",
-                "--max-filesize",
-                "45M",
-                "-o",
-                tmp_tmpl,
-                url,
-            ]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=65, check=False)
-            if not (os.path.exists(out_path) and os.path.getsize(out_path) > 4096):
-                err = (res.stderr or res.stdout or "音訊下載失敗").strip()[:220]
-                raise RuntimeError(f"音訊解析失敗：{err}")
-            self._prune_cache()
-        else:
-            try:
-                os.utime(out_path, None)
-            except Exception:
-                pass
+        with lock:
+            cached = os.path.exists(out_path) and os.path.getsize(out_path) > 4096
+            if not cached:
+                self._cleanup_temp_files(vid)
+                tmp_tmpl = os.path.join(self.cache_dir, f"{vid}.%(ext)s")
+                url = f"https://www.youtube.com/watch?v={vid}"
+                js_args = self._js_runtime_args()
+                common_args = self._ytdlp_cmd() + js_args + [
+                    "--extract-audio",
+                    "--audio-format",
+                    "m4a",
+                    "--no-playlist",
+                    "--no-warnings",
+                    "--retries",
+                    "3",
+                    "--fragment-retries",
+                    "3",
+                    "--socket-timeout",
+                    "15",
+                    "--max-filesize",
+                    "45M",
+                    "-o",
+                    tmp_tmpl,
+                ]
+                attempts = [
+                    common_args + ["-f", "140/bestaudio[ext=m4a]/bestaudio", url],
+                    common_args + [
+                        "--extractor-args",
+                        "youtube:player_client=android,ios,web",
+                        "-f",
+                        "bestaudio[ext=m4a]/bestaudio/best",
+                        url,
+                    ],
+                ]
+                last_err = "音訊下載失敗"
+                for idx, cmd in enumerate(attempts):
+                    try:
+                        res = subprocess.run(cmd, capture_output=True, text=True, timeout=55, check=False)
+                        if os.path.exists(out_path) and os.path.getsize(out_path) > 4096:
+                            break
+                        last_err = (res.stderr or res.stdout or last_err).strip()[:220]
+                    except subprocess.TimeoutExpired:
+                        last_err = f"下載逾時 (attempt {idx + 1})"
+                    self._cleanup_temp_files(vid)
+                    if os.path.exists(out_path) and os.path.getsize(out_path) <= 4096:
+                        try:
+                            os.remove(out_path)
+                        except Exception:
+                            pass
+
+                if not (os.path.exists(out_path) and os.path.getsize(out_path) > 4096):
+                    logger.warning("KioskMusic prepare_audio failed for %s: %s", vid, last_err)
+                    raise RuntimeError(f"音訊解析失敗：{last_err}")
+                self._cleanup_temp_files(vid)
+                self._prune_cache()
+            else:
+                try:
+                    os.utime(out_path, None)
+                except Exception:
+                    pass
 
         return {
             "status": "ready",
