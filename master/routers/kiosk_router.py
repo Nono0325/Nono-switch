@@ -233,4 +233,88 @@ def create_kiosk_router(listener) -> APIRouter:
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    # ==========================================================================
+    #  Google Nest Mini / 智慧音箱遙控與 Wi-Fi 一鍵投放 (+ AirConnect 狀態)
+    # ==========================================================================
+    @router.get("/api/kiosk/speakers")
+    async def list_kiosk_speakers():
+        import shutil, subprocess
+        speakers = await listener.ha.list_media_players()
+        airconnect_active = False
+        if shutil.which("systemctl"):
+            try:
+                r = subprocess.run(["systemctl", "is-active", "aircast.service"], capture_output=True, text=True, timeout=2)
+                airconnect_active = (r.returncode == 0 and r.stdout.strip() == "active")
+            except Exception:
+                pass
+        return {"speakers": speakers, "airconnect_active": airconnect_active}
+
+    @router.post("/api/kiosk/speakers/control")
+    async def control_kiosk_speaker(payload: dict):
+        from core.net_env import detect_local_ip
+        p = payload or {}
+        entity_id = str(p.get("entity_id") or "").strip()
+        action = str(p.get("action") or "").strip().lower()
+        if not entity_id.startswith("media_player."):
+            raise HTTPException(status_code=400, detail="無效的音箱實體 ID (需為 media_player.*)")
+
+        try:
+            if action == "play_pause":
+                return await listener.ha.call_service("media_player", "media_play_pause", {"entity_id": entity_id})
+            if action == "stop":
+                return await listener.ha.call_service("media_player", "media_stop", {"entity_id": entity_id})
+            if action == "volume_set":
+                pct = max(0, min(100, int(p.get("volume_pct", 40))))
+                return await listener.ha.call_service(
+                    "media_player", "volume_set", {"entity_id": entity_id, "volume_level": round(pct / 100.0, 2)}
+                )
+            if action in ("volume_up", "volume_down"):
+                cur_list = await listener.ha.list_media_players()
+                cur_sp = next((s for s in cur_list if s["entity_id"] == entity_id), None)
+                cur_pct = cur_sp["volume_pct"] if (cur_sp and cur_sp.get("volume_pct") is not None) else 40
+                nxt = max(0, min(100, cur_pct + (8 if action == "volume_up" else -8)))
+                res = await listener.ha.call_service(
+                    "media_player", "volume_set", {"entity_id": entity_id, "volume_level": round(nxt / 100.0, 2)}
+                )
+                return {**res, "volume_pct": nxt}
+            if action == "mute_toggle":
+                cur_list = await listener.ha.list_media_players()
+                cur_sp = next((s for s in cur_list if s["entity_id"] == entity_id), None)
+                nxt_mute = not bool(cur_sp.get("is_muted")) if cur_sp else True
+                return await listener.ha.call_service(
+                    "media_player", "volume_mute", {"entity_id": entity_id, "is_volume_muted": nxt_mute}
+                )
+            if action == "cast_track":
+                vid = str(p.get("video_id") or "").strip()
+                loop = asyncio.get_running_loop()
+                prep = await loop.run_in_executor(None, listener.kiosk_music.prepare_audio, vid)
+                local_ip = detect_local_ip()
+                port = int(os.environ.get("RACKMASTER_PORT", "8080"))
+                media_url = f"http://{local_ip}:{port}{prep['stream_url']}"
+                meta = {
+                    "metadataType": 3,
+                    "title": str(p.get("title") or vid)[:80],
+                    "artist": str(p.get("artist") or "YouTube Music")[:48],
+                }
+                if p.get("thumb"):
+                    meta["images"] = [{"url": str(p["thumb"])}]
+                res = await listener.ha.call_service(
+                    "media_player",
+                    "play_media",
+                    {
+                        "entity_id": entity_id,
+                        "media_content_id": media_url,
+                        "media_content_type": "audio/mp4",
+                        "extra": {"metadata": meta},
+                    },
+                )
+                return {**res, "video_id": vid, "media_url": media_url}
+            raise HTTPException(status_code=400, detail=f"不支援的音箱操作：{action}")
+        except HTTPException:
+            raise
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"音箱控制失敗：{e}")
+
     return router

@@ -102,6 +102,8 @@ class TestV141IPhoneKiosk(unittest.TestCase):
         self.assertIsNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/music/search"))
         self.assertIsNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/music/prepare"))
         self.assertIsNone(srv._check_rbac_permission("kiosk", "DELETE", "/api/kiosk/music/favorites/dQw4w9WgXcQ"))
+        self.assertIsNone(srv._check_rbac_permission("kiosk", "GET", "/api/kiosk/speakers"))
+        self.assertIsNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/speakers/control"))
         self.assertIsNotNone(srv._check_rbac_permission("kiosk", "GET", "/api/system/users"))
         self.assertIsNotNone(srv._check_rbac_permission("kiosk", "POST", "/api/plugins"))
         self.assertIsNotNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/iphone/command"))

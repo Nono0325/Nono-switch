@@ -480,8 +480,9 @@
         </div>
       </div>
 
-      <!-- 分頁 3：智慧家庭 -->
+      <!-- 分頁 3：智慧家庭與 Nest Mini 音箱遙控 -->
       <div id="pageHa" class="hidden">
+        <div id="speakerCardWrap"></div>
         <div class="card">
           <div class="kpi-label">Home Assistant 一鍵控制</div>
           <div id="haStatusText" class="kpi-foot">偵測中...</div>
@@ -518,6 +519,7 @@
           <div id="nowPlayingArtist" class="player-artist">YouTube Music</div>
         </div>
         <div class="player-ctrls">
+          <button class="mini-btn" style="border-color:#10b981;color:#34d399;" onclick="castCurrentToSpeaker()">📡</button>
           <button class="mini-btn imm-btn" onclick="toggleImmersion(true)">✨歌詞</button>
           <button id="btnPlayPause" class="mini-btn play-main" onclick="togglePlayPause()">▶</button>
           <button class="mini-btn" onclick="playNextTrack()">⏭</button>
@@ -560,6 +562,8 @@
       var immLyrics = { synced: false, source: "", lines: [], plain: "" };
       var immActiveLine = -1;
       var immOffset = 0;
+      var speakersList = [];
+      var airconnectActive = false;
 
       function $(id) { return document.getElementById(id); }
 
@@ -679,6 +683,10 @@
         if (tab === "music") {
           loadMusicFavs();
           checkYtmStatusAndLoad();
+          loadSpeakers();
+        }
+        if (tab === "ha") {
+          loadSpeakers();
         }
       };
 
@@ -1333,6 +1341,86 @@
           $("loginErr").className = "err-msg hidden";
         }
       }
+
+      function renderSpeakers() {
+        var wrap = $("speakerCardWrap");
+        if (!wrap) return;
+        if (!speakersList.length) {
+          wrap.innerHTML = "";
+          return;
+        }
+        var html = "";
+        for (var i = 0; i < speakersList.length; i++) {
+          var sp = speakersList[i];
+          var volText = (typeof sp.volume_pct === "number") ? (sp.volume_pct + "%") : "--%";
+          var sub = sp.media_title ? ("🎵 " + sp.media_title + (sp.media_artist ? (" · " + sp.media_artist) : "")) : ("狀態：" + sp.state + (airconnectActive ? " · AirPlay 橋接運行中" : ""));
+          html += '<div class="card" style="border-color:#0284c7;background:linear-gradient(135deg,#0f172a,#10223b);">' +
+            '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">' +
+            '<div style="font-size:13px;font-weight:800;color:#38bdf8;">🔊 ' + escHtml(sp.name) + ' (Nest Mini)</div>' +
+            '<span class="pill ok">' + (sp.is_muted ? "🔇靜音" : ("🔊 " + volText)) + '</span>' +
+            '</div>' +
+            '<div style="font-size:11px;color:#94a3b8;margin-bottom:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + escHtml(sub) + '</div>' +
+            '<div style="display:flex;justify-content:space-between;">' +
+            '<button class="mini-btn" style="flex:1;margin-left:0;margin-right:5px;padding:9px 4px;" onclick="ctrlSpeaker(\'' + escHtml(sp.entity_id) + '\',\'volume_down\')">🔉 -</button>' +
+            '<button class="mini-btn" style="flex:1;margin-left:0;margin-right:5px;padding:9px 4px;" onclick="ctrlSpeaker(\'' + escHtml(sp.entity_id) + '\',\'volume_up\')">🔊 +</button>' +
+            '<button class="mini-btn" style="flex:1;margin-left:0;margin-right:5px;padding:9px 4px;" onclick="ctrlSpeaker(\'' + escHtml(sp.entity_id) + '\',\'mute_toggle\')">🔇</button>' +
+            '<button class="mini-btn play-main" style="flex:1;margin-left:0;margin-right:5px;padding:9px 4px;" onclick="ctrlSpeaker(\'' + escHtml(sp.entity_id) + '\',\'play_pause\')">⏯</button>' +
+            '<button class="mini-btn" style="flex:1;margin-left:0;padding:9px 4px;" onclick="ctrlSpeaker(\'' + escHtml(sp.entity_id) + '\',\'stop\')">⏹</button>' +
+            '</div>' +
+            '</div>';
+        }
+        wrap.innerHTML = html;
+      }
+
+      function loadSpeakers() {
+        apiRequest("GET", "/api/kiosk/speakers", null, function (st, d) {
+          if (st === 200 && d) {
+            speakersList = d.speakers || [];
+            airconnectActive = !!d.airconnect_active;
+            renderSpeakers();
+          }
+        });
+      }
+
+      window.ctrlSpeaker = function (eid, act) {
+        showToast("控制音箱中...");
+        apiRequest("POST", "/api/kiosk/speakers/control", { entity_id: eid, action: act }, function (st, d) {
+          if (st === 200) {
+            showToast(typeof d.volume_pct === "number" ? ("音量：" + d.volume_pct + "%") : "已送出音箱指令");
+            setTimeout(loadSpeakers, 500);
+          } else {
+            showToast((d && d.detail) ? d.detail : "音箱控制失敗");
+          }
+        });
+      };
+
+      window.castCurrentToSpeaker = function () {
+        if (!currentTrack || !currentTrack.id) { showToast("請先選一首歌"); return; }
+        if (!speakersList.length) {
+          loadSpeakers();
+          showToast("正在偵測 Nest Mini 音箱，請再點一次");
+          return;
+        }
+        var sp = speakersList[0];
+        var au = $("musicAudio");
+        if (au && !au.paused) { try { au.pause(); } catch (e) {} }
+        showToast("📡 正在透過 Wi-Fi 投放到「" + sp.name + "」...");
+        apiRequest("POST", "/api/kiosk/speakers/control", {
+          entity_id: sp.entity_id,
+          action: "cast_track",
+          video_id: currentTrack.id,
+          title: currentTrack.title || "",
+          artist: currentTrack.artist || "",
+          thumb: trackThumb(currentTrack)
+        }, function (st, d) {
+          if (st === 200) {
+            showToast("✓ 已投放至「" + sp.name + "」音箱播放！");
+            setTimeout(loadSpeakers, 800);
+          } else {
+            showToast((d && d.detail) ? d.detail : "投放失敗");
+          }
+        });
+      };
 
       function enterApp() {
         $("loginView").className = "main hidden";

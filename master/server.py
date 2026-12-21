@@ -224,12 +224,12 @@ def _check_rbac_permission(role: str, method: str, path: str) -> Optional[str]:
     if r == "kiosk":
         # 最小權限副屏角色：僅允許讀取 Kiosk 總覽、音樂串流點歌台與執行預定義安全快捷動作（絕不可存取設定、SSH、帳號或 API 金鑰）
         if m in ("GET", "HEAD", "OPTIONS") and (
-            path in ("/api/kiosk/overview", "/api/kiosk/iphone/status", "/api/health")
+            path in ("/api/kiosk/overview", "/api/kiosk/iphone/status", "/api/kiosk/speakers", "/api/health")
             or path.startswith("/api/kiosk/music/")
         ):
             return None
         if m == "POST" and (
-            path == "/api/kiosk/action"
+            path in ("/api/kiosk/action", "/api/kiosk/speakers/control")
             or (path.startswith("/api/kiosk/music/") and path != "/api/kiosk/music/ytm/auth")
         ):
             return None

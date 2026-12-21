@@ -201,6 +201,59 @@ class HomeAssistantService:
 
         return {"status": "mock", "entity_id": entity_id, "state": state}
 
+    async def call_service(self, domain: str, service: str, data: dict) -> dict:
+        """呼叫任意 Home Assistant 服務（供 Nest Mini 音箱音量、播放控制與媒體投放使用）"""
+        if not self.enabled or not self.ha_url:
+            raise RuntimeError("Home Assistant 未啟用")
+        self._status_cache_ts = 0.0
+        headers = {}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        async with httpx.AsyncClient(timeout=8.0, trust_env=False) as client:
+            res = await client.post(
+                f"{self.ha_url}/api/services/{domain}/{service}",
+                headers=headers,
+                json=data or {},
+            )
+            if res.status_code >= 400:
+                raise RuntimeError(f"HA 服務呼叫失敗 ({res.status_code}): {res.text[:180]}")
+            return {"status": "ok", "service": f"{domain}.{service}", "data": data}
+
+    async def list_media_players(self) -> list:
+        """讀取 Home Assistant 內所有智慧音箱 / 媒體播放器 (如 Google Nest Mini)"""
+        if not self.enabled or not self.ha_url:
+            return []
+        headers = {}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        try:
+            async with httpx.AsyncClient(timeout=4.0, trust_env=False) as client:
+                res = await client.get(f"{self.ha_url}/api/states", headers=headers)
+                if res.status_code != 200:
+                    return []
+                out = []
+                for ent in (res.json() if isinstance(res.json(), list) else []):
+                    eid = str(ent.get("entity_id") or "")
+                    if not eid.startswith("media_player."):
+                        continue
+                    attrs = ent.get("attributes") or {}
+                    vol = attrs.get("volume_level")
+                    vol_pct = int(round(float(vol) * 100)) if vol is not None else None
+                    out.append({
+                        "entity_id": eid,
+                        "name": str(attrs.get("friendly_name") or eid),
+                        "state": str(ent.get("state") or "off"),
+                        "volume_pct": vol_pct,
+                        "is_muted": bool(attrs.get("is_volume_muted", False)),
+                        "media_title": str(attrs.get("media_title") or ""),
+                        "media_artist": str(attrs.get("media_artist") or ""),
+                        "app_name": str(attrs.get("app_name") or ""),
+                    })
+                return out
+        except Exception as e:
+            logger.debug(f"[HA] list_media_players 略過: {e}")
+            return []
+
     @staticmethod
     def get_ha_yaml_template(master_ip: str = "192.168.1.50") -> str:
         """提供將本機架控制系統的 GPU/溫度/NAS 指標自動導入 Home Assistant 的 YAML 設定檔"""

@@ -277,8 +277,8 @@
           </button>
         </div>
 
-        <!-- 右側音量、循環與 IMMERSION 按鈕 -->
-        <div class="flex items-center gap-2">
+        <!-- 右側音量、循環、音箱投放與 IMMERSION 按鈕 -->
+        <div class="relative flex items-center gap-2">
           <input type="range" min="0" max="1" step="0.05" v-model.number="volume" @input="applyVolume"
             class="hidden md:block w-20 accent-[#ff0033] cursor-pointer" />
           <button @click="loopOne = !loopOne"
@@ -286,10 +286,42 @@
             :class="loopOne ? 'border-fuchsia-400 text-fuchsia-300 bg-fuchsia-500/15' : 'border-white/10 text-zinc-400 hover:text-white'">
             🔁
           </button>
+          <button v-if="speakers.length" @click="speakerMenuOpen = !speakerMenuOpen; loadSpeakers()"
+            class="px-3 py-1.5 rounded-lg text-xs font-semibold border transition"
+            :class="speakerMenuOpen ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200' : 'border-white/15 bg-white/[0.06] text-zinc-200 hover:bg-white/15'">
+            {{ $t('📡 音箱') }}
+          </button>
           <button @click="openImmersion"
             class="px-3.5 py-1.5 rounded-full bg-gradient-to-r from-[#ff2e63] via-[#a855f7] to-[#3b82f6] text-white text-xs font-bold shadow-lg shadow-fuchsia-500/25 hover:brightness-110 transition">
             ✨ IMMERSION
           </button>
+
+          <!-- Google Nest Mini 音箱遙控與 Wi-Fi 投放浮動面板 -->
+          <div v-if="speakerMenuOpen && speakers.length"
+            class="absolute right-0 bottom-12 w-72 rounded-2xl bg-[#141418]/95 backdrop-blur-2xl border border-white/15 shadow-2xl p-3.5 space-y-3 z-40">
+            <div class="flex items-center justify-between">
+              <div class="text-xs font-bold text-white">{{ $t('🔊 機櫃智慧音箱遙控') }}</div>
+              <span v-if="airconnectActive" class="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+                AirPlay ON
+              </span>
+            </div>
+            <div v-for="sp in speakers" :key="sp.entity_id" class="rounded-xl bg-white/[0.05] border border-white/10 p-2.5 space-y-2">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-bold text-white truncate">{{ sp.name }}</span>
+                <span class="font-mono text-[11px] text-zinc-400">{{ sp.volume_pct != null ? (sp.volume_pct + '%') : sp.state }}</span>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button @click="ctrlSpeaker(sp, 'volume_down')" class="flex-1 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs">🔉 -</button>
+                <button @click="ctrlSpeaker(sp, 'volume_up')" class="flex-1 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs">🔊 +</button>
+                <button @click="ctrlSpeaker(sp, 'play_pause')" class="flex-1 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs">⏯</button>
+                <button @click="ctrlSpeaker(sp, 'stop')" class="flex-1 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-xs">⏹</button>
+              </div>
+              <button @click="castToSpeaker(sp)" :disabled="castingBusy"
+                class="w-full py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold transition">
+                {{ castingBusy ? $t('⏳ 投放串流中...') : $t('📡 Wi-Fi 投放此曲到「{name}」', { name: sp.name }) }}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </footer>
@@ -475,6 +507,10 @@ const lyricsBox = ref(null)
 
 const authRawInput = ref('')
 const authBusy = ref(false)
+const speakers = ref([])
+const airconnectActive = ref(false)
+const speakerMenuOpen = ref(false)
+const castingBusy = ref(false)
 
 const subTabs = computed(() => [
   { id: 'home', label: t('🏠 首頁推薦') },
@@ -565,6 +601,54 @@ async function loadFavorites() {
     const res = await apiFetch('/api/kiosk/music/favorites')
     favorites.value = res.favorites || []
   } catch {}
+}
+
+async function loadSpeakers() {
+  try {
+    const res = await apiFetch('/api/kiosk/speakers')
+    speakers.value = res.speakers || []
+    airconnectActive.value = !!res.airconnect_active
+  } catch {}
+}
+
+async function ctrlSpeaker(sp, action) {
+  try {
+    const res = await apiFetch('/api/kiosk/speakers/control', {
+      method: 'POST',
+      body: { entity_id: sp.entity_id, action }
+    })
+    if (typeof res.volume_pct === 'number') sp.volume_pct = res.volume_pct
+    emit('toast', t('✓ 已送出「{name}」音箱指令', { name: sp.name }))
+    setTimeout(loadSpeakers, 600)
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  }
+}
+
+async function castToSpeaker(sp) {
+  if (!currentTrack.value?.id) return
+  castingBusy.value = true
+  try {
+    if (audioEl.value && !audioEl.value.paused) audioEl.value.pause()
+    await apiFetch('/api/kiosk/speakers/control', {
+      method: 'POST',
+      body: {
+        entity_id: sp.entity_id,
+        action: 'cast_track',
+        video_id: currentTrack.value.id,
+        title: currentTrack.value.title || '',
+        artist: currentTrack.value.artist || '',
+        thumb: trackThumb(currentTrack.value)
+      }
+    })
+    emit('toast', t('✓ 已透過 Wi-Fi 投放至「{name}」音箱播放！', { name: sp.name }))
+    speakerMenuOpen.value = false
+    setTimeout(loadSpeakers, 800)
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    castingBusy.value = false
+  }
 }
 
 async function loadHome(force = false) {
@@ -818,6 +902,7 @@ function onKeyDown(e) {
 onMounted(() => {
   loadStatus()
   loadFavorites()
+  loadSpeakers()
   window.addEventListener('keydown', onKeyDown)
 })
 

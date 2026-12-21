@@ -2593,4 +2593,10 @@ export default {
   '🔍 搜尋結果 / 播放清單': '🔍 Search / Playlist',
   '🔍 搜尋：{q}': '🔍 Search: {q}',
   '✓ 已加入機櫃收藏歌單': '✓ Added to Rack Favorites',
+  '📡 音箱': '📡 Cast',
+  '🔊 機櫃智慧音箱遙控': '🔊 Rack Smart Speaker Control',
+  '⏳ 投放串流中...': '⏳ Casting...',
+  '📡 Wi-Fi 投放此曲到「{name}」': '📡 Wi-Fi Cast to "{name}"',
+  '✓ 已送出「{name}」音箱指令': '✓ Sent command to "{name}"',
+  '✓ 已透過 Wi-Fi 投放至「{name}」音箱播放！': '✓ Casting over Wi-Fi to "{name}"!',
 }
