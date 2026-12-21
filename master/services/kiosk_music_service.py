@@ -411,12 +411,19 @@ class KioskMusicService:
                     tmp_tmpl,
                 ]
                 attempts = [
-                    common_args + ["-f", "140/bestaudio[ext=m4a]/bestaudio", url],
+                    common_args + ["-f", "140/bestaudio[ext=m4a]/bestaudio/best", url],
                     common_args + [
                         "--extractor-args",
-                        "youtube:player_client=android,ios,web",
+                        "youtube:player_client=visionos,web_safari,tv",
                         "-f",
-                        "bestaudio[ext=m4a]/bestaudio/best",
+                        "140/bestaudio[ext=m4a]/bestaudio/best",
+                        url,
+                    ],
+                    common_args + [
+                        "--extractor-args",
+                        "youtube:player_client=tv,mweb",
+                        "-f",
+                        "bestaudio/best",
                         url,
                     ],
                 ]
