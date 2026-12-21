@@ -97,6 +97,7 @@ class QuantTradingEngine:
         self._last_okx_account_sync_ts: float = float((self.okx_account_cache or {}).get("updated_ts") or 0.0)
         self.okx_sync_error: Optional[Dict[str, Any]] = None
         self._last_ip_alert_value: str = ""
+        self._live_skip_log_ts: Dict[str, float] = {}
 
         # Xavier 自我學習工作狀態
         self.training_status: Dict[str, Any] = {
@@ -408,6 +409,16 @@ class QuantTradingEngine:
                 "INSERT INTO quant_risk_events (ts, severity, event_type, inst_id, detail) VALUES (?, ?, ?, ?, ?)",
                 (time.time(), severity, event_type, inst_id, detail),
             )
+
+    def _record_live_skip_throttled(self, inst_id: str, detail: str, cooldown_secs: float = 1800.0):
+        """記錄實盤買單略過原因（同幣種預設 30 分鐘限流一次，避免洗版又能讓使用者在風控日誌一眼看見原因）"""
+        now = time.time()
+        last_ts = float(self._live_skip_log_ts.get(inst_id, 0.0))
+        if (now - last_ts) < cooldown_secs:
+            return
+        self._live_skip_log_ts[inst_id] = now
+        logger.info("[QuantEngine] %s", detail)
+        self._record_risk_event("warning", "live_buy_skipped", inst_id, detail)
 
     def _push_alert(self, title: str, message: str):
         if not self.alerts:
@@ -739,16 +750,28 @@ class QuantTradingEngine:
                         exec_mode = self.public_cfg.get("execution_mode", "paper")
                         if role == "champion" and exec_mode == "live":
                             live_eq, live_avail_usdt = self._get_live_capital_snapshot()
-                            if live_eq <= 0 or live_avail_usdt < 5.0:
-                                logger.debug(
-                                    f"[QuantEngine] 實盤略過 {sym} 買入訊號：可用 USDT ({live_avail_usdt:.2f}) 不足 5.0 或尚無最新實盤餘額"
+                            min_notional = float(self.firewall.config.get("min_order_notional_usdt", 5.0))
+                            if live_eq <= 0 or live_avail_usdt < min_notional:
+                                self._record_live_skip_throttled(
+                                    sym,
+                                    f"實盤略過 {sym} 買入訊號：可用 USDT ({live_avail_usdt:.2f}) 低於最小下單額 ({min_notional:.1f} USDT) 或尚無最新實盤餘額",
                                 )
                                 continue
-                            base_notional = min(
-                                live_eq * self.firewall.config["max_single_order_pct"] * float(sig.get("size_scale", 0.8)),
+                            max_single_live = min(
+                                live_eq * self.firewall.config["max_single_order_pct"],
                                 live_avail_usdt * 0.95,
                             )
-                            if base_notional < 5.0:
+                            scaled_notional = max_single_live * float(sig.get("size_scale", 0.8))
+                            # 小額實盤友善：安全單筆上限已 >= 最小下單額，但半凱利縮放後略低於門檻時，自動補齊至最小下單額（仍嚴格受 max_single_live 與硬風控鉗制）
+                            if scaled_notional < min_notional and max_single_live >= min_notional:
+                                base_notional = min_notional
+                            else:
+                                base_notional = scaled_notional
+                            if base_notional < min_notional:
+                                self._record_live_skip_throttled(
+                                    sym,
+                                    f"實盤略過 {sym} 買入訊號：依總資產 ${live_eq:.2f} × 單筆上限 {self.firewall.config['max_single_order_pct']*100:.0f}% 計算安全額度為 {max_single_live:.2f} USDT，低於最小下單額 {min_notional:.1f} USDT",
+                                )
                                 continue
                         else:
                             base_notional = pf["equity_usdt"] * self.firewall.config["max_single_order_pct"] * float(sig.get("size_scale", 0.8))

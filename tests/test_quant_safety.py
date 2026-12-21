@@ -99,6 +99,17 @@ def run_all_tests():
         f"single={clamped['max_single_order_pct']}, dd={clamped['max_drawdown_pct']}, daily={clamped['max_daily_loss_pct']}",
     )
 
+    # 3b. 小額實盤參數驗證 ($56.12 總淨值 / $14.79 可用 USDT, 15% 單筆上限, $5 最小下單額)
+    small_fw = QuantRiskFirewall({"max_single_order_pct": 0.15, "min_order_notional_usdt": 5.0})
+    small_pf = {"equity_usdt": 56.12, "cash_usdt": 14.79, "positions": {}}
+    small_mkt = {"last": 60000.0, "spread_bps": 3.0, "ts": time.time(), "last_candle_change_pct": 0.005}
+    d_small = small_fw.validate_order_intent(OrderIntent("o_small", "BTC-USDT", "buy", 5.0), "paper", small_pf, small_mkt)
+    check(
+        "小額實盤友善參數 ($56 淨值 / 15% 上限 / $5 門檻) 可安全放行 $5-$8.42 買單",
+        d_small.approved and 5.0 <= d_small.adjusted_notional_usdt <= 8.42,
+        f"approved={d_small.approved}, notional={d_small.adjusted_notional_usdt}",
+    )
+
     # 4. 非白名單幣種 / 異常價差 / 插針波動攔截
     fw = QuantRiskFirewall()
     pf_ok = {"equity_usdt": 10000.0, "cash_usdt": 10000.0, "positions": {}}
