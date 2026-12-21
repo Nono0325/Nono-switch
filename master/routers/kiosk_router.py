@@ -223,4 +223,14 @@ def create_kiosk_router(listener) -> APIRouter:
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"讀取歌單曲目失敗：{e}")
 
+    @router.get("/api/kiosk/music/lyrics/{video_id}")
+    async def get_kiosk_music_lyrics(video_id: str, title: str = "", artist: str = "", duration: int = 0):
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(
+                None, listener.kiosk_music.get_synced_lyrics, video_id, title, artist, duration
+            )
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     return router

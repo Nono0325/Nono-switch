@@ -95,6 +95,7 @@ const allItems = computed(() => {
     { tab: 'privacy_ai', id: 'nav_privacy_ai', group: t('系統與研究'), title: t('🧪 隱私 AI 實驗室'), subtitle: t('去中心化隱私遮罩與雙層 LDP 推演台') },
     { tab: 'tft', id: 'nav_tft', group: t('系統與研究'), title: t('🖥️ 2.8 吋實體螢幕控制台'), subtitle: t('遠端切換畫面、背光亮度、待機風格、自動息屏與即時預覽') },
     { tab: 'store', id: 'nav_store', group: t('系統'), title: t('🧩 Rack Store 插件商店'), subtitle: t('管理原生插件、Docker 容器套件、套件包與 GitHub Manifest v2') },
+    { tab: 'ytm_music', id: 'nav_ytm_music', group: t('金融與資訊'), title: t('🎵 YouTube Music 沉浸音樂'), subtitle: t('YouTube Music 個人推薦與 YTM-Immersion 動態同步歌詞') },
     { tab: 'settings', id: 'nav_settings', group: t('系統'), title: t('系統設定、加密災難備份與 OTA'), subtitle: t('Xavier NVMe 自動備份、版本管理與授權') },
   ]
   const items = navDefs

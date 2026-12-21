@@ -170,7 +170,8 @@
       background: #1e293b; color: #f8fafc; font-size: 12px; font-weight: 700;
       margin-left: 5px; cursor: pointer; -webkit-flex-shrink: 0; flex-shrink: 0;
     }
-    .mini-btn.play-main { background: #0284c7; border-color: #38bdf8; color: #ffffff; padding: 6px 11px; }
+    .mini-btn.play-main { background: #ff0033; border-color: #ff3366; color: #ffffff; padding: 6px 11px; }
+    .mini-btn.imm-btn { background: linear-gradient(90deg, #ff2e63, #a855f7); border-color: #c084fc; color: #ffffff; padding: 6px 9px; }
     .mini-btn.fav { border-color: #f59e0b; color: #fbbf24; }
     .dock-cover {
       width: 42px; height: 42px; border-radius: 8px; object-fit: cover;
@@ -179,6 +180,97 @@
     }
     .player-meta { -webkit-flex: 1; flex: 1; min-width: 0; padding-right: 6px; }
     .player-artist { font-size: 10px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+    .ytm-carousel {
+      display: -webkit-flex; display: flex;
+      overflow-x: auto; -webkit-overflow-scrolling: touch;
+      padding-bottom: 6px; margin-bottom: 10px;
+    }
+    .ytm-pl-card {
+      width: 106px; margin-right: 10px; -webkit-flex-shrink: 0; flex-shrink: 0; cursor: pointer;
+    }
+    .ytm-pl-art {
+      position: relative; width: 106px; height: 106px; border-radius: 11px;
+      overflow: hidden; background: #18181b; border: 1px solid #27272a; margin-bottom: 5px;
+    }
+    .ytm-pl-art img { width: 106px; height: 106px; object-fit: cover; display: block; }
+    .ytm-pl-badge {
+      position: absolute; right: 6px; bottom: 6px; width: 28px; height: 28px; border-radius: 50%;
+      background: rgba(255, 0, 51, 0.92); color: #fff; font-size: 12px; font-weight: 800;
+      display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; -webkit-justify-content: center; justify-content: center;
+    }
+    .ytm-pl-title { font-size: 12px; font-weight: 700; color: #f8fafc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ytm-pl-sub { font-size: 10px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* iPhone 6 YTM-Immersion 全螢幕模糊封面 + 同步歌詞層 */
+    .imm-overlay {
+      position: fixed; top: 0; left: 0; right: 0; bottom: 0;
+      z-index: 8500; background: #050509; color: #ffffff;
+      display: none; -webkit-flex-direction: column; flex-direction: column;
+      padding-top: constant(safe-area-inset-top); padding-top: env(safe-area-inset-top);
+      padding-bottom: constant(safe-area-inset-bottom); padding-bottom: env(safe-area-inset-bottom);
+      overflow: hidden;
+    }
+    .imm-overlay.show { display: -webkit-flex; display: flex; }
+    .imm-bg {
+      position: absolute; top: -15%; left: -15%; width: 130%; height: 130%;
+      object-fit: cover; opacity: 0.42;
+      -webkit-filter: blur(36px) saturate(1.75) brightness(0.65);
+      filter: blur(36px) saturate(1.75) brightness(0.65);
+      pointer-events: none; z-index: 0;
+    }
+    .imm-fg {
+      position: relative; z-index: 2; display: -webkit-flex; display: flex;
+      -webkit-flex-direction: column; flex-direction: column; height: 100%; width: 100%;
+      background: rgba(5, 5, 10, 0.42);
+    }
+    .imm-top {
+      display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center;
+      -webkit-justify-content: space-between; justify-content: space-between;
+      padding: 10px 14px 6px 14px; -webkit-flex-shrink: 0; flex-shrink: 0;
+    }
+    .imm-head-track {
+      display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center;
+      padding: 6px 14px 10px 14px; -webkit-flex-shrink: 0; flex-shrink: 0;
+      border-bottom: 1px solid rgba(255,255,255,0.12);
+    }
+    .imm-cover {
+      width: 56px; height: 56px; border-radius: 10px; object-fit: cover;
+      margin-right: 11px; border: 1px solid rgba(255,255,255,0.2); -webkit-flex-shrink: 0; flex-shrink: 0;
+    }
+    .imm-lyrics-box {
+      -webkit-flex: 1; flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch;
+      padding: 26px 18px 40px 18px;
+    }
+    .imm-line {
+      font-size: 18px; font-weight: 700; line-height: 1.5; color: rgba(255,255,255,0.36);
+      margin-bottom: 16px; cursor: pointer;
+    }
+    .imm-line.active {
+      font-size: 22px; font-weight: 800; color: #ffffff;
+      text-shadow: 0 0 18px rgba(255,255,255,0.45);
+    }
+    .imm-line.past { color: rgba(255,255,255,0.26); }
+    .imm-foot {
+      padding: 10px 16px 14px 16px; border-top: 1px solid rgba(255,255,255,0.12);
+      background: rgba(5,5,10,0.45); -webkit-flex-shrink: 0; flex-shrink: 0;
+    }
+    .imm-prog-wrap {
+      width: 100%; height: 6px; border-radius: 999px; background: rgba(255,255,255,0.22);
+      overflow: hidden; margin-bottom: 6px; cursor: pointer;
+    }
+    .imm-prog-bar { height: 100%; width: 0%; background: #ffffff; }
+    .imm-times {
+      display: -webkit-flex; display: flex; -webkit-justify-content: space-between; justify-content: space-between;
+      font-size: 10px; color: rgba(255,255,255,0.65); font-family: Menlo, monospace; margin-bottom: 8px;
+    }
+    .imm-btns {
+      display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center;
+      -webkit-justify-content: space-around; justify-content: space-around;
+    }
+    .imm-circle {
+      width: 52px; height: 52px; border-radius: 50%; border: none;
+      background: #ffffff; color: #050509; font-size: 20px; font-weight: 900;
+    }
     .search-bar { display: -webkit-flex; display: flex; margin-bottom: 10px; }
     .search-bar .inp { margin-bottom: 0; -webkit-flex: 1; flex: 1; padding: 10px; font-size: 14px; }
     .search-bar .btn { width: auto; margin-bottom: 0; margin-left: 8px; padding: 10px 14px; -webkit-flex-shrink: 0; flex-shrink: 0; }
@@ -245,6 +337,43 @@
   <div id="dimOverlay" class="dim-overlay" onclick="toggleDimMode(false)">
     <div id="dimClock" class="dim-clock">00:00</div>
     <div id="dimInfo" class="dim-sub">點一下螢幕喚醒機櫃面板</div>
+  </div>
+
+  <!-- ✨ iPhone 6 YTM-Immersion 全螢幕沉浸同步歌詞模式 -->
+  <div id="immOverlay" class="imm-overlay">
+    <img id="immBgImg" class="imm-bg" src="" alt="" />
+    <div class="imm-fg">
+      <div class="imm-top">
+        <button class="mini-btn" style="margin-left:0;background:rgba(255,255,255,0.14);border-color:rgba(255,255,255,0.2);" onclick="toggleImmersion(false)">⌄ 收合</button>
+        <span style="font-size:11px;font-weight:800;letter-spacing:0.08em;color:#f5d0fe;">✨ YTM-IMMERSION</span>
+        <div>
+          <button class="mini-btn" style="background:rgba(255,255,255,0.12);" onclick="nudgeLyrics(-0.5)">-0.5s</button>
+          <button class="mini-btn" style="background:rgba(255,255,255,0.12);" onclick="nudgeLyrics(0.5)">+0.5s</button>
+        </div>
+      </div>
+      <div class="imm-head-track">
+        <img id="immCoverImg" class="imm-cover" src="" alt="" />
+        <div class="player-meta">
+          <div id="immTitle" style="font-size:15px;font-weight:800;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">--</div>
+          <div id="immArtist" style="font-size:12px;color:rgba(255,255,255,0.72);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">--</div>
+          <div id="immLyrMeta" style="font-size:10px;color:#f0abfc;margin-top:2px;">同步歌詞載入中...</div>
+        </div>
+      </div>
+      <div id="immLyricsBox" class="imm-lyrics-box">
+        <div style="text-align:center;color:rgba(255,255,255,0.6);font-size:13px;padding-top:30px;">載入同步歌詞中...</div>
+      </div>
+      <div class="imm-foot">
+        <div class="imm-prog-wrap" onclick="seekImmBar(event)"><div id="immProgBar" class="imm-prog-bar"></div></div>
+        <div class="imm-times"><span id="immCurTime">0:00</span><span id="immDurTime">0:00</span></div>
+        <div class="imm-btns">
+          <button class="mini-btn" style="background:transparent;border:none;font-size:16px;" onclick="toggleLoop()">🔁</button>
+          <button class="mini-btn" style="background:rgba(255,255,255,0.14);border:none;padding:10px 14px;font-size:16px;" onclick="playPrevTrack()">⏮</button>
+          <button id="immPlayBtn" class="imm-circle" onclick="togglePlayPause()">▶</button>
+          <button class="mini-btn" style="background:rgba(255,255,255,0.14);border:none;padding:10px 14px;font-size:16px;" onclick="playNextTrack()">⏭</button>
+          <button id="immFavBtn" class="mini-btn fav" style="background:transparent;border:none;font-size:18px;" onclick="toggleFavCurrent()">☆</button>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- 首次登入／配對畫面 -->
@@ -380,23 +509,23 @@
       </div>
     </div>
 
-    <!-- 全域常駐音樂迷你播放條（含封面圖、播放/暫停鍵，切分頁或黑屏時鐘時音樂不中斷） -->
-    <div id="playerDock" class="player-dock hidden">
+    <!-- 全域常駐音樂迷你播放條（點封面進 YTM-Immersion 全螢幕同步歌詞，切分頁不斷音） -->
+    <div id="playerDock" class="player-dock hidden" style="background:#141418;border-top:1px solid #27272a;">
       <div class="player-head">
-        <img id="nowPlayingCover" class="dock-cover" src="" alt="" />
-        <div class="player-meta">
-          <div id="nowPlayingTitle" class="player-title">🎵 準備中...</div>
+        <img id="nowPlayingCover" class="dock-cover" src="" alt="" onclick="toggleImmersion(true)" />
+        <div class="player-meta" onclick="toggleImmersion(true)">
+          <div id="nowPlayingTitle" class="player-title" style="color:#ffffff;">🎵 準備中...</div>
           <div id="nowPlayingArtist" class="player-artist">YouTube Music</div>
         </div>
         <div class="player-ctrls">
-          <button class="mini-btn" onclick="playPrevTrack()">⏮</button>
+          <button class="mini-btn imm-btn" onclick="toggleImmersion(true)">✨歌詞</button>
           <button id="btnPlayPause" class="mini-btn play-main" onclick="togglePlayPause()">▶</button>
           <button class="mini-btn" onclick="playNextTrack()">⏭</button>
-          <button id="btnLoop" class="mini-btn" onclick="toggleLoop()">🔁</button>
+          <button id="btnLoop" class="mini-btn hidden" onclick="toggleLoop()">🔁</button>
           <button id="btnFavNow" class="mini-btn fav" onclick="toggleFavCurrent()">☆</button>
         </div>
       </div>
-      <audio id="musicAudio" controls playsinline preload="auto" style="width:100%;height:32px;"></audio>
+      <audio id="musicAudio" controls playsinline preload="auto" style="width:100%;height:30px;"></audio>
     </div>
 
     <div class="tabbar">
@@ -427,6 +556,10 @@
       var loopOne = false;
       var musicBusy = false;
       var isAudioPlaying = false;
+      var immOpen = false;
+      var immLyrics = { synced: false, source: "", lines: [], plain: "" };
+      var immActiveLine = -1;
+      var immOffset = 0;
 
       function $(id) { return document.getElementById(id); }
 
@@ -641,30 +774,29 @@
         if (headerTitle) {
           html += '<div style="font-size:11px;color:#94a3b8;margin-bottom:6px;">' + escHtml(headerTitle) + '</div>';
         }
+        if (ytmPlaylists.length > 0) {
+          html += '<div style="font-size:12px;color:#f8fafc;font-weight:800;margin:8px 0 7px 0;">📀 推薦合輯 / 個人歌單</div>';
+          html += '<div class="ytm-carousel">';
+          for (var p = 0; p < ytmPlaylists.length; p++) {
+            var pl = ytmPlaylists[p];
+            var pThumb = pl.thumb || "";
+            html += '<div class="ytm-pl-card" onclick="openYtmPlaylist(\'' + escHtml(pl.playlist_id) + '\', \'' + escHtml(pl.title).replace(/\'/g, "") + '\')">' +
+              '<div class="ytm-pl-art">' +
+              (pThumb ? ('<img src="' + escHtml(pThumb) + '" onerror="this.style.display=\'none\'" />') : '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:30px;">🎵</div>') +
+              '<div class="ytm-pl-badge">▶</div>' +
+              '</div>' +
+              '<div class="ytm-pl-title">' + escHtml(pl.title) + '</div>' +
+              '<div class="ytm-pl-sub">' + escHtml(pl.sub || "歌單") + '</div>' +
+              '</div>';
+          }
+          html += '</div>';
+        }
         if (ytmTracks.length > 0) {
-          html += '<button class="btn primary" style="padding:9px;font-size:13px;margin-bottom:8px;" onclick="playYtmTrack(0)">▶ 連播此清單（' + ytmTracks.length + ' 首）</button>';
+          html += '<button class="btn primary" style="background:#ff0033;border-color:#ff3366;padding:9px;font-size:13px;margin-bottom:8px;" onclick="playYtmTrack(0)">▶ 連播推薦（' + ytmTracks.length + ' 首）</button>';
           for (var i = 0; i < ytmTracks.length; i++) {
             var t = ytmTracks[i];
             var favBtn = '<button class="mini-btn fav" onclick="toggleFavYtm(' + i + ')">' + (isFavId(t.id) ? "★" : "☆") + '</button>';
             html += renderTrackRowHtml(t, "playYtmTrack(" + i + ")", favBtn);
-          }
-        }
-        if (ytmPlaylists.length > 0) {
-          html += '<div style="font-size:11px;color:#38bdf8;font-weight:700;margin:10px 0 6px 0;">📂 推薦合輯 / 播放清單（點入展開播放）</div>';
-          for (var p = 0; p < ytmPlaylists.length; p++) {
-            var pl = ytmPlaylists[p];
-            var pThumb = pl.thumb || "";
-            html += '<div class="music-row" onclick="openYtmPlaylist(\'' + escHtml(pl.playlist_id) + '\', \'' + escHtml(pl.title).replace(/\'/g, "") + '\')">' +
-              '<div class="cover-wrap">' +
-              (pThumb ? ('<img class="cover-img" src="' + escHtml(pThumb) + '" onerror="this.style.display=\'none\'" />') : "") +
-              '<div class="cover-play">📀</div>' +
-              '</div>' +
-              '<div class="music-info">' +
-              '<div class="music-title">' + escHtml(pl.title) + '</div>' +
-              '<div class="music-sub">' + escHtml(pl.sub || "點擊載入所有曲目") + '</div>' +
-              '</div>' +
-              '<button class="mini-btn play-main">▶</button>' +
-              '</div>';
           }
         }
         if (!ytmTracks.length && !ytmPlaylists.length) {
@@ -768,9 +900,93 @@
         });
       };
 
+      function fmtSec(sec) {
+        var s = Math.floor(sec || 0);
+        if (s < 0) s = 0;
+        var m = Math.floor(s / 60);
+        var r = s % 60;
+        return m + ":" + (r < 10 ? "0" + r : r);
+      }
+
+      window.toggleImmersion = function (on) {
+        if (on && !currentTrack) return;
+        immOpen = !!on;
+        $("immOverlay").className = immOpen ? "imm-overlay show" : "imm-overlay";
+        if (immOpen && currentTrack) {
+          syncImmHeader();
+          renderImmLyrics();
+        }
+      };
+
+      function syncImmHeader() {
+        if (!currentTrack) return;
+        var art = trackThumb(currentTrack);
+        $("immBgImg").src = art;
+        $("immCoverImg").src = art;
+        $("immTitle").innerHTML = escHtml(currentTrack.title);
+        $("immArtist").innerHTML = escHtml(currentTrack.artist || "YouTube Music");
+        $("immPlayBtn").innerHTML = isAudioPlaying ? "⏸" : "▶";
+        $("immFavBtn").innerHTML = isFavId(currentTrack.id) ? "★" : "☆";
+      }
+
+      function renderImmLyrics() {
+        var meta = immLyrics.source ? ((immLyrics.synced ? "逐行同步 · " : "純文字 · ") + immLyrics.source + (immOffset !== 0 ? (" (" + (immOffset > 0 ? "+" : "") + immOffset.toFixed(1) + "s)") : "")) : "無同步歌詞";
+        $("immLyrMeta").innerHTML = escHtml(meta);
+        if (immLyrics.synced && immLyrics.lines && immLyrics.lines.length) {
+          var h = "";
+          for (var i = 0; i < immLyrics.lines.length; i++) {
+            var ln = immLyrics.lines[i];
+            var cls = "imm-line" + (i === immActiveLine ? " active" : (i < immActiveLine ? " past" : ""));
+            h += '<div id="immL_' + i + '" class="' + cls + '" onclick="seekImmSec(' + ln.time + ')">' + escHtml(ln.text) + '</div>';
+          }
+          $("immLyricsBox").innerHTML = h;
+        } else if (immLyrics.plain) {
+          $("immLyricsBox").innerHTML = '<div style="white-space:pre-wrap;font-size:15px;line-height:1.9;color:rgba(255,255,255,0.85);">' + escHtml(immLyrics.plain) + '</div>';
+        } else {
+          $("immLyricsBox").innerHTML = '<div style="text-align:center;color:rgba(255,255,255,0.55);font-size:13px;padding-top:36px;">這首曲目目前找不到同步歌詞</div>';
+        }
+      }
+
+      function fetchTrackLyrics(track) {
+        immLyrics = { synced: false, source: "", lines: [], plain: "" };
+        immActiveLine = -1;
+        immOffset = 0;
+        $("immLyrMeta").innerHTML = "搜尋同步歌詞中...";
+        $("immLyricsBox").innerHTML = '<div style="text-align:center;color:rgba(255,255,255,0.6);font-size:13px;padding-top:30px;">⏳ 正在從 LRCLIB / YouTube Music 載入歌詞...</div>';
+        var q = "/api/kiosk/music/lyrics/" + encodeURIComponent(track.id) + "?title=" + encodeURIComponent(track.title || "") + "&artist=" + encodeURIComponent(track.artist || "");
+        apiRequest("GET", q, null, function (st, d) {
+          if (st === 200 && d && currentTrack && currentTrack.id === track.id) {
+            immLyrics = d;
+            renderImmLyrics();
+          }
+        });
+      }
+
+      window.nudgeLyrics = function (delta) {
+        immOffset = Math.round((immOffset + delta) * 10) / 10;
+        showToast("歌詞微調：" + (immOffset >= 0 ? "+" : "") + immOffset.toFixed(1) + "s");
+        renderImmLyrics();
+      };
+
+      window.seekImmSec = function (sec) {
+        var au = $("musicAudio");
+        if (!au) return;
+        au.currentTime = Math.max(0, sec - immOffset);
+        try { if (au.paused) au.play(); } catch (e) {}
+      };
+
+      window.seekImmBar = function (ev) {
+        var au = $("musicAudio");
+        if (!au || !au.duration) return;
+        var rect = ev.currentTarget.getBoundingClientRect();
+        var frac = (ev.clientX - rect.left) / rect.width;
+        if (frac < 0) frac = 0;
+        if (frac > 1) frac = 1;
+        au.currentTime = frac * au.duration;
+      };
+
       function startTrack(track) {
         if (!track || !track.id) return;
-        // 若點擊的是同一首正在播的歌，直接切換播放/暫停
         if (currentTrack && currentTrack.id === track.id && $("musicAudio").src) {
           window.togglePlayPause();
           return;
@@ -782,6 +998,8 @@
         $("nowPlayingTitle").innerHTML = "⏳ 解析串流中：" + escHtml(track.title);
         $("nowPlayingArtist").innerHTML = escHtml(track.artist || "YouTube Music");
         $("btnPlayPause").innerHTML = "⏳";
+        syncImmHeader();
+        fetchTrackLyrics(track);
         renderMusicLists();
         apiRequest("POST", "/api/kiosk/music/prepare", { video_id: track.id }, function (st, d) {
           if (st !== 200 || !d || !d.stream_url) {
@@ -826,13 +1044,49 @@
       $("musicAudio").onplay = function () {
         isAudioPlaying = true;
         $("btnPlayPause").innerHTML = "⏸";
+        $("immPlayBtn").innerHTML = "⏸";
         renderMusicLists();
       };
 
       $("musicAudio").onpause = function () {
         isAudioPlaying = false;
         $("btnPlayPause").innerHTML = "▶";
+        $("immPlayBtn").innerHTML = "▶";
         renderMusicLists();
+      };
+
+      $("musicAudio").ontimeupdate = function () {
+        var au = $("musicAudio");
+        var ct = au.currentTime || 0;
+        var dur = au.duration || 0;
+        if (immOpen) {
+          $("immCurTime").innerHTML = fmtSec(ct);
+          $("immDurTime").innerHTML = fmtSec(dur);
+          $("immProgBar").style.width = (dur > 0 ? Math.min(100, (ct / dur) * 100) : 0) + "%";
+        }
+        if (immLyrics.synced && immLyrics.lines && immLyrics.lines.length) {
+          var adj = ct + immOffset;
+          var nextIdx = -1;
+          for (var i = 0; i < immLyrics.lines.length; i++) {
+            if (immLyrics.lines[i].time <= adj + 0.12) nextIdx = i;
+            else break;
+          }
+          if (nextIdx !== immActiveLine) {
+            var oldEl = $("immL_" + immActiveLine);
+            if (oldEl) oldEl.className = "imm-line past";
+            immActiveLine = nextIdx;
+            var newEl = $("immL_" + immActiveLine);
+            if (newEl) {
+              newEl.className = "imm-line active";
+              if (immOpen) {
+                try {
+                  var box = $("immLyricsBox");
+                  box.scrollTop = Math.max(0, newEl.offsetTop - Math.floor(box.clientHeight * 0.38));
+                } catch (e) {}
+              }
+            }
+          }
+        }
       };
 
       window.playFromQueue = function (idx) {

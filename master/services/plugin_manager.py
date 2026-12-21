@@ -388,6 +388,22 @@ OFFICIAL_CATALOG: List[Dict[str, Any]] = [
         "source": "official",
         "config": {},
     },
+    # --- v14.3 原生插件 (YouTube Music × YTM-Immersion 同步歌詞沉浸播放器) ---
+    {
+        "id": "addon_ytm_music",
+        "tab_id": "ytm_music",
+        "name": "YouTube Music 沉浸音樂",
+        "icon": "🎵",
+        "group": "extras",
+        "version": "1.0.0",
+        "description": "仿 YouTube Music 介面搭配 YTM-Immersion 動態封面光暈與逐行同步歌詞（LRCLIB + YTM 雙引擎），支援 Google 個人推薦、歌單連播與 iPhone 6 副屏同步",
+        "tier": "community",
+        "core": False,
+        "removable": True,
+        "enabled": True,
+        "source": "official",
+        "config": {},
+    },
 ]
 
 # Plugin SDK v2：一鍵容器化插件目錄 (P5–P10)，支援安裝前資源防呆、SSH TOFU 部署與安全卸載
@@ -561,8 +577,8 @@ STARTER_BUNDLES: List[Dict[str, Any]] = [
         "id": "home_cloud",
         "icon": "🏡",
         "name": "家庭私有雲與智慧宅包",
-        "description": "整合 Docker 私有雲艦隊、智慧家庭 HA、網路診斷與 2.8 吋螢幕",
-        "plugin_ids": ["addon_docker", "addon_ha", "addon_net_diag", "addon_tft"],
+        "description": "整合 Docker 私有雲艦隊、智慧家庭 HA、YouTube Music 沉浸音樂、網路診斷與 2.8 吋螢幕",
+        "plugin_ids": ["addon_docker", "addon_ha", "addon_ytm_music", "addon_net_diag", "addon_tft"],
     },
     {
         "id": "finance_intel",
@@ -1332,6 +1348,16 @@ class PluginManager:
                 "value": "Discord AI 陪聊",
                 "sub": "點擊管理人設、貼圖與模型",
                 "tone": "indigo",
+            })
+        if "ytm_music" in enabled_tabs:
+            widgets.append({
+                "id": "w_ytm_music",
+                "tab": "ytm_music",
+                "icon": "🎵",
+                "title": "YouTube Music 沉浸",
+                "value": "同步歌詞 · 無廣告",
+                "sub": "個人推薦、歌單與 Immersion 全螢幕",
+                "tone": "violet",
             })
         if "ha" in enabled_tabs:
             ha = snapshot.get("homeassistant") or {}

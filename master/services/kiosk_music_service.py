@@ -19,7 +19,8 @@ import subprocess
 import sys
 import time
 from typing import Any, Dict, List, Optional
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
+import urllib.request
 
 logger = logging.getLogger("RackMaster.KioskMusic")
 
@@ -113,6 +114,54 @@ def parse_ytm_browser_input(raw_input: str) -> str:
     return "\n".join(out_lines)
 
 
+LRC_LINE_RE = re.compile(r"\[(\d{1,2}):(\d{2})(?:\.(\d{1,3}))?\]")
+
+
+def parse_lrc_lyrics(lrc_text: str) -> List[Dict[str, Any]]:
+    """將標準 LRC ([mm:ss.xx] 歌詞) 解析為按秒數排序之同步歌詞陣列"""
+    rows: List[Dict[str, Any]] = []
+    for raw_line in (lrc_text or "").splitlines():
+        matches = list(LRC_LINE_RE.finditer(raw_line))
+        if not matches:
+            continue
+        text = LRC_LINE_RE.sub("", raw_line).strip()
+        if not text:
+            continue
+        for m in matches:
+            mins = int(m.group(1))
+            secs = int(m.group(2))
+            frac = m.group(3) or "0"
+            ms = int(frac.ljust(3, "0")[:3])
+            t_sec = round(mins * 60.0 + secs + ms / 1000.0, 2)
+            rows.append({"time": t_sec, "text": text})
+    rows.sort(key=lambda x: x["time"])
+    return rows
+
+
+def clean_track_query(title: str, artist: str = "") -> tuple:
+    """清除 YouTube 標題常見雜訊 ((Official MV), 【...】, ｜...) 提升 LRCLIB 同步歌詞命中率"""
+    t = str(title or "").strip()
+    a = str(artist or "").strip()
+    # 移除括號內常見 MV / Audio / Lyrics 雜訊
+    t = re.sub(r"[\(\[【（][^)\]】）]*(official|mv|music\s*video|lyric|audio|hd|4k|hq|live|ver\.?|feat\.?|ft\.?|pv)[^)\]】）]*[\)\]】）]", " ", t, flags=re.I)
+    # 移除「| 官方MV」後綴
+    t = re.split(r"\s*[|｜]\s*", t)[0]
+    # 若標題本身是 "歌手 - 歌名" 且 artist 未切乾淨，優先切分
+    if " - " in t:
+        left, right = t.split(" - ", 1)
+        if not a or a.lower() in ("youtube music", "various artists") or left.lower() in a.lower():
+            a = left.strip() or a
+            t = right.strip()
+    # 若日文括號「歌名」保留內容
+    jp_m = re.search(r"「([^」]{1,60})」", t)
+    if jp_m:
+        t = jp_m.group(1).strip()
+    a = re.sub(r"\s*-\s*Topic$", "", a, flags=re.I)
+    a = re.split(r"[,、&/]", a)[0].strip()
+    t = re.sub(r"\s+", " ", t).strip()
+    return t, a
+
+
 def _pick_thumb(item: Dict[str, Any], video_id: str = "") -> str:
     thumbs = item.get("thumbnails") or []
     if isinstance(thumbs, list) and thumbs:
@@ -149,6 +198,7 @@ class KioskMusicService:
         os.makedirs(self.cache_dir, exist_ok=True)
         self._ytm_home_cache: Optional[Dict[str, Any]] = None
         self._ytm_home_ts: float = 0.0
+        self._lyrics_cache: Dict[str, Dict[str, Any]] = {}
 
     @staticmethod
     def _ytdlp_cmd() -> List[str]:
@@ -505,6 +555,7 @@ class KioskMusicService:
         raw_shelves = ytm.get_home(limit=4) or []
         tracks: List[Dict[str, Any]] = []
         playlists: List[Dict[str, Any]] = []
+        shelves_out: List[Dict[str, Any]] = []
         seen_vids = set()
         seen_pids = set()
 
@@ -512,30 +563,42 @@ class KioskMusicService:
             if not isinstance(shelf, dict):
                 continue
             shelf_title = str(shelf.get("title") or "為你推薦")[:40]
+            shelf_tracks: List[Dict[str, Any]] = []
+            shelf_playlists: List[Dict[str, Any]] = []
             for it in (shelf.get("contents") or []):
                 if not isinstance(it, dict):
                     continue
                 tr = self._normalize_ytm_track(it)
-                if tr and tr["id"] not in seen_vids:
-                    seen_vids.add(tr["id"])
-                    tr["shelf"] = shelf_title
-                    tracks.append(tr)
+                if tr:
+                    tr_copy = {**tr, "shelf": shelf_title}
+                    shelf_tracks.append(tr_copy)
+                    if tr["id"] not in seen_vids:
+                        seen_vids.add(tr["id"])
+                        tracks.append(tr_copy)
                     continue
                 pid = str(it.get("playlistId") or "").strip()
-                if pid and PLAYLIST_ID_RE.match(pid) and pid not in seen_pids:
-                    seen_pids.add(pid)
-                    playlists.append({
+                if pid and PLAYLIST_ID_RE.match(pid):
+                    pl_obj = {
                         "playlist_id": pid,
                         "title": str(it.get("title") or "推薦合輯")[:64],
                         "sub": str(it.get("description") or shelf_title)[:60],
                         "thumb": _pick_thumb(it),
-                    })
+                    }
+                    shelf_playlists.append(pl_obj)
+                    if pid not in seen_pids:
+                        seen_pids.add(pid)
+                        playlists.append(pl_obj)
+            if shelf_tracks:
+                shelves_out.append({"title": shelf_title, "kind": "tracks", "items": shelf_tracks[:16]})
+            elif shelf_playlists:
+                shelves_out.append({"title": shelf_title, "kind": "playlists", "items": shelf_playlists[:12]})
 
         res = {
             "linked": True,
             "account_name": self.get_ytm_status().get("account_name", ""),
             "tracks": tracks[:30],
             "playlists": playlists[:12],
+            "shelves": shelves_out[:6],
             "updated_at": int(now),
         }
         self._ytm_home_cache = res
@@ -593,3 +656,106 @@ class KioskMusicService:
             "title": str(pl.get("title") or pid)[:64],
             "tracks": tracks,
         }
+
+    # ==========================================================================
+    #  YTM-Immersion 雙引擎逐行同步歌詞 (LRCLIB + YouTube Music 原生歌詞)
+    # ==========================================================================
+    def _fetch_lrclib(self, clean_title: str, clean_artist: str, duration: int = 0) -> Optional[Dict[str, Any]]:
+        if not clean_title:
+            return None
+        headers = {"User-Agent": "RackMaster-YTM-Immersion/14.3"}
+
+        # 1) 精準匹配 /api/get
+        if clean_artist:
+            qs = {"track_name": clean_title, "artist_name": clean_artist}
+            if duration and duration > 15:
+                qs["duration"] = str(int(duration))
+            try:
+                req = urllib.request.Request(f"https://lrclib.net/api/get?{urlencode(qs)}", headers=headers)
+                data = json.loads(urllib.request.urlopen(req, timeout=6).read().decode("utf-8", "ignore"))
+                if isinstance(data, dict):
+                    if data.get("syncedLyrics"):
+                        lines = parse_lrc_lyrics(data["syncedLyrics"])
+                        if lines:
+                            return {"synced": True, "source": "LRCLIB", "lines": lines, "plain": data.get("plainLyrics") or ""}
+                    if data.get("plainLyrics"):
+                        return {"synced": False, "source": "LRCLIB", "lines": [], "plain": data["plainLyrics"]}
+            except Exception:
+                pass
+
+        # 2) 模糊搜尋 /api/search
+        q_str = f"{clean_title} {clean_artist}".strip()
+        try:
+            req = urllib.request.Request(f"https://lrclib.net/api/search?{urlencode({'q': q_str})}", headers=headers)
+            items = json.loads(urllib.request.urlopen(req, timeout=6).read().decode("utf-8", "ignore"))
+            if isinstance(items, list) and items:
+                # 優先挑有 syncedLyrics 且長度最接近者
+                best_synced = None
+                best_plain = None
+                for it in items[:8]:
+                    if not isinstance(it, dict):
+                        continue
+                    if it.get("syncedLyrics") and best_synced is None:
+                        lines = parse_lrc_lyrics(it["syncedLyrics"])
+                        if lines:
+                            best_synced = {"synced": True, "source": "LRCLIB", "lines": lines, "plain": it.get("plainLyrics") or ""}
+                    elif it.get("plainLyrics") and best_plain is None:
+                        best_plain = {"synced": False, "source": "LRCLIB", "lines": [], "plain": it["plainLyrics"]}
+                return best_synced or best_plain
+        except Exception:
+            pass
+        return None
+
+    def _fetch_ytm_native_lyrics(self, video_id: str) -> Optional[Dict[str, Any]]:
+        try:
+            ytm = self._build_ytm_client()
+        except Exception:
+            try:
+                from ytmusicapi import YTMusic
+                ytm = YTMusic(language="zh_TW")
+            except Exception:
+                return None
+        try:
+            wp = ytm.get_watch_playlist(videoId=video_id, limit=1) or {}
+            lyr_id = wp.get("lyrics")
+            if not lyr_id:
+                return None
+            lyr = ytm.get_lyrics(lyr_id, timestamps=True)
+            if not isinstance(lyr, dict):
+                return None
+            raw_lyrics = lyr.get("lyrics")
+            if isinstance(raw_lyrics, list) and raw_lyrics:
+                lines = []
+                for entry in raw_lyrics:
+                    txt = getattr(entry, "text", None) if not isinstance(entry, dict) else entry.get("text")
+                    st = getattr(entry, "start_time", None) if not isinstance(entry, dict) else entry.get("start_time")
+                    if txt and st is not None:
+                        lines.append({"time": round(float(st) / 1000.0, 2), "text": str(txt).strip()})
+                if lines:
+                    return {"synced": True, "source": "YouTube Music", "lines": lines, "plain": "\n".join(x["text"] for x in lines)}
+            if isinstance(raw_lyrics, str) and raw_lyrics.strip():
+                return {"synced": False, "source": "YouTube Music", "lines": [], "plain": raw_lyrics.strip()}
+        except Exception as e:
+            logger.debug(f"[KioskMusic] YTM lyrics fallback skipped: {e}")
+        return None
+
+    def get_synced_lyrics(self, video_id: str, title: str = "", artist: str = "", duration: int = 0) -> Dict[str, Any]:
+        vid = self.validate_video_id(video_id)
+        if vid in self._lyrics_cache:
+            return dict(self._lyrics_cache[vid])
+
+        clean_t, clean_a = clean_track_query(title, artist)
+        res = self._fetch_lrclib(clean_t, clean_a, duration=duration)
+        # 若 LRCLIB 只找到純文字（無時間軸），再嘗試 YTM 原生同步歌詞
+        if not res or not res.get("synced"):
+            ytm_res = self._fetch_ytm_native_lyrics(vid)
+            if ytm_res and (ytm_res.get("synced") or not res):
+                res = ytm_res
+
+        if not res:
+            res = {"synced": False, "source": "", "lines": [], "plain": ""}
+        out = {"video_id": vid, "query_title": clean_t, "query_artist": clean_a, **res}
+        if len(self._lyrics_cache) > 120:
+            self._lyrics_cache.clear()
+        self._lyrics_cache[vid] = out
+        return dict(out)

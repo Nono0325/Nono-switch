@@ -483,6 +483,11 @@
           @toast="showToast"
         />
 
+        <!-- v14.3 原生插件 (YouTube Music × YTM-Immersion 同步歌詞沉浸播放器) -->
+        <YtmMusicView v-else-if="currentTab === 'ytm_music'"
+          @toast="showToast"
+        />
+
         <!-- E1/E2: Rack Store 獨立插件商店與 Manifest v2 擴充中心 -->
         <PluginStoreView v-else-if="currentTab === 'store'"
           @toast="showToast"
@@ -637,6 +642,7 @@ const TAB_LOADERS = {
   net_diag: () => import('./views/PluginAppsView.vue'),
   cs_grad: () => import('./views/CSGradAssistantView.vue'),
   femme_soule: () => import('./views/FemmeSouleBotView.vue'),
+  ytm_music: () => import('./views/YtmMusicView.vue'),
   openwebui: () => import('./views/EmbeddedWorkspaceView.vue'),
   openclaw: () => import('./views/EmbeddedWorkspaceView.vue')
 }
@@ -666,6 +672,7 @@ const V5OperationsSuiteCard = defineAsyncComponent(TAB_LOADERS.tft)
 const PluginAppsView = defineAsyncComponent(TAB_LOADERS.voice_notes)
 const CSGradAssistantView = defineAsyncComponent(TAB_LOADERS.cs_grad)
 const FemmeSouleBotView = defineAsyncComponent(TAB_LOADERS.femme_soule)
+const YtmMusicView = defineAsyncComponent(TAB_LOADERS.ytm_music)
 const EmbeddedWorkspaceView = defineAsyncComponent(TAB_LOADERS.openwebui)
 
 const { t, td } = useI18n()
@@ -1013,6 +1020,7 @@ const navGroups = computed(() => {
           dot: ksActive ? 'bg-rose-500 led-pulse' : 'bg-emerald-500'
         },
         { id: 'subscriptions', icon: '📦', label: t('訂閱與保固管家') },
+        { id: 'ytm_music', icon: '🎵', label: t('YouTube Music 沉浸音樂') },
         { id: 'news', icon: '📰', label: t('每日國際新聞') },
         { id: 'github_trending', icon: '🐙', label: t('GitHub 熱門專案') }
       ]
@@ -1145,6 +1153,7 @@ function navigateToTab(target) {
     nas: 'nas',
     ha: 'ha',
     femme_soule: 'femme_soule',
+    ytm_music: 'ytm_music',
     github_trending: 'github_trending',
     net_diag: 'net_diag',
     tft: 'tft',

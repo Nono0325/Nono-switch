@@ -163,6 +163,32 @@ class TestV141IPhoneKiosk(unittest.TestCase):
         with self.assertRaises(ValueError):
             parse_ytm_browser_input("user-agent: Mozilla/5.0")
 
+    def test_07_synced_lyrics_lrc_parser_and_plugin_registration(self):
+        from services.kiosk_music_service import parse_lrc_lyrics, clean_track_query
+        from services.plugin_manager import PluginManager
+
+        # LRC 時間軸解析
+        lrc = "[00:12.50]第一句歌詞\n[00:18.00]第二句歌詞\n[01:02.345]第三句"
+        parsed = parse_lrc_lyrics(lrc)
+        self.assertEqual(len(parsed), 3)
+        self.assertAlmostEqual(parsed[0]["time"], 12.5, places=2)
+        self.assertEqual(parsed[0]["text"], "第一句歌詞")
+        self.assertAlmostEqual(parsed[2]["time"], 62.34, places=2)
+
+        # YouTube 雜訊標題清洗
+        t, a = clean_track_query("YOASOBI「アイドル」 (Official Music Video) | 4K", "YOASOBI - Topic")
+        self.assertEqual(t, "アイドル")
+        self.assertEqual(a, "YOASOBI")
+
+        # 驗證 addon_ytm_music 已註冊為可自由卸載之官方機櫃插件與首頁動態卡片
+        pm = PluginManager(self.db)
+        reg = pm.list_plugins()
+        self.assertIn("ytm_music", reg["enabled_tabs"])
+        widgets = pm.build_dashboard_widgets({})
+        self.assertIn("ytm_music", {w["tab"] for w in widgets})
+        pm.delete_plugin("addon_ytm_music")
+        self.assertNotIn("ytm_music", pm.list_plugins()["enabled_tabs"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
