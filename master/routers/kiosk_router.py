@@ -183,6 +183,30 @@ def create_kiosk_router(listener) -> APIRouter:
     def clear_ytm_auth():
         return listener.kiosk_music.clear_ytm_auth()
 
+    @router.post("/api/kiosk/music/ytm/oauth/start")
+    async def start_ytm_oauth(payload: dict):
+        p = payload or {}
+        cid = str(p.get("client_id") or "")
+        csec = str(p.get("client_secret") or "")
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.kiosk_music.start_ytm_oauth_login, cid, csec)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Google OAuth 啟動失敗：{e}")
+
+    @router.post("/api/kiosk/music/ytm/oauth/poll")
+    async def poll_ytm_oauth(payload: dict):
+        sid = str((payload or {}).get("session_id") or "")
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.kiosk_music.poll_ytm_oauth_login, sid)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Google OAuth 驗證失敗：{e}")
+
     @router.get("/api/kiosk/music/ytm/home")
     async def get_ytm_home(force: bool = False):
         loop = asyncio.get_running_loop()

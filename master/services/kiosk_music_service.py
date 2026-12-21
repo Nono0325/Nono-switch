@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlencode, urlparse
 import urllib.request
@@ -35,6 +36,7 @@ ALLOWED_YT_HOSTS = {
 }
 FAVS_META_KEY = "rack_kiosk_music_favs_v1"
 YTM_AUTH_META_KEY = "rack_kiosk_ytm_auth_v1"
+YTM_OAUTH_CLIENT_META_KEY = "rack_kiosk_ytm_oauth_client_v1"
 YTM_CACHE_META_KEY = "rack_kiosk_ytm_cache_v1"
 MAX_CACHE_FILES = 60
 PLAYLIST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,80}$")
@@ -203,6 +205,7 @@ class KioskMusicService:
         self._lyrics_cache: Dict[str, Dict[str, Any]] = {}
         self._locks_guard = threading.Lock()
         self._prepare_locks: Dict[str, threading.Lock] = {}
+        self._oauth_sessions: Dict[str, Dict[str, Any]] = {}
 
     def _get_video_lock(self, video_id: str) -> threading.Lock:
         with self._locks_guard:
@@ -532,19 +535,57 @@ class KioskMusicService:
         except Exception:
             return {}
 
+    def _load_ytm_oauth_client(self) -> tuple:
+        raw = self.db.get_meta(YTM_OAUTH_CLIENT_META_KEY)
+        if not raw:
+            return "", ""
+        try:
+            obj = json.loads(raw)
+            cid = str(obj.get("client_id") or "").strip()
+            csec_enc = str(obj.get("client_secret_enc") or "")
+            csec = self.db.security.decrypt_secret(csec_enc) if csec_enc else ""
+            return cid, csec
+        except Exception:
+            return "", ""
+
+    def save_ytm_oauth_client(self, client_id: str, client_secret: str = "") -> Dict[str, Any]:
+        cid = (client_id or "").strip()
+        csec = (client_secret or "").strip()
+        old_cid, old_csec = self._load_ytm_oauth_client()
+        if not cid:
+            cid = old_cid
+        if not csec:
+            csec = old_csec
+        if not cid or not csec:
+            raise ValueError("請填入 Google Cloud OAuth Client ID 與 Client Secret（類型請選「電視和輸入受限裝置」）")
+        if len(cid) > 200 or len(csec) > 200:
+            raise ValueError("OAuth Client 憑證格式不正確")
+        rec = {
+            "client_id": cid,
+            "client_secret_enc": self.db.security.encrypt_secret(csec),
+            "updated_at": int(time.time()),
+        }
+        self.db.set_meta(YTM_OAUTH_CLIENT_META_KEY, json.dumps(rec, ensure_ascii=False))
+        return {"configured": True, "client_id": cid}
+
     def get_ytm_status(self) -> Dict[str, Any]:
         rec = self._load_ytm_record()
         has_auth = bool(rec.get("auth_enc"))
+        cid, csec = self._load_ytm_oauth_client()
         return {
             "linked": has_auth,
+            "auth_mode": str(rec.get("auth_mode") or ("browser" if has_auth else "")),
             "account_name": str(rec.get("account_name") or ""),
             "channel_handle": str(rec.get("channel_handle") or ""),
             "updated_at": int(rec.get("updated_at") or 0),
+            "oauth_client_configured": bool(cid and csec),
+            "oauth_client_id": cid,
         }
 
     def _build_ytm_client(self):
         try:
             from ytmusicapi import YTMusic
+            from ytmusicapi.auth.oauth import OAuthCredentials
         except ImportError:
             raise RuntimeError("主控端尚未安裝 ytmusicapi")
         rec = self._load_ytm_record()
@@ -552,8 +593,151 @@ class KioskMusicService:
         if not enc:
             raise ValueError("尚未綁定 Google YouTube Music 帳號")
         auth_dict = json.loads(self.db.security.decrypt_secret(enc))
+
+        if rec.get("auth_mode") == "oauth":
+            cid, csec = self._load_ytm_oauth_client()
+            if not cid or not csec:
+                raise ValueError("缺少 Google OAuth Client 設定，請重新進行 Google 登入")
+            creds = OAuthCredentials(client_id=cid, client_secret=csec)
+            # 若 access_token 即將在 2 分鐘內過期，主動向 Google 換發並回存 Vault（重開機不失效）
+            expires_at = float(auth_dict.get("expires_at") or 0)
+            if auth_dict.get("refresh_token") and time.time() >= (expires_at - 120):
+                try:
+                    fresh = creds.refresh_token(auth_dict["refresh_token"])
+                    if isinstance(fresh, dict) and fresh.get("access_token"):
+                        auth_dict["access_token"] = fresh["access_token"]
+                        exp_in = int(fresh.get("expires_in") or 3600)
+                        auth_dict["expires_in"] = exp_in
+                        auth_dict["expires_at"] = int(time.time()) + exp_in
+                        if fresh.get("refresh_token"):
+                            auth_dict["refresh_token"] = fresh["refresh_token"]
+                        rec["auth_enc"] = self.db.security.encrypt_secret(json.dumps(auth_dict, ensure_ascii=False))
+                        rec["updated_at"] = int(time.time())
+                        self.db.set_meta(YTM_AUTH_META_KEY, json.dumps(rec, ensure_ascii=False))
+                except Exception as e:
+                    logger.warning("YTM OAuth token auto-refresh warning: %s", e)
+            return YTMusic(auth=auth_dict, oauth_credentials=creds, language="zh_TW")
+
         auth_dict.pop("content-encoding", None)
         return YTMusic(auth=auth_dict, language="zh_TW")
+
+    def start_ytm_oauth_login(self, client_id: str = "", client_secret: str = "") -> Dict[str, Any]:
+        """發起 Google 官方 OAuth 2.0 裝置授權流程（回傳登入網址與 8 碼驗證碼）"""
+        try:
+            from ytmusicapi.auth.oauth import OAuthCredentials
+        except ImportError:
+            raise RuntimeError("主控端尚未安裝 ytmusicapi")
+
+        if client_id or client_secret:
+            self.save_ytm_oauth_client(client_id, client_secret)
+        cid, csec = self._load_ytm_oauth_client()
+        if not cid or not csec:
+            raise ValueError("請先輸入 Google Cloud OAuth Client ID 與 Client Secret（只需設定一次）")
+
+        creds = OAuthCredentials(client_id=cid, client_secret=csec)
+        code_resp = creds.get_code()
+        if not isinstance(code_resp, dict) or not code_resp.get("device_code") or not code_resp.get("user_code"):
+            err = (code_resp or {}).get("error_description") or (code_resp or {}).get("error") or "Google OAuth 無法產生授權碼，請確認 Client 類型為「電視和輸入受限裝置」且已啟用 YouTube Data API v3"
+            raise RuntimeError(str(err))
+
+        # 清理過期暫存 session
+        now = time.time()
+        self._oauth_sessions = {k: v for k, v in self._oauth_sessions.items() if v.get("expires_at", 0) > now}
+
+        session_id = uuid.uuid4().hex
+        expires_in = int(code_resp.get("expires_in") or 1800)
+        interval = max(3, int(code_resp.get("interval") or 5))
+        verification_url = str(code_resp.get("verification_url") or "https://www.google.com/device")
+        user_code = str(code_resp.get("user_code") or "")
+        self._oauth_sessions[session_id] = {
+            "device_code": str(code_resp["device_code"]),
+            "user_code": user_code,
+            "verification_url": verification_url,
+            "expires_at": now + expires_in,
+            "interval": interval,
+        }
+        return {
+            "status": "code_ready",
+            "session_id": session_id,
+            "user_code": user_code,
+            "verification_url": verification_url,
+            "verification_url_complete": f"{verification_url}?user_code={user_code}",
+            "expires_in": expires_in,
+            "interval": interval,
+        }
+
+    def poll_ytm_oauth_login(self, session_id: str) -> Dict[str, Any]:
+        """輪詢使用者是否已在 Google 頁面點擊允許；授權成功即加密保存 Refresh Token"""
+        try:
+            from ytmusicapi import YTMusic
+            from ytmusicapi.auth.oauth import OAuthCredentials
+        except ImportError:
+            raise RuntimeError("主控端尚未安裝 ytmusicapi")
+
+        sess = self._oauth_sessions.get((session_id or "").strip())
+        if not sess:
+            return {"status": "expired", "detail": "登入工作階段不存在或已過期，請重新開始登入"}
+        if time.time() >= float(sess.get("expires_at") or 0):
+            self._oauth_sessions.pop(session_id, None)
+            return {"status": "expired", "detail": "驗證碼已逾時，請重新產生驗證碼"}
+
+        cid, csec = self._load_ytm_oauth_client()
+        creds = OAuthCredentials(client_id=cid, client_secret=csec)
+        tok = creds.token_from_code(sess["device_code"]) or {}
+        err_code = str(tok.get("error") or "")
+        if err_code in ("authorization_pending", "slow_down"):
+            return {"status": "pending", "interval": int(sess.get("interval") or 5) + (2 if err_code == "slow_down" else 0)}
+        if err_code == "access_denied":
+            self._oauth_sessions.pop(session_id, None)
+            return {"status": "denied", "detail": "您已取消 Google 帳號授權"}
+        if err_code == "expired_token":
+            self._oauth_sessions.pop(session_id, None)
+            return {"status": "expired", "detail": "驗證碼已過期，請重新開始登入"}
+        if not tok.get("access_token"):
+            detail = tok.get("error_description") or err_code or "Google 尚未回傳授權權杖"
+            return {"status": "error", "detail": str(detail)}
+
+        exp_in = int(tok.get("expires_in") or 3600)
+        token_dict = {
+            "access_token": tok["access_token"],
+            "refresh_token": tok.get("refresh_token") or "",
+            "scope": tok.get("scope") or "https://www.googleapis.com/auth/youtube",
+            "token_type": tok.get("token_type") or "Bearer",
+            "expires_in": exp_in,
+            "expires_at": int(time.time()) + exp_in,
+        }
+
+        ytm = YTMusic(auth=token_dict, oauth_credentials=creds, language="zh_TW")
+        account_name = ""
+        channel_handle = ""
+        try:
+            info = ytm.get_account_info() or {}
+            account_name = str(info.get("accountName") or "")[:48]
+            channel_handle = str(info.get("channelHandle") or "")[:48]
+        except Exception:
+            pass
+
+        rec = {
+            "auth_mode": "oauth",
+            "auth_enc": self.db.security.encrypt_secret(json.dumps(token_dict, ensure_ascii=False)),
+            "account_name": account_name or "Google YouTube Music",
+            "channel_handle": channel_handle,
+            "updated_at": int(time.time()),
+        }
+        self.db.set_meta(YTM_AUTH_META_KEY, json.dumps(rec, ensure_ascii=False))
+        self._oauth_sessions.pop(session_id, None)
+        self._ytm_home_cache = None
+        self._ytm_home_ts = 0.0
+        # 登入完成立刻預熱 SQLite 持久快取（我喜歡的音樂 & 個人歌單）
+        try:
+            self.get_ytm_liked(limit=50)
+        except Exception:
+            pass
+        try:
+            self.get_ytm_library_playlists(limit=25)
+        except Exception:
+            pass
+        return {"status": "linked", **self.get_ytm_status()}
 
     def save_ytm_auth(self, raw_input: str) -> Dict[str, Any]:
         """解析 cURL / Headers、即時向 YouTube Music 驗證身分並加密寫入 Vault"""

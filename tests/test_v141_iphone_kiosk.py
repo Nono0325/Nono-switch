@@ -145,6 +145,8 @@ class TestV141IPhoneKiosk(unittest.TestCase):
         self.assertIsNone(srv._check_rbac_permission("kiosk", "GET", "/api/kiosk/music/ytm/home"))
         self.assertIsNotNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/music/ytm/auth"))
         self.assertIsNotNone(srv._check_rbac_permission("kiosk", "DELETE", "/api/kiosk/music/ytm/auth"))
+        self.assertIsNotNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/music/ytm/oauth/start"))
+        self.assertIsNotNone(srv._check_rbac_permission("kiosk", "POST", "/api/kiosk/music/ytm/oauth/poll"))
 
         # 支援 Chrome Copy as cURL (bash)
         curl_bash = (

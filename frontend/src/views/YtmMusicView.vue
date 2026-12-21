@@ -214,31 +214,138 @@
         </div>
       </template>
 
-      <!-- 4. Google 帳號綁定設定頁 -->
+      <!-- 4. Google 帳號 OAuth 2.0 官方登入與備用綁定頁 -->
       <template v-else-if="activeSub === 'account'">
-        <div class="max-w-2xl rounded-2xl border border-white/10 bg-white/[0.04] p-5 space-y-4">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 class="text-sm font-bold text-white">{{ $t('🎧 Google YouTube Music 個人化推薦綁定') }}</h3>
-              <p class="text-[11px] text-zinc-400 mt-1">
+        <div class="max-w-2xl space-y-5">
+          <!-- 帳號狀態列 -->
+          <div class="rounded-lg border border-white/15 bg-[#121216] p-5 flex flex-wrap items-center justify-between gap-3">
+            <div class="space-y-1">
+              <div class="flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full" :class="ytmStatus.linked ? 'bg-emerald-500' : 'bg-zinc-500'"></span>
+                <h3 class="text-sm font-semibold text-white">{{ $t('Google YouTube Music 帳號授權') }}</h3>
+                <span v-if="ytmStatus.linked" class="text-[10px] font-mono px-2 py-0.5 rounded-full border border-white/15 text-zinc-300">
+                  {{ ytmStatus.auth_mode === 'oauth' ? $t('OAuth 自動續期') : $t('Cookie 綁定') }}
+                </span>
+              </div>
+              <p class="text-xs text-zinc-400">
                 {{ ytmStatus.linked ? ($t('目前已綁定帳號：') + ytmStatus.account_name + (ytmStatus.channel_handle ? ` (${ytmStatus.channel_handle})` : '')) : $t('尚未綁定帳號') }}
               </p>
             </div>
             <button v-if="ytmStatus.linked" @click="unlinkYtm" :disabled="authBusy"
-              class="px-3 py-1.5 rounded-lg border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 text-xs">
+              class="px-3 py-1.5 rounded-md border border-rose-500/40 text-rose-400 hover:bg-rose-500/10 text-xs transition-colors duration-150">
               {{ $t('解除綁定') }}
             </button>
           </div>
-          <div class="text-[11px] text-zinc-300 leading-relaxed bg-black/40 rounded-xl p-3 border border-white/10">
-            {{ $t('步驟：1) 在瀏覽器開啟 music.youtube.com（確認已登入 Google）→ 2) 按 F12 切到「網路 (Network)」篩選輸入 browse 並點頁面上的「媒體庫」→ 3) 對任一筆 browse 按右鍵「複製為 cURL」貼到下方送出即可（憑證全程以 AES-GCM 加密存於本機，絕不外傳）。') }}
+
+          <!-- 主要登入方式：Google 官方 OAuth 2.0 裝置授權（登入一次自動續期） -->
+          <div class="rounded-lg border border-white/15 bg-[#121216] p-5 space-y-4">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div class="space-y-1">
+                <h4 class="text-sm font-semibold text-white">{{ $t('使用 Google 帳號官方登入 (OAuth 2.0)') }}</h4>
+                <p class="text-xs text-zinc-400 leading-relaxed">
+                  {{ $t('授權一次後由 Pi 4 自動加密保存並續期 Refresh Token，iPhone 6 與網頁端長期同步個人推薦、喜歡的音樂與歌單，不再頻繁掉線。') }}
+                </p>
+              </div>
+              <button @click="showOauthGuide = !showOauthGuide"
+                class="text-[11px] text-zinc-300 underline underline-offset-4 hover:text-white shrink-0">
+                {{ showOauthGuide ? $t('收合申請教學') : $t('如何取得 Client ID？') }}
+              </button>
+            </div>
+
+            <!-- 3 步驟精簡指引（首次設定一次即可） -->
+            <div v-if="showOauthGuide" class="rounded-md border border-white/10 bg-black/50 p-3.5 text-xs text-zinc-300 leading-relaxed space-y-1.5">
+              <div>1. {{ $t('前往 Google Cloud Console 啟用 YouTube Data API v3：') }}
+                <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener" class="text-white underline underline-offset-2">console.cloud.google.com</a>
+              </div>
+              <div>2. {{ $t('前往「憑證 → 建立憑證 → OAuth 用戶端 ID」，應用程式類型選擇「電視和輸入受限裝置」：') }}
+                <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener" class="text-white underline underline-offset-2">Credentials</a>
+              </div>
+              <div>3. {{ $t('若 OAuth 同意畫面處於「測試中」，請在「測試使用者」加入你的 Gmail，將 Client ID 與 Client Secret 貼入下方即可永久使用。') }}</div>
+            </div>
+
+            <!-- 進行中的授權碼畫面 -->
+            <div v-if="oauthSession" class="rounded-md border border-white/25 bg-black/60 p-4 space-y-4">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-white">{{ $t('請前往 Google 完成授權') }}</span>
+                <span class="text-[11px] font-mono tabular-nums text-zinc-400">{{ $t('自動偵測授權狀態中...') }}</span>
+              </div>
+              <div class="flex flex-wrap items-center justify-between gap-3 rounded-md border border-white/15 bg-[#18181c] px-4 py-3">
+                <div>
+                  <div class="text-[11px] text-zinc-400">{{ $t('一次性驗證碼') }}</div>
+                  <div class="text-2xl font-mono font-bold tracking-[0.18em] text-white tabular-nums mt-0.5">{{ oauthSession.user_code }}</div>
+                </div>
+                <button @click="copyOauthCode" class="px-3 py-1.5 rounded-md border border-white/20 text-xs text-white hover:bg-white/10 transition-colors duration-150">
+                  {{ $t('複製驗證碼') }}
+                </button>
+              </div>
+              <div class="flex flex-wrap items-center gap-2.5">
+                <a :href="oauthSession.verification_url_complete" target="_blank" rel="noopener"
+                  class="px-4 py-2 rounded-md bg-white text-black hover:bg-zinc-200 text-xs font-semibold transition-colors duration-150">
+                  {{ $t('開啟 Google 官方授權頁面') }}
+                </a>
+                <button @click="pollOauthNow" class="px-3.5 py-2 rounded-md border border-white/20 text-xs text-white hover:bg-white/10 transition-colors duration-150">
+                  {{ $t('我已完成授權，立即確認') }}
+                </button>
+                <button @click="cancelOauthLogin" class="px-3 py-2 rounded-md text-xs text-zinc-400 hover:text-white">
+                  {{ $t('取消') }}
+                </button>
+              </div>
+            </div>
+
+            <!-- Client ID / Secret 表單與登入按鈕 -->
+            <div v-else class="space-y-3">
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div class="space-y-1">
+                  <label class="block text-[11px] text-zinc-400">OAuth Client ID</label>
+                  <input v-model="oauthClientId" type="text" autocomplete="off"
+                    :placeholder="$t('例如：123456789-xxxx.apps.googleusercontent.com')"
+                    class="w-full px-3 py-2 rounded-md bg-black/70 border border-white/15 text-xs font-mono text-white outline-none focus:border-white/40" />
+                </div>
+                <div class="space-y-1">
+                  <label class="block text-[11px] text-zinc-400">OAuth Client Secret</label>
+                  <input v-model="oauthClientSecret" type="password" autocomplete="off"
+                    :placeholder="ytmStatus.oauth_client_configured ? $t('已加密保存，留空沿用原 Secret') : $t('例如：GOCSPX-xxxxxxxx')"
+                    class="w-full px-3 py-2 rounded-md bg-black/70 border border-white/15 text-xs font-mono text-white outline-none focus:border-white/40" />
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center gap-3">
+                <button @click="startOauthLogin" :disabled="oauthBusy"
+                  class="inline-flex items-center gap-2 px-4 py-2 rounded-md bg-white text-black hover:bg-zinc-200 disabled:opacity-40 text-xs font-semibold transition-colors duration-150">
+                  <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17z"/>
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24z"/>
+                    <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14z"/>
+                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96z"/>
+                  </svg>
+                  <span>{{ oauthBusy ? $t('產生驗證碼中...') : $t('使用 Google 帳號登入') }}</span>
+                </button>
+                <span v-if="ytmStatus.oauth_client_configured" class="text-[11px] text-zinc-400">
+                  {{ $t('已儲存 OAuth 憑證，點擊按鈕即可直接登入') }}
+                </span>
+              </div>
+            </div>
           </div>
-          <textarea v-model="authRawInput" rows="3"
-            :placeholder="$t('貼上從 music.youtube.com 複製的 cURL 或 Request Headers...')"
-            class="w-full px-3 py-2 rounded-xl bg-black/70 border border-white/15 text-xs font-mono text-white outline-none"></textarea>
-          <button @click="bindYtm" :disabled="authBusy || !authRawInput.trim()"
-            class="px-5 py-2 rounded-full bg-[#ff0033] hover:bg-[#ff1f4c] disabled:opacity-40 text-white text-xs font-bold transition">
-            {{ authBusy ? $t('⏳ 驗證中...') : $t('🔗 驗證並加密綁定') }}
-          </button>
+
+          <!-- 備用方式：免建立 Google Cloud，改用無痕視窗 cURL 綁定（可收折） -->
+          <div class="rounded-lg border border-white/10 bg-[#121216] p-4 space-y-3">
+            <button @click="showCurlFallback = !showCurlFallback"
+              class="w-full flex items-center justify-between text-xs font-medium text-zinc-300 hover:text-white">
+              <span>{{ $t('備用方式：免設定 Google Cloud，貼上無痕視窗 cURL') }}</span>
+              <span class="text-[11px] text-zinc-400">{{ showCurlFallback ? $t('收合') : $t('展開') }}</span>
+            </button>
+            <template v-if="showCurlFallback">
+              <div class="text-[11px] text-zinc-400 leading-relaxed bg-black/50 rounded-md p-3 border border-white/10">
+                {{ $t('請開啟 Chrome 無痕視窗登入 music.youtube.com → F12 網路分頁篩選 browse → 複製為 cURL 貼入下方，完成後「直接關閉無痕視窗、不要按登出」即可維持 1–2 年。') }}
+              </div>
+              <textarea v-model="authRawInput" rows="3"
+                :placeholder="$t('貼上從 music.youtube.com 複製的 cURL 或 Request Headers...')"
+                class="w-full px-3 py-2 rounded-md bg-black/70 border border-white/15 text-xs font-mono text-white outline-none"></textarea>
+              <button @click="bindYtm" :disabled="authBusy || !authRawInput.trim()"
+                class="px-4 py-1.5 rounded-md border border-white/20 text-white hover:bg-white/10 disabled:opacity-40 text-xs font-medium transition-colors duration-150">
+                {{ authBusy ? $t('驗證中...') : $t('儲存並驗證 cURL') }}
+              </button>
+            </template>
+          </div>
         </div>
       </template>
     </div>
@@ -507,6 +614,13 @@ const lyricsBox = ref(null)
 
 const authRawInput = ref('')
 const authBusy = ref(false)
+const oauthClientId = ref('')
+const oauthClientSecret = ref('')
+const oauthBusy = ref(false)
+const oauthSession = ref(null)
+const showOauthGuide = ref(false)
+const showCurlFallback = ref(false)
+let oauthPollTimer = null
 const speakers = ref([])
 const airconnectActive = ref(false)
 const speakerMenuOpen = ref(false)
@@ -592,8 +706,92 @@ function fmtTime(sec) {
 async function loadStatus() {
   try {
     ytmStatus.value = await apiFetch('/api/kiosk/music/ytm/status')
+    if (ytmStatus.value.oauth_client_id && !oauthClientId.value) {
+      oauthClientId.value = ytmStatus.value.oauth_client_id
+    }
     if (ytmStatus.value.linked) await loadHome(false)
   } catch {}
+}
+
+function stopOauthPolling() {
+  if (oauthPollTimer) {
+    clearTimeout(oauthPollTimer)
+    oauthPollTimer = null
+  }
+}
+
+async function startOauthLogin() {
+  oauthBusy.value = true
+  stopOauthPolling()
+  try {
+    const res = await apiFetch('/api/kiosk/music/ytm/oauth/start', {
+      method: 'POST',
+      body: {
+        client_id: oauthClientId.value.trim(),
+        client_secret: oauthClientSecret.value.trim()
+      }
+    })
+    oauthSession.value = res
+    oauthClientSecret.value = ''
+    scheduleOauthPoll((res.interval || 5) * 1000)
+  } catch (e) {
+    emit('toast', e.message, 'error')
+  } finally {
+    oauthBusy.value = false
+  }
+}
+
+function scheduleOauthPoll(ms) {
+  stopOauthPolling()
+  if (!oauthSession.value?.session_id) return
+  oauthPollTimer = setTimeout(() => pollOauthNow(true), Math.max(3000, ms || 5000))
+}
+
+async function pollOauthNow(isAuto = false) {
+  const sid = oauthSession.value?.session_id
+  if (!sid) return
+  try {
+    const res = await apiFetch('/api/kiosk/music/ytm/oauth/poll', {
+      method: 'POST',
+      body: { session_id: sid }
+    })
+    if (res.status === 'linked') {
+      stopOauthPolling()
+      oauthSession.value = null
+      ytmStatus.value = res
+      emit('toast', t('已完成 Google OAuth 登入，系統將自動續期並同步個人音樂'))
+      activeSub.value = 'home'
+      await loadHome(true)
+      return
+    }
+    if (res.status === 'pending') {
+      if (!isAuto) emit('toast', t('尚未偵測到授權完成，請先在 Google 頁面點擊允許'))
+      scheduleOauthPoll((res.interval || 5) * 1000)
+      return
+    }
+    stopOauthPolling()
+    oauthSession.value = null
+    emit('toast', res.detail || t('Google 授權失敗，請重試'), 'error')
+  } catch (e) {
+    if (!isAuto) emit('toast', e.message, 'error')
+    else scheduleOauthPoll(6000)
+  }
+}
+
+function cancelOauthLogin() {
+  stopOauthPolling()
+  oauthSession.value = null
+}
+
+async function copyOauthCode() {
+  const code = oauthSession.value?.user_code
+  if (!code) return
+  try {
+    await navigator.clipboard.writeText(code)
+    emit('toast', t('已複製驗證碼：{code}', { code }))
+  } catch {
+    emit('toast', code)
+  }
 }
 
 async function loadFavorites() {
@@ -907,6 +1105,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  stopOauthPolling()
   window.removeEventListener('keydown', onKeyDown)
 })
 </script>
