@@ -5,43 +5,50 @@
 @tailwind utilities;
 
 /* ============================================================================
-   Rack Master v3.0 — Minimalism Design Tokens
-   Obsidian Minimal Dark (Default) + Swiss Minimal Light
+   Rack Master — Minimalist Editorial Design System (GEMINI.md)
+   Paper Editorial Light (Default: #F8F9FA / #FFFFFF / #111827 / #E5E7EB)
+   + Monochrome Obsidian Dark
+   Zero gradients · Zero heavy shadows · Hairline borders · Tabular numbers
    ============================================================================ */
 :root,
-[data-theme='dark'] {
-  --rm-bg: #09090b;
-  --rm-surface: #111114;
-  --rm-surface-2: #18181b;
-  --rm-border: #27272a;
-  --rm-border-subtle: rgba(255, 255, 255, 0.06);
-  --rm-text: #fafafa;
-  --rm-text-secondary: #a1a1aa;
-  --rm-text-muted: #71717a;
-  --rm-accent: #fafafa;
-  --rm-accent-fg: #09090b;
-  --rm-ring: rgba(250, 250, 250, 0.14);
-  color-scheme: dark;
+[data-theme='light'] {
+  --rm-bg: #f8f9fa;
+  --rm-surface: #ffffff;
+  --rm-surface-2: #f3f4f6;
+  --rm-border: #e5e7eb;
+  --rm-border-strong: #d1d5db;
+  --rm-border-subtle: rgba(17, 24, 39, 0.06);
+  --rm-text: #111827;
+  --rm-text-secondary: #4b5563;
+  --rm-text-muted: #6b7280;
+  --rm-accent: #111827;
+  --rm-accent-fg: #ffffff;
+  --rm-accent-blue: #2563eb;
+  --rm-hover: #f3f4f6;
+  --rm-ring: rgba(17, 24, 39, 0.14);
+  color-scheme: light;
 }
 
-[data-theme='light'] {
-  --rm-bg: #fafafa;
-  --rm-surface: #ffffff;
-  --rm-surface-2: #f4f4f5;
-  --rm-border: #e4e4e7;
-  --rm-border-subtle: rgba(9, 9, 11, 0.06);
-  --rm-text: #09090b;
-  --rm-text-secondary: #52525b;
-  --rm-text-muted: #71717a;
-  --rm-accent: #09090b;
-  --rm-accent-fg: #ffffff;
-  --rm-ring: rgba(9, 9, 11, 0.12);
-  color-scheme: light;
+[data-theme='dark'] {
+  --rm-bg: #0b0c0e;
+  --rm-surface: #111316;
+  --rm-surface-2: #181b20;
+  --rm-border: #262930;
+  --rm-border-strong: #373c46;
+  --rm-border-subtle: rgba(249, 250, 251, 0.06);
+  --rm-text: #f9fafb;
+  --rm-text-secondary: #9ca3af;
+  --rm-text-muted: #6b7280;
+  --rm-accent: #f9fafb;
+  --rm-accent-fg: #111827;
+  --rm-accent-blue: #3b82f6;
+  --rm-hover: #181b20;
+  --rm-ring: rgba(249, 250, 251, 0.14);
+  color-scheme: dark;
 }
 
 html {
   -webkit-tap-highlight-color: transparent;
-  scroll-behavior: smooth;
   background-color: var(--rm-bg);
   color: var(--rm-text);
   -webkit-font-smoothing: antialiased;
@@ -51,24 +58,33 @@ html {
 body {
   background-color: var(--rm-bg);
   color: var(--rm-text);
+  line-height: 1.625;
   font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
 }
 
-.tabular-nums {
+/* Enforce tabular numbers on all numeric/data elements */
+.tabular-nums,
+table,
+td,
+th,
+time,
+.font-mono {
   font-variant-numeric: tabular-nums;
 }
 
-/* Minimalist reusable semantic classes */
+/* Editorial flat hairline surfaces — ZERO heavy box-shadow */
 .rm-card {
   background-color: var(--rm-surface);
   border: 1px solid var(--rm-border);
-  border-radius: 0.875rem;
+  border-radius: 0.5rem;
+  box-shadow: none;
 }
 
 .rm-inset {
   background-color: var(--rm-surface-2);
   border: 1px solid var(--rm-border);
-  border-radius: 0.625rem;
+  border-radius: 0.375rem;
+  box-shadow: none;
 }
 
 .rm-text {
@@ -83,35 +99,123 @@ body {
   color: var(--rm-text-muted);
 }
 
+/* Restrained single-accent primary button & minimal hairline ghost button */
 .rm-btn-primary {
   background-color: var(--rm-accent);
   color: var(--rm-accent-fg);
   border: 1px solid var(--rm-accent);
+  transition: opacity 150ms ease, background-color 150ms ease;
 }
 .rm-btn-primary:hover {
-  opacity: 0.9;
+  opacity: 0.88;
 }
 
 .rm-btn-ghost {
   background-color: transparent;
   color: var(--rm-text-secondary);
   border: 1px solid var(--rm-border);
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
 }
 .rm-btn-ghost:hover {
-  background-color: var(--rm-surface-2);
+  background-color: var(--rm-hover);
   color: var(--rm-text);
+  border-color: var(--rm-border-strong);
+}
+
+/* Restrained semantic badges (pale background + high-contrast dark text) */
+.rm-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  border: 1px solid var(--rm-border);
+  background-color: var(--rm-surface-2);
+  color: var(--rm-text-secondary);
+}
+
+[data-theme='light'] .rm-badge-ok {
+  background-color: #ecfdf5;
+  border-color: #d1fae5;
+  color: #065f46;
+}
+[data-theme='dark'] .rm-badge-ok {
+  background-color: rgba(16, 185, 129, 0.1);
+  border-color: rgba(16, 185, 129, 0.25);
+  color: #6ee7b7;
+}
+
+[data-theme='light'] .rm-badge-warn {
+  background-color: #fffbeb;
+  border-color: #fde68a;
+  color: #92400e;
+}
+[data-theme='dark'] .rm-badge-warn {
+  background-color: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.25);
+  color: #fcd34d;
+}
+
+[data-theme='light'] .rm-badge-err {
+  background-color: #fef2f2;
+  border-color: #fecaca;
+  color: #991b1b;
+}
+[data-theme='dark'] .rm-badge-err {
+  background-color: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.25);
+  color: #fca5a5;
+}
+
+/* Editorial high-readability table: horizontal hairlines only, no zebra, subtle hover */
+.rm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.rm-table th {
+  text-align: left;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--rm-text-muted);
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--rm-border);
+}
+.rm-table td {
+  font-size: 0.75rem;
+  color: var(--rm-text);
+  padding: 0.625rem 0.75rem;
+  border-bottom: 1px solid var(--rm-border);
+}
+.rm-table tbody tr {
+  transition: background-color 150ms ease;
+}
+.rm-table tbody tr:hover {
+  background-color: var(--rm-hover);
+}
+.rm-table tbody tr:last-child td {
+  border-bottom: none;
 }
 
 /* ============================================================================
-   P0-1 Minimalist Unification Layer
-   Harmonizes all 7 legacy sub-views (Quant, Dev Studio, Firewall, News,
-   AI Marketplace, Energy, Settings) to crisp hairline cards with zero noisy
-   neon gradients in BOTH Obsidian Dark and Swiss Light themes.
+   Global Zero-Gradient & Zero-Shadow Editorial Enforcement (GEMINI.md §1 & §3)
+   Strips all Tailwind gradients and heavy drop shadows across sidebar, header,
+   cards, buttons, and legacy views.
    ============================================================================ */
+aside [class*="bg-gradient-to-"],
+header [class*="bg-gradient-to-"],
 main [class*="bg-gradient-to-"] {
   background-image: none !important;
   background-color: var(--rm-surface) !important;
   border-color: var(--rm-border) !important;
+  box-shadow: none !important;
+}
+
+aside [class*="shadow"],
+header [class*="shadow"],
+main [class*="shadow"] {
   box-shadow: none !important;
 }
 
@@ -122,7 +226,7 @@ main .bg-rack-panel {
 }
 
 main .rounded-2xl {
-  border-radius: 0.875rem;
+  border-radius: 0.5rem;
 }
 
 [data-theme='dark'] main .bg-slate-900,
@@ -131,26 +235,25 @@ main .rounded-2xl {
 [data-theme='dark'] main .bg-slate-900\/75,
 [data-theme='dark'] main .bg-slate-900\/70,
 [data-theme='dark'] main .bg-slate-900\/60 {
-  background-color: #18181b;
+  background-color: #181b20;
 }
 
 [data-theme='dark'] main .bg-slate-950,
 [data-theme='dark'] main .bg-slate-950\/90,
 [data-theme='dark'] main .bg-slate-950\/80 {
-  background-color: #09090b;
+  background-color: #0b0c0e;
 }
 
 [data-theme='dark'] main .border-slate-800,
 [data-theme='dark'] main .border-slate-800\/80,
 [data-theme='dark'] main .border-slate-700 {
-  border-color: #27272a;
+  border-color: #262930;
 }
 
 /* ============================================================================
-   Swiss Minimal Light — Complete Automatic Legibility Bridge (v4.0 P0-1)
-   Ensures EVERY domain view (Quant, Dev Studio, Firewall, News, Energy, AI,
-   Docker, Settings, Onboarding) renders in crisp Swiss Minimal Light with zero
-   dark card bleed, while keeping Web SSH terminals dark.
+   Paper Editorial Light — Legibility Bridge for all sub-views
+   Ensures legacy sub-views render cleanly in neutral monochrome light while
+   keeping Web SSH terminals dark.
    ============================================================================ */
 [data-theme='light'] .bg-slate-950,
 [data-theme='light'] [class*="bg-slate-950/"],
@@ -168,7 +271,7 @@ main .rounded-2xl {
 [data-theme='light'] [class*="bg-zinc-800/"],
 [data-theme='light'] .bg-black\/30,
 [data-theme='light'] .bg-black\/40 {
-  background-color: #f4f4f5 !important;
+  background-color: #f3f4f6 !important;
 }
 
 [data-theme='light'] .border-slate-800,
@@ -177,7 +280,7 @@ main .rounded-2xl {
 [data-theme='light'] [class*="border-slate-700/"],
 [data-theme='light'] .border-zinc-800,
 [data-theme='light'] .border-zinc-700 {
-  border-color: #e4e4e7 !important;
+  border-color: #e5e7eb !important;
 }
 
 [data-theme='light'] .text-white:not(.rm-keep-white):not([class*="bg-sky-"]):not([class*="bg-emerald-"]):not([class*="bg-rose-"]):not([class*="bg-indigo-"]):not([class*="bg-blue-"]):not([class*="bg-violet-"]):not([class*="bg-amber-6"]):not([class*="bg-red-"]):not([class*="bg-cyan-6"]):not(.rm-btn-primary),
@@ -185,23 +288,23 @@ main .rounded-2xl {
 [data-theme='light'] .text-slate-200,
 [data-theme='light'] .text-zinc-100,
 [data-theme='light'] .text-zinc-200 {
-  color: #09090b !important;
+  color: #111827 !important;
 }
 
 [data-theme='light'] .text-slate-300,
 [data-theme='light'] .text-zinc-300 {
-  color: #3f3f46 !important;
+  color: #374151 !important;
 }
 
 [data-theme='light'] .text-slate-400,
 [data-theme='light'] .text-zinc-400 {
-  color: #52525b !important;
+  color: #6b7280 !important;
 }
 
 [data-theme='light'] .text-emerald-200,
 [data-theme='light'] .text-emerald-300,
 [data-theme='light'] .text-emerald-400 {
-  color: #047857 !important;
+  color: #065f46 !important;
 }
 
 [data-theme='light'] .text-sky-200,
@@ -209,7 +312,7 @@ main .rounded-2xl {
 [data-theme='light'] .text-sky-400,
 [data-theme='light'] .text-cyan-300,
 [data-theme='light'] .text-cyan-400 {
-  color: #0369a1 !important;
+  color: #1d4ed8 !important;
 }
 
 [data-theme='light'] .text-blue-200,
@@ -223,19 +326,19 @@ main .rounded-2xl {
 [data-theme='light'] .text-indigo-400,
 [data-theme='light'] .text-violet-300,
 [data-theme='light'] .text-purple-300 {
-  color: #4338ca !important;
+  color: #374151 !important;
 }
 
 [data-theme='light'] .text-amber-200,
 [data-theme='light'] .text-amber-300,
 [data-theme='light'] .text-amber-400 {
-  color: #b45309 !important;
+  color: #92400e !important;
 }
 
 [data-theme='light'] .text-rose-200,
 [data-theme='light'] .text-rose-300,
 [data-theme='light'] .text-rose-400 {
-  color: #be123c !important;
+  color: #991b1b !important;
 }
 
 [data-theme='light'] [class*="bg-emerald-950"],
@@ -246,19 +349,19 @@ main .rounded-2xl {
 [data-theme='light'] [class*="bg-rose-950"],
 [data-theme='light'] [class*="bg-rose-900"],
 [data-theme='light'] [class*="bg-red-950"] {
-  background-color: #fff1f2 !important;
+  background-color: #fef2f2 !important;
 }
 
 [data-theme='light'] [class*="bg-indigo-950"],
 [data-theme='light'] [class*="bg-violet-950"],
 [data-theme='light'] [class*="bg-purple-950"] {
-  background-color: #eef2ff !important;
+  background-color: #f3f4f6 !important;
 }
 
 [data-theme='light'] [class*="bg-sky-950"],
 [data-theme='light'] [class*="bg-blue-950"],
 [data-theme='light'] [class*="bg-cyan-950"] {
-  background-color: #f0f9ff !important;
+  background-color: #eff6ff !important;
 }
 
 [data-theme='light'] [class*="bg-amber-950"],
@@ -269,8 +372,8 @@ main .rounded-2xl {
 /* Preserve dark terminal surface in Web SSH Modal & Log viewers */
 [data-theme='light'] .rm-dark-terminal,
 [data-theme='light'] .terminal-container {
-  background-color: #09090b !important;
-  color: #e4e4e7 !important;
+  background-color: #111827 !important;
+  color: #f3f4f6 !important;
 }
 [data-theme='light'] .rm-dark-terminal * {
   color: inherit;
@@ -280,17 +383,13 @@ main .rounded-2xl {
 [data-theme='light'] select,
 [data-theme='light'] textarea {
   background-color: #ffffff;
-  color: #09090b;
-  border-color: #d4d4d8;
+  color: #111827;
+  border-color: #d1d5db;
 }
 
+/* Restrained steady status dot — no distracting pulse/bounce (GEMINI.md §3) */
 .led-pulse {
-  animation: rm-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-@keyframes rm-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
+  animation: none;
 }
 
 .no-scrollbar::-webkit-scrollbar {

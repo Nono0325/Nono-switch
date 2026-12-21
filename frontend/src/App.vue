@@ -12,68 +12,69 @@
     <!-- 管理員安全登入頁 -->
     <LoginView v-else-if="bootState === 'login'" :setup-info="setupInfo" @logged-in="handleAuthReady" @open-legal="legalModalOpen = true" />
 
-    <!-- v8.5 現代可摺疊左側邊欄工作站 (方案 A+B：零雜訊頂欄 + 分群直達側欄 + 手機抽屜) -->
+    <!-- 極簡編輯風可摺疊左側邊欄工作站 (GEMINI.md) -->
     <template v-else>
       <div class="min-h-screen flex bg-rack-dark rm-text">
         <!-- 手機端側欄遮罩 -->
         <div v-if="mobileNavOpen" @click="mobileNavOpen = false"
-          class="fixed inset-0 z-40 bg-black/60 backdrop-blur-sm lg:hidden"></div>
+          class="fixed inset-0 z-40 bg-black/40 lg:hidden"></div>
 
-        <!-- 左側導航邊欄 -->
+        <!-- 左側導航邊欄：純白／單色極簡細邊框，零漸層、零陰影、統一線條圖示 -->
         <aside
-          class="fixed lg:sticky top-0 left-0 z-50 h-screen flex flex-col bg-rack-panel/95 backdrop-blur-md border-r border-rack-border transition-all duration-200 shrink-0"
+          class="fixed lg:sticky top-0 left-0 z-50 h-screen flex flex-col bg-rack-panel border-r border-rack-border transition-all duration-150 shrink-0"
           :class="[
-            sidebarCollapsed ? 'lg:w-[70px]' : 'lg:w-[238px]',
-            mobileNavOpen ? 'translate-x-0 w-[256px]' : '-translate-x-full lg:translate-x-0'
+            sidebarCollapsed ? 'lg:w-[64px]' : 'lg:w-[236px]',
+            mobileNavOpen ? 'translate-x-0 w-[252px]' : '-translate-x-full lg:translate-x-0'
           ]">
           <!-- 品牌標頭 -->
           <div class="h-14 flex items-center border-b border-rack-border shrink-0"
-            :class="sidebarCollapsed && !mobileNavOpen ? 'justify-center px-2' : 'justify-between px-3.5'">
-            <button v-show="!sidebarCollapsed || mobileNavOpen" @click="selectNav('rack')" class="flex items-center gap-2.5 min-w-0 text-left group">
-              <span class="w-7 h-7 rounded-lg bg-sky-500/15 border border-sky-500/35 text-sky-400 flex items-center justify-center text-xs font-bold shrink-0">R</span>
+            :class="sidebarCollapsed && !mobileNavOpen ? 'justify-center px-2' : 'justify-between px-4'">
+            <button v-show="!sidebarCollapsed || mobileNavOpen" @click="selectNav('rack')" class="flex items-center gap-2.5 min-w-0 text-left">
+              <span class="w-7 h-7 rounded-md rm-btn-primary flex items-center justify-center text-xs font-semibold tracking-tight shrink-0">R</span>
               <div class="min-w-0">
-                <div class="text-xs font-bold tracking-tight rm-text truncate">RACK MASTER</div>
-                <div class="text-[10px] font-mono rm-text-muted truncate">{{ rackName }} · v{{ appVersion }}</div>
+                <div class="text-xs font-semibold tracking-tight rm-text truncate">RACK MASTER</div>
+                <div class="text-[10px] font-mono tabular-nums rm-text-muted truncate">{{ rackName }} · v{{ appVersion }}</div>
               </div>
             </button>
             <button @click="toggleSidebar"
-              class="hidden lg:inline-flex items-center justify-center rounded-lg rm-btn-ghost border border-rack-border text-xs transition shrink-0"
-              :class="sidebarCollapsed ? 'w-9 h-9 bg-sky-500/10 border-sky-500/35 text-sky-400' : 'w-7 h-7 border-transparent'"
+              class="hidden lg:inline-flex items-center justify-center rounded-md rm-btn-ghost transition-colors duration-150 shrink-0"
+              :class="sidebarCollapsed ? 'w-8 h-8' : 'w-7 h-7 border-transparent'"
               :title="sidebarCollapsed ? $t('展開側邊欄') : $t('收合側邊欄')">
-              {{ sidebarCollapsed ? '»' : '«' }}
+              <EditorialIcon :name="sidebarCollapsed ? 'chevron-right' : 'chevron-left'" :size="15" />
             </button>
-            <button @click="mobileNavOpen = false" class="lg:hidden inline-flex items-center justify-center w-7 h-7 rounded-lg rm-btn-ghost text-xs">
-              ✕
+            <button @click="mobileNavOpen = false" class="lg:hidden inline-flex items-center justify-center w-7 h-7 rounded-md rm-btn-ghost">
+              <EditorialIcon name="x" :size="15" />
             </button>
           </div>
 
-          <!-- 分群直達選單（M2：⭐ 我的常用釘選 + 可摺疊群組） -->
-          <nav class="flex-1 overflow-y-auto px-2.5 py-3 space-y-3.5 no-scrollbar">
-            <!-- ⭐ 我的常用（頂部釘選，免往下滑 21 個選單） -->
-            <div v-if="pinnedNavItems.length" class="space-y-1 pb-2 border-b border-rack-border/80">
+          <!-- 分群直達選單（我的常用釘選 + 可摺疊群組） -->
+          <nav class="flex-1 overflow-y-auto px-2.5 py-3.5 space-y-4 no-scrollbar">
+            <!-- 我的常用（頂部釘選） -->
+            <div v-if="pinnedNavItems.length" class="space-y-0.5 pb-3 border-b border-rack-border">
               <div v-show="!sidebarCollapsed || mobileNavOpen"
-                class="px-2.5 text-[10px] font-semibold uppercase tracking-wider text-amber-400/90 flex items-center justify-between">
-                <span>{{ $t('⭐ 我的常用') }}</span>
-                <span class="font-mono text-[9px] opacity-70">{{ pinnedNavItems.length }}</span>
+                class="px-2.5 pb-1 text-[10px] font-medium uppercase tracking-wider rm-text-muted flex items-center justify-between">
+                <span>{{ $t('我的常用') }}</span>
+                <span class="font-mono tabular-nums text-[10px]">{{ pinnedNavItems.length }}</span>
               </div>
               <div v-for="item in pinnedNavItems" :key="'pin-' + item.id" class="relative group flex items-center">
                 <button
                   @click="selectNav(item.id)" @mouseenter="prefetchTab(item.id)"
                   :title="sidebarCollapsed ? item.label : ''"
-                  class="w-full flex items-center gap-2 py-2 rounded-xl text-xs font-medium transition"
+                  class="w-full flex items-center gap-2 py-1.5 rounded-md text-xs transition-colors duration-150"
                   :class="[
                     sidebarCollapsed && !mobileNavOpen ? 'justify-center px-0' : 'justify-between px-2.5 pr-7',
                     currentTab === item.id
-                      ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30 shadow-sm'
-                      : 'rm-text-secondary hover:rm-text hover:bg-rack-elevated/70 border border-transparent'
+                      ? 'bg-[var(--rm-accent)] text-[var(--rm-accent-fg)] font-medium'
+                      : 'rm-text-secondary hover:rm-text hover:bg-[var(--rm-hover)] font-normal'
                   ]">
                   <div class="flex items-center gap-2.5 min-w-0">
-                    <span class="text-sm shrink-0 w-5 text-center">{{ item.icon }}</span>
+                    <EditorialIcon :name="item.iconName || item.id" :size="15" />
                     <span v-show="!sidebarCollapsed || mobileNavOpen" class="truncate">{{ item.label }}</span>
                   </div>
-                  <div v-show="!sidebarCollapsed || mobileNavOpen" class="flex items-center gap-1 shrink-0">
+                  <div v-show="!sidebarCollapsed || mobileNavOpen" class="flex items-center gap-1.5 shrink-0">
                     <span v-if="item.dot" class="w-1.5 h-1.5 rounded-full" :class="item.dot"></span>
-                    <span v-if="item.badge" class="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-md border border-rack-border rm-text-secondary">
+                    <span v-if="item.badge" class="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded border"
+                      :class="currentTab === item.id ? 'border-current/25 opacity-90' : 'border-rack-border rm-text-muted'">
                       {{ item.badge }}
                     </span>
                   </div>
@@ -81,38 +82,40 @@
                 <button v-show="!sidebarCollapsed || mobileNavOpen"
                   @click.stop="togglePinTab(item.id)"
                   :title="$t('取消釘選')"
-                  class="absolute right-1.5 opacity-0 group-hover:opacity-100 text-[11px] text-amber-400 hover:text-amber-300 px-1 transition">
-                  ★
+                  class="absolute right-1.5 opacity-0 group-hover:opacity-100 p-1 transition-opacity duration-150"
+                  :class="currentTab === item.id ? 'text-[var(--rm-accent-fg)]' : 'rm-text-muted hover:rm-text'">
+                  <EditorialIcon name="star-filled" :size="12" />
                 </button>
               </div>
             </div>
 
-            <div v-for="grp in navGroups" :key="grp.id" class="space-y-1">
+            <div v-for="grp in navGroups" :key="grp.id" class="space-y-0.5">
               <button v-show="!sidebarCollapsed || mobileNavOpen"
                 @click="toggleNavGroup(grp.id)"
-                class="w-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider rm-text-muted hover:rm-text flex items-center justify-between transition">
+                class="w-full px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider rm-text-muted hover:rm-text flex items-center justify-between transition-colors duration-150">
                 <span>{{ grp.label }}</span>
-                <span class="text-[9px] opacity-70">{{ isGroupCollapsed(grp.id) ? '▸' : '▾' }}</span>
+                <EditorialIcon :name="isGroupCollapsed(grp.id) ? 'chevron-right' : 'chevron-down'" :size="12" />
               </button>
               <template v-if="sidebarCollapsed && !mobileNavOpen || !isGroupCollapsed(grp.id)">
                 <div v-for="item in grp.items" :key="item.id" class="relative group flex items-center">
                   <button
                     @click="selectNav(item.id)" @mouseenter="prefetchTab(item.id)"
                     :title="sidebarCollapsed ? item.label : ''"
-                    class="w-full flex items-center gap-2 py-2 rounded-xl text-xs font-medium transition"
+                    class="w-full flex items-center gap-2 py-1.5 rounded-md text-xs transition-colors duration-150"
                     :class="[
                       sidebarCollapsed && !mobileNavOpen ? 'justify-center px-0' : 'justify-between px-2.5 pr-7',
                       currentTab === item.id
-                        ? 'bg-sky-500/15 text-sky-400 border border-sky-500/30 shadow-sm'
-                        : 'rm-text-secondary hover:rm-text hover:bg-rack-elevated/70 border border-transparent'
+                        ? 'bg-[var(--rm-accent)] text-[var(--rm-accent-fg)] font-medium'
+                        : 'rm-text-secondary hover:rm-text hover:bg-[var(--rm-hover)] font-normal'
                     ]">
                     <div class="flex items-center gap-2.5 min-w-0">
-                      <span class="text-sm shrink-0 w-5 text-center">{{ item.icon }}</span>
+                      <EditorialIcon :name="item.iconName || item.id" :size="15" />
                       <span v-show="!sidebarCollapsed || mobileNavOpen" class="truncate">{{ item.label }}</span>
                     </div>
-                    <div v-show="!sidebarCollapsed || mobileNavOpen" class="flex items-center gap-1 shrink-0">
+                    <div v-show="!sidebarCollapsed || mobileNavOpen" class="flex items-center gap-1.5 shrink-0">
                       <span v-if="item.dot" class="w-1.5 h-1.5 rounded-full" :class="item.dot"></span>
-                      <span v-if="item.badge" class="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded-md border border-rack-border rm-text-secondary">
+                      <span v-if="item.badge" class="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded border"
+                        :class="currentTab === item.id ? 'border-current/25 opacity-90' : 'border-rack-border rm-text-muted'">
                         {{ item.badge }}
                       </span>
                     </div>
@@ -120,9 +123,11 @@
                   <button v-show="!sidebarCollapsed || mobileNavOpen"
                     @click.stop="togglePinTab(item.id)"
                     :title="isTabPinned(item.id) ? $t('取消釘選') : $t('釘選到常用')"
-                    class="absolute right-1.5 text-[11px] px-1 transition"
-                    :class="isTabPinned(item.id) ? 'opacity-80 text-amber-400 hover:opacity-100' : 'opacity-0 group-hover:opacity-70 hover:!opacity-100 rm-text-muted'">
-                    {{ isTabPinned(item.id) ? '★' : '☆' }}
+                    class="absolute right-1.5 p-1 transition-opacity duration-150"
+                    :class="currentTab === item.id
+                      ? 'text-[var(--rm-accent-fg)] opacity-80 hover:opacity-100'
+                      : (isTabPinned(item.id) ? 'opacity-70 rm-text hover:opacity-100' : 'opacity-0 group-hover:opacity-60 hover:!opacity-100 rm-text-muted')">
+                    <EditorialIcon :name="isTabPinned(item.id) ? 'star-filled' : 'star'" :size="12" />
                   </button>
                 </div>
               </template>
@@ -130,16 +135,16 @@
           </nav>
 
           <!-- 邊欄底部：即時連線狀態 -->
-          <div class="p-2.5 border-t border-rack-border shrink-0">
-            <div class="flex items-center gap-2 py-1.5 rounded-xl rm-inset text-[11px] rm-text-secondary"
-              :class="sidebarCollapsed && !mobileNavOpen ? 'justify-center px-0' : 'justify-between px-2.5'">
+          <div class="p-3 border-t border-rack-border shrink-0">
+            <div class="flex items-center gap-2 py-1 text-[11px] rm-text-secondary"
+              :class="sidebarCollapsed && !mobileNavOpen ? 'justify-center px-0' : 'justify-between px-1.5'">
               <div class="flex items-center gap-2 min-w-0">
-                <span class="w-2 h-2 rounded-full shrink-0" :class="wsConnected ? 'bg-emerald-500 led-pulse' : 'bg-amber-500'"></span>
+                <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="wsConnected ? 'bg-emerald-600' : 'bg-amber-500'"></span>
                 <span v-show="!sidebarCollapsed || mobileNavOpen" class="truncate">
                   {{ wsConnected ? $t('即時連線中') : $t('輪詢同步中') }}
                 </span>
               </div>
-              <span v-show="!sidebarCollapsed || mobileNavOpen" class="font-mono text-[10px] rm-text-muted">
+              <span v-show="!sidebarCollapsed || mobileNavOpen" class="font-mono tabular-nums text-[10px] rm-text-muted">
                 {{ autoRefreshSec > 0 ? `${autoRefreshSec}s` : $t('手動') }}
               </span>
             </div>
@@ -148,153 +153,161 @@
 
         <!-- 右側主容器 -->
         <div class="flex-1 flex flex-col min-w-0">
-          <!-- 極簡頂部工具列（從 12 個雜亂元素瘦身為 4 大焦點） -->
-          <header class="sticky top-0 z-30 h-14 bg-rack-dark/90 backdrop-blur-md border-b border-rack-border px-4 sm:px-6 flex items-center justify-between gap-3">
+          <!-- 極簡編輯風頂欄：無投影、無模糊漸層、功能導向 -->
+          <header class="sticky top-0 z-30 h-14 bg-rack-panel border-b border-rack-border px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3">
             <!-- 左側：手機漢堡鍵 + 當前頁麵包屑 -->
             <div class="flex items-center gap-2.5 min-w-0">
-              <button @click="mobileNavOpen = true" class="lg:hidden px-2 py-1.5 rounded-lg border border-rack-border rm-btn-ghost text-sm">
-                ☰
+              <button @click="mobileNavOpen = true" class="lg:hidden p-1.5 rounded-md rm-btn-ghost">
+                <EditorialIcon name="menu" :size="16" />
               </button>
-              <div class="flex items-center gap-1.5 text-xs min-w-0">
+              <div class="flex items-center gap-2 text-xs min-w-0">
                 <span class="hidden sm:inline rm-text-muted truncate">{{ activeNavMeta.group }}</span>
                 <span class="hidden sm:inline rm-text-muted">/</span>
                 <span class="font-semibold rm-text truncate flex items-center gap-1.5">
-                  <span>{{ activeNavMeta.icon }}</span>
+                  <EditorialIcon :name="activeNavMeta.iconName" :size="14" class="rm-text-secondary" />
                   <span>{{ activeNavMeta.label }}</span>
                 </span>
               </div>
             </div>
 
-            <!-- 右側：全域搜尋 + 夜間模式 + 刷新 + 偏好與帳號選單 -->
+            <!-- 右側：全域搜尋 + 夜間模式 + 刷新 + 通知 + 偏好與帳號選單 -->
             <div class="flex items-center gap-2 shrink-0">
               <button @click="cmdPaletteOpen = true"
-                class="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-rack-border bg-rack-panel/80 hover:border-sky-500/40 text-xs rm-text-secondary transition"
+                class="inline-flex items-center gap-2 px-3 py-1.5 rounded-md border border-rack-border bg-rack-dark hover:bg-[var(--rm-hover)] text-xs rm-text-secondary transition-colors duration-150"
                 :title="$t('開啟全域快捷指令列 (Ctrl+K)')">
-                <span>🔍</span>
+                <EditorialIcon name="search" :size="13" />
                 <span class="hidden md:inline">{{ $t('快速搜尋頁面、課程或節點...') }}</span>
-                <span class="text-[10px] font-mono px-1.5 py-0.2 rounded border border-rack-border rm-text-muted">⌘K</span>
+                <span class="text-[10px] font-mono tabular-nums px-1.5 py-0.2 rounded border border-rack-border rm-text-muted">⌘K</span>
               </button>
 
               <button @click="snapshot.night_mode?.active ? handleNightWake() : handleNightSleep()"
                 :disabled="nightLoading"
-                class="px-2.5 py-1.5 rounded-xl border border-rack-border text-xs font-medium transition whitespace-nowrap flex items-center gap-1.5 rm-btn-ghost">
-                <span class="w-1.5 h-1.5 rounded-full" :class="snapshot.night_mode?.active ? 'bg-indigo-400' : 'bg-emerald-500'"></span>
+                class="px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap flex items-center gap-1.5 rm-btn-ghost">
+                <span class="w-1.5 h-1.5 rounded-full" :class="snapshot.night_mode?.active ? 'bg-zinc-500' : 'bg-emerald-600'"></span>
                 <span class="hidden sm:inline">{{ snapshot.night_mode?.active ? $t('喚醒機櫃') : $t('夜間模式') }}</span>
               </button>
 
               <button @click="triggerAutoRefresh(true)"
-                class="w-8 h-8 rounded-xl border border-rack-border rm-btn-ghost inline-flex items-center justify-center text-xs transition"
+                class="w-8 h-8 rounded-md rm-btn-ghost inline-flex items-center justify-center"
                 :title="$t('立即刷新') + (lastRefreshLabel ? ' · ' + lastRefreshLabel : '')">
-                <span class="inline-block" :class="refreshSpinning ? 'animate-spin' : ''">↻</span>
+                <EditorialIcon name="refresh" :size="14" :class="refreshSpinning ? 'animate-spin' : ''" />
               </button>
 
-              <!-- P0-2: 全站頂欄通知中心鈴鐺抽屜 -->
+              <!-- 全站頂欄通知中心抽屜 -->
               <div class="relative">
                 <button @click.stop="alertsOpen = !alertsOpen; if (alertsOpen) prefsOpen = false"
-                  class="relative w-8 h-8 rounded-xl border border-rack-border rm-btn-ghost inline-flex items-center justify-center text-xs transition"
-                  :class="totalAlertBadgeCount > 0 ? 'border-amber-500/50 text-amber-300' : ''"
+                  class="relative w-8 h-8 rounded-md rm-btn-ghost inline-flex items-center justify-center"
                   :title="$t('機櫃通知中心')">
-                  <span>🔔</span>
+                  <EditorialIcon name="bell" :size="14" />
                   <span v-if="totalAlertBadgeCount > 0"
-                    class="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-mono font-bold flex items-center justify-center shadow">
+                    class="absolute -top-1 -right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-mono tabular-nums font-semibold flex items-center justify-center">
                     {{ totalAlertBadgeCount > 9 ? '9+' : totalAlertBadgeCount }}
                   </span>
                 </button>
 
                 <div v-if="alertsOpen" @click.stop
-                  class="absolute right-0 mt-2 w-80 sm:w-96 rm-card shadow-2xl p-3 space-y-2.5 z-50 border border-rack-border">
-                  <div class="flex items-center justify-between border-b border-rack-border pb-2">
+                  class="absolute right-0 mt-2 w-80 sm:w-96 bg-rack-panel rounded-lg p-3.5 space-y-2.5 z-50 border border-[var(--rm-border-strong)]">
+                  <div class="flex items-center justify-between border-b border-rack-border pb-2.5">
                     <div class="flex items-center gap-2">
-                      <span class="text-xs font-semibold rm-text">{{ $t('🔔 機櫃通知中心') }}</span>
-                      <span v-if="totalAlertBadgeCount > 0" class="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-rose-500/20 text-rose-300">
+                      <span class="text-xs font-semibold rm-text">{{ $t('機櫃通知中心') }}</span>
+                      <span v-if="totalAlertBadgeCount > 0" class="rm-badge rm-badge-err font-mono tabular-nums">
                         {{ $t('{count} 則未讀', { count: totalAlertBadgeCount }) }}
                       </span>
                     </div>
                     <div class="flex items-center gap-2">
                       <button v-if="(snapshot.active_alerts_count || 0) > 0" @click="acknowledgeAllAlerts"
-                        class="text-[11px] text-sky-400 hover:text-sky-300 transition">
+                        class="text-[11px] rm-text-secondary hover:rm-text underline underline-offset-2 transition-colors duration-150">
                         {{ $t('全部已讀') }}
                       </button>
-                      <button @click="alertsOpen = false" class="text-xs rm-text-muted hover:rm-text">✕</button>
+                      <button @click="alertsOpen = false" class="p-0.5 rm-text-muted hover:rm-text">
+                        <EditorialIcon name="x" :size="14" />
+                      </button>
                     </div>
                   </div>
 
                   <!-- 即時置頂：OKX IP 白名單 / 同步異常 -->
                   <button v-if="snapshot.quant_summary?.okx_sync_error"
                     @click="alertsOpen = false; selectNav('quant')"
-                    class="w-full text-left p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/45 hover:border-amber-400 transition space-y-0.5">
-                    <div class="flex items-center justify-between gap-2 text-[11px] font-semibold text-amber-200">
+                    class="w-full text-left p-2.5 rounded-md bg-rack-dark border border-rack-border border-l-2 border-l-amber-600 hover:bg-[var(--rm-hover)] transition-colors duration-150 space-y-1">
+                    <div class="flex items-center justify-between gap-2 text-[11px] font-semibold rm-text">
                       <span class="truncate">
                         {{ snapshot.quant_summary.okx_sync_error.is_ip_whitelist
-                          ? $t('🚨 OKX IP 白名單阻擋 ({ip})', { ip: snapshot.quant_summary.okx_sync_error.detected_ip || '50110' })
-                          : $t('⚠️ OKX 同步異常') }}
+                          ? $t('OKX IP 白名單阻擋 ({ip})', { ip: snapshot.quant_summary.okx_sync_error.detected_ip || '50110' })
+                          : $t('OKX 同步異常') }}
                       </span>
-                      <span class="text-[10px] shrink-0 text-amber-300">{{ $t('前往處理 →') }}</span>
+                      <span class="text-[10px] shrink-0 rm-text-secondary inline-flex items-center gap-0.5">
+                        <span>{{ $t('前往處理') }}</span>
+                        <EditorialIcon name="arrow-right" :size="11" />
+                      </span>
                     </div>
-                    <div class="text-[10px] text-amber-100/80 line-clamp-2">
+                    <div class="text-[11px] rm-text-muted line-clamp-2 leading-relaxed">
                       {{ snapshot.quant_summary.okx_sync_error.message }}
                     </div>
                   </button>
 
-                  <div class="max-h-72 overflow-y-auto space-y-1.5 pr-0.5">
+                  <div class="max-h-72 overflow-y-auto divide-y divide-rack-border">
                     <button v-for="ev in (snapshot.recent_alerts || []).slice(0, 12)" :key="ev.id || ev.ts"
                       @click="openAlertTarget(ev)"
-                      class="w-full text-left p-2.5 rounded-xl border transition space-y-0.5"
-                      :class="ev.acknowledged ? 'rm-inset border-rack-border/60 opacity-75 hover:opacity-100' : 'bg-sky-500/10 border-sky-500/35 hover:border-sky-400'">
+                      class="w-full text-left py-2.5 px-1.5 hover:bg-[var(--rm-hover)] transition-colors duration-150 space-y-0.5"
+                      :class="ev.acknowledged ? 'opacity-65 hover:opacity-100' : ''">
                       <div class="flex items-center justify-between gap-2">
-                        <div class="flex items-center gap-1.5 min-w-0">
+                        <div class="flex items-center gap-2 min-w-0">
                           <span class="w-1.5 h-1.5 rounded-full shrink-0"
-                            :class="ev.severity === 'critical' ? 'bg-rose-500' : (ev.severity === 'warning' ? 'bg-amber-400' : 'bg-sky-400')"></span>
-                          <span class="text-[11px] font-semibold rm-text truncate">{{ $td(ev.title) }}</span>
+                            :class="ev.severity === 'critical' ? 'bg-rose-600' : (ev.severity === 'warning' ? 'bg-amber-500' : 'bg-zinc-500')"></span>
+                          <span class="text-xs font-medium rm-text truncate">{{ $td(ev.title) }}</span>
                         </div>
-                        <span class="text-[10px] font-mono rm-text-muted shrink-0">{{ formatAlertTime(ev.ts) }}</span>
+                        <span class="text-[10px] font-mono tabular-nums rm-text-muted shrink-0">{{ formatAlertTime(ev.ts) }}</span>
                       </div>
-                      <div class="text-[10px] rm-text-secondary line-clamp-2 pl-3">{{ $td(ev.message) }}</div>
+                      <div class="text-[11px] rm-text-muted line-clamp-2 pl-3.5 leading-relaxed">{{ $td(ev.message) }}</div>
                     </button>
                     <div v-if="!(snapshot.recent_alerts || []).length && !snapshot.quant_summary?.okx_sync_error"
                       class="py-6 text-center text-xs rm-text-muted">
-                      {{ $t('✓ 目前無任何告警，全機櫃平穩運行中') }}
+                      {{ $t('目前無告警，系統正常運作。') }}
                     </div>
                   </div>
 
-                  <div class="pt-1.5 border-t border-rack-border flex items-center justify-between text-[11px]">
-                    <button @click="alertsOpen = false; selectNav('energy')" class="text-sky-400 hover:text-sky-300 transition">
-                      {{ $t('管理告警規則與推播 →') }}
+                  <div class="pt-2 border-t border-rack-border flex items-center justify-between text-[11px]">
+                    <button @click="alertsOpen = false; selectNav('energy')" class="rm-text-secondary hover:rm-text inline-flex items-center gap-1 transition-colors duration-150">
+                      <span>{{ $t('管理告警規則') }}</span>
+                      <EditorialIcon name="arrow-right" :size="12" />
                     </button>
                   </div>
                 </div>
               </div>
 
-              <!-- 個人與介面偏好下拉選單（整合語言 / 主題 / 自動刷新 / 帳號 / 登出） -->
+              <!-- 個人與介面偏好下拉選單 -->
               <div class="relative">
                 <button @click.stop="prefsOpen = !prefsOpen; if (prefsOpen) alertsOpen = false"
-                  class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-rack-border rm-btn-ghost text-xs font-medium transition">
-                  <span>👤</span>
-                  <span class="hidden sm:inline max-w-[80px] truncate">{{ currentUser?.username || 'Admin' }}</span>
-                  <span class="text-[10px] opacity-60">▾</span>
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md rm-btn-ghost text-xs font-medium">
+                  <EditorialIcon name="user" :size="14" />
+                  <span class="hidden sm:inline max-w-[84px] truncate">{{ currentUser?.username || 'Admin' }}</span>
+                  <EditorialIcon name="chevron-down" :size="12" class="opacity-70" />
                 </button>
 
                 <div v-if="prefsOpen" @click.stop
-                  class="absolute right-0 mt-2 w-64 rm-card shadow-2xl p-3 space-y-3 z-50 border border-rack-border">
-                  <div class="flex items-center justify-between border-b border-rack-border pb-2">
+                  class="absolute right-0 mt-2 w-64 bg-rack-panel rounded-lg p-3.5 space-y-3 z-50 border border-[var(--rm-border-strong)]">
+                  <div class="flex items-center justify-between border-b border-rack-border pb-2.5">
                     <div class="min-w-0">
                       <div class="text-xs font-semibold rm-text truncate">{{ currentUser?.username || 'Admin' }}</div>
-                      <div class="text-[10px] font-mono rm-text-muted uppercase">{{ currentUser?.role || 'admin' }} · v{{ appVersion }}</div>
+                      <div class="text-[10px] font-mono tabular-nums rm-text-muted uppercase">{{ currentUser?.role || 'admin' }} · v{{ appVersion }}</div>
                     </div>
-                    <button @click="prefsOpen = false" class="text-xs rm-text-muted hover:rm-text">✕</button>
+                    <button @click="prefsOpen = false" class="p-0.5 rm-text-muted hover:rm-text">
+                      <EditorialIcon name="x" :size="14" />
+                    </button>
                   </div>
 
                   <div class="flex items-center justify-between gap-2 text-xs">
                     <span class="rm-text-secondary">{{ $t('介面主題') }}</span>
-                    <button @click="toggleTheme" class="px-2.5 py-1 rounded-lg border border-rack-border rm-btn-ghost text-[11px]">
-                      {{ theme === 'dark' ? $t('☀️ 切換亮色') : $t('🌙 切換暗色') }}
+                    <button @click="toggleTheme" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md rm-btn-ghost text-[11px]">
+                      <EditorialIcon :name="theme === 'dark' ? 'sun' : 'moon'" :size="12" />
+                      <span>{{ theme === 'dark' ? $t('切換亮色') : $t('切換暗色') }}</span>
                     </button>
                   </div>
 
                   <div class="flex items-center justify-between gap-2 text-xs">
                     <span class="rm-text-secondary">{{ $t('自動刷新頻率') }}</span>
                     <select v-model.number="autoRefreshSec"
-                      class="rm-inset px-2 py-1 rounded-lg text-[11px] font-mono rm-text outline-none cursor-pointer">
+                      class="rm-inset px-2 py-1 rounded-md text-[11px] font-mono tabular-nums rm-text outline-none cursor-pointer">
                       <option :value="10">10s</option>
                       <option :value="15">15s</option>
                       <option :value="30">30s</option>
@@ -310,7 +323,7 @@
 
                   <div class="pt-2 border-t border-rack-border">
                     <button @click="prefsOpen = false; logout()"
-                      class="w-full py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 text-rose-400 border border-rose-500/30 text-xs font-semibold transition">
+                      class="w-full py-1.5 rounded-md rm-btn-ghost text-xs font-medium">
                       {{ $t('登出帳號') }}
                     </button>
                   </div>
@@ -319,52 +332,58 @@
             </div>
           </header>
 
-          <!-- 主內容容器：工作台自動放寬至 1440px -->
-          <main class="flex-1 w-full mx-auto px-4 sm:px-6 lg:px-8 py-6"
+          <!-- 主內容容器：充裕留白 -->
+          <main class="flex-1 w-full mx-auto px-4 sm:px-6 lg:px-10 py-8"
             :class="['openwebui', 'openclaw', 'courses', 'quant', 'devstudio'].includes(currentTab) ? 'max-w-[1440px]' : 'max-w-7xl'"
             @click="prefsOpen = false; alertsOpen = false">
-        <!-- SSD 掉線自動容災降級橫幅（僅在由備援 SD 卡開機時顯示） -->
+        <!-- SSD 掉線自動容災降級橫幅（收斂語意狀態色：細紅左線 + 淡底標籤） -->
         <div v-if="snapshot.storage_ha && snapshot.storage_ha.boot_media === 'sd_failover'"
-          class="mb-5 rounded-2xl px-5 py-3.5 bg-rose-950/85 border border-rose-500/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
-          <div class="text-xs text-rose-100 leading-relaxed">
-            <strong class="text-amber-300">🚨 {{ $t('容災降級模式（備援 SD 卡運行中）：') }}</strong>
-            {{ $t('主 USB NVMe SSD 異常離線，Pi 4 Master 已自動切換至備援 microSD 卡接手運作，並已安全鎖定停止反向同步。請盡快檢查或更換主 SSD。') }}
-            <span v-if="snapshot.storage_ha.last_sync_iso" class="ml-1 font-mono text-[11px] text-rose-200">
-              ({{ $t('最近鏡像：') }}{{ snapshot.storage_ha.last_sync_iso }})
-            </span>
+          class="mb-6 rm-card px-5 py-4 border-l-2 border-l-rose-600 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="text-xs rm-text-secondary leading-relaxed space-y-1">
+            <div class="flex items-center gap-2">
+              <span class="rm-badge rm-badge-err">
+                <span class="w-1.5 h-1.5 rounded-full bg-rose-600"></span>
+                <span>{{ $t('容災降級模式（備援 SD 卡運行中）：') }}</span>
+              </span>
+              <span v-if="snapshot.storage_ha.last_sync_iso" class="font-mono tabular-nums text-[11px] rm-text-muted">
+                {{ $t('最近鏡像：') }}{{ snapshot.storage_ha.last_sync_iso }}
+              </span>
+            </div>
+            <p>{{ $t('主 USB NVMe SSD 異常離線，Pi 4 Master 已自動切換至備援 microSD 卡接手運作，並已安全鎖定停止反向同步。請盡快檢查或更換主 SSD。') }}</p>
           </div>
           <div class="flex flex-wrap items-center gap-2 shrink-0">
             <button v-if="snapshot.storage_ha.can_failback_ssd" @click="handleFailbackSsd" :disabled="failbackBusy"
-              class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition disabled:opacity-50">
-              {{ failbackBusy ? $t('正在檢查並切回 SSD...') : $t('🚀 一鍵安全切回主 NVMe SSD') }}
+              class="px-3.5 py-1.5 rounded-md rm-btn-primary text-xs font-medium disabled:opacity-50">
+              {{ failbackBusy ? $t('正在檢查並切回 SSD...') : $t('一鍵切回主 NVMe SSD') }}
             </button>
             <button @click="selectNav('settings')"
-              class="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition">
-              {{ $t('檢視雙碟容災狀態 →') }}
+              class="px-3.5 py-1.5 rounded-md rm-btn-ghost text-xs font-medium inline-flex items-center gap-1">
+              <span>{{ $t('檢視雙碟容災狀態') }}</span>
+              <EditorialIcon name="arrow-right" :size="12" />
             </button>
           </div>
         </div>
 
         <!-- 零硬體 Demo 沙盒體驗模式提示橫幅 -->
         <div v-if="demoMode"
-          class="mb-4 rm-card px-5 py-3 border-sky-500/40 bg-sky-500/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div class="text-xs rm-text leading-relaxed">
-            <strong class="text-sky-400">{{ $t('🧪 DEMO 沙盒體驗模式：') }}</strong>
+          class="mb-5 rm-card px-5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div class="text-xs rm-text-secondary leading-relaxed">
+            <strong class="rm-text">{{ $t('DEMO 沙盒模式：') }}</strong>
             {{ $t('目前展示虛擬 6 節點即時遙測，所有關機、重啟與破壞性控制均安全模擬，不會異動真實硬體。') }}
           </div>
-          <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 shrink-0">RACKMASTER_DEMO_MODE=1</span>
+          <span class="rm-badge font-mono shrink-0">RACKMASTER_DEMO_MODE=1</span>
         </div>
 
         <!-- 首次法律與免責聲明確認橫幅（已同意後自動隱藏） -->
         <div v-if="legalStatus && legalStatus.accepted === false"
-          class="mb-6 rm-card px-5 py-3.5 border-amber-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          class="mb-6 rm-card px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div class="text-xs rm-text-secondary leading-relaxed">
             <strong class="rm-text">{{ $t('使用者聲明與風險告知：') }}</strong>
             {{ $t('本平台僅供自建機櫃管理、研究與模擬盤演練（不構成投資建議）；首次使用請檢閱並同意《免責聲明與 MIT 授權條款》。') }}
           </div>
           <div class="flex items-center gap-2 shrink-0">
-            <button @click="legalModalOpen = true" class="px-3 py-1.5 rounded-lg text-xs rm-btn-ghost transition">{{ $t('檢閱完整條款') }}</button>
-            <button @click="acceptLegalNotice" :disabled="legalAccepting" class="px-3.5 py-1.5 rounded-lg text-xs font-medium rm-btn-primary transition">
+            <button @click="legalModalOpen = true" class="px-3 py-1.5 rounded-md text-xs rm-btn-ghost">{{ $t('檢閱完整條款') }}</button>
+            <button @click="acceptLegalNotice" :disabled="legalAccepting" class="px-3.5 py-1.5 rounded-md text-xs font-medium rm-btn-primary">
               {{ legalAccepting ? $t('記錄中...') : $t('我已閱讀並同意') }}
             </button>
           </div>
@@ -386,6 +405,7 @@
           :enabled-tabs="enabledTabsList"
           :plugin-widgets="snapshot.plugin_widgets || []"
           :active-alerts-count="snapshot.active_alerts_count"
+          :last-refresh="lastRefreshLabel"
           @control="handleControl"
           @open-ssh="sshTarget = $event"
           @night-sleep="handleNightSleep"
@@ -499,20 +519,21 @@
         <div v-else-if="activeCustomPlugin" class="rm-card p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 class="text-base font-bold rm-text">{{ activeCustomPlugin.icon }} {{ activeCustomPlugin.label }}</h2>
+              <h2 class="text-base font-semibold rm-text">{{ activeCustomPlugin.label }}</h2>
               <p class="text-xs rm-text-muted mt-0.5">{{ activeCustomPlugin.description }}</p>
             </div>
             <a v-if="activeCustomPlugin.embed_url" :href="activeCustomPlugin.embed_url" target="_blank" rel="noopener"
-              class="px-3 py-1.5 rounded-lg rm-btn-primary text-xs font-semibold">
-              {{ $t('↗ 新分頁開啟') }}
+              class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md rm-btn-primary text-xs font-medium">
+              <span>{{ $t('新分頁開啟') }}</span>
+              <EditorialIcon name="arrow-up-right" :size="13" />
             </a>
           </div>
           <iframe v-if="activeCustomPlugin.embed_url && activeCustomPlugin.open_mode !== 'new_tab'"
             :src="activeCustomPlugin.embed_url"
-            class="w-full h-[72vh] rounded-xl border border-rack-border bg-black"
+            class="w-full h-[72vh] rounded-md border border-rack-border bg-black"
             referrerpolicy="no-referrer"
           ></iframe>
-          <div v-else class="rm-inset p-6 rounded-xl text-center text-xs rm-text-muted space-y-2">
+          <div v-else class="rm-inset p-6 rounded-md text-center text-xs rm-text-muted space-y-2">
             <p>{{ activeCustomPlugin.embed_url ? $t('此插件設定為獨立分頁開啟，請點擊右上角按鈕前往。') : $t('尚未設定此自訂插件的嵌入網址，請至「系統設定 → 插件市集與模組」點擊修改。') }}</p>
           </div>
         </div>
@@ -547,24 +568,24 @@
         </div>
       </div>
 
-      <!-- E0/M4: 手機 / iPad 底部 4 鍵動態單手快捷列（100% 依已啟用與常用釘選即時同步，不顯示已刪除插件） -->
-      <nav class="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-rack-panel/95 backdrop-blur-md border-t border-rack-border px-2 py-1.5 grid grid-cols-4 gap-1">
+      <!-- 手機 / iPad 底部 4 鍵動態單手快捷列（統一細線條圖示、無陰影） -->
+      <nav class="fixed bottom-0 inset-x-0 z-40 lg:hidden bg-rack-panel border-t border-rack-border px-2 py-1.5 grid grid-cols-4 gap-1">
         <button @click="selectNav('rack')"
-          class="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium transition"
-          :class="currentTab === 'rack' ? 'text-sky-400 bg-sky-500/15' : 'rm-text-secondary'">
-          <span class="text-base leading-none">🏠</span>
+          class="flex flex-col items-center justify-center py-1.5 rounded-md text-[10px] font-medium transition-colors duration-150"
+          :class="currentTab === 'rack' ? 'bg-[var(--rm-accent)] text-[var(--rm-accent-fg)]' : 'rm-text-secondary'">
+          <EditorialIcon name="rack" :size="16" />
           <span class="mt-0.5 truncate max-w-full px-1">{{ $t('總覽') }}</span>
         </button>
         <button v-for="mItem in mobileQuickItems" :key="'mob-' + mItem.id"
           @click="selectNav(mItem.id)"
-          class="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium transition min-w-0"
-          :class="currentTab === mItem.id ? 'text-sky-400 bg-sky-500/15' : 'rm-text-secondary'">
-          <span class="text-base leading-none">{{ mItem.icon }}</span>
+          class="flex flex-col items-center justify-center py-1.5 rounded-md text-[10px] font-medium transition-colors duration-150 min-w-0"
+          :class="currentTab === mItem.id ? 'bg-[var(--rm-accent)] text-[var(--rm-accent-fg)]' : 'rm-text-secondary'">
+          <EditorialIcon :name="mItem.iconName || mItem.id" :size="16" />
           <span class="mt-0.5 truncate max-w-full px-1">{{ mItem.shortLabel || mItem.label }}</span>
         </button>
         <button @click="mobileNavOpen = true"
-          class="flex flex-col items-center justify-center py-1 rounded-xl text-[10px] font-medium transition rm-text-secondary">
-          <span class="text-base leading-none">☰</span>
+          class="flex flex-col items-center justify-center py-1.5 rounded-md text-[10px] font-medium transition-colors duration-150 rm-text-secondary">
+          <EditorialIcon name="menu" :size="16" />
           <span class="mt-0.5">{{ $t('更多') }}</span>
         </button>
       </nav>
@@ -598,12 +619,12 @@
       @accept="acceptLegalNotice"
     />
 
-    <!-- 極簡右下角通知 Toast -->
+    <!-- 極簡右下角通知 Toast（白底細框、無厚重投影） -->
     <div v-if="toast.msg"
-      class="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-50 px-4 py-2.5 rounded-xl border shadow-xl text-xs font-medium transition backdrop-blur-md"
+      class="fixed bottom-20 lg:bottom-6 right-4 lg:right-6 z-50 px-4 py-2.5 rounded-md border text-xs font-medium transition-opacity duration-150 bg-rack-panel"
       :class="toast.type === 'error'
-        ? 'bg-rose-950/90 border-rose-500/50 text-rose-200'
-        : 'bg-rack-panel/95 border-rack-border rm-text'">
+        ? 'border-rose-600/50 border-l-2 border-l-rose-600 rm-text'
+        : 'border-[var(--rm-border-strong)] rm-text'">
       {{ toast.msg }}
     </div>
   </div>
@@ -617,6 +638,7 @@ import LanguageSwitcher from './components/LanguageSwitcher.vue'
 import LoginView from './components/LoginView.vue'
 import CommandPalette from './components/CommandPalette.vue'
 import LegalNoticeModal from './components/LegalNoticeModal.vue'
+import EditorialIcon from './components/EditorialIcon.vue'
 import RackOverviewView from './views/RackOverviewView.vue'
 
 // P0-2: 路由與重量級元件非同步按需載入 (Vite Code-Splitting + 懸停預載入)
@@ -824,8 +846,8 @@ watch(currentTab, (tab) => {
   if (tab === 'openclaw') mountedEmbeds.openclaw = true
 })
 
-// 主題切換：預設 Obsidian Minimal Dark，支援一鍵切換 Swiss Minimal Light
-const theme = ref(localStorage.getItem('rm_theme') === 'light' ? 'light' : 'dark')
+// 主題切換：預設極簡編輯白 (GEMINI.md: #F8F9FA / #FFFFFF / #111827)，支援一鍵切換單色深炭黑
+const theme = ref(localStorage.getItem('rm_theme_v2') === 'dark' ? 'dark' : 'light')
 function applyTheme(t) {
   theme.value = t
   document.documentElement.setAttribute('data-theme', t)
@@ -834,7 +856,10 @@ function applyTheme(t) {
   } else {
     document.documentElement.classList.remove('dark')
   }
-  try { localStorage.setItem('rm_theme', t) } catch {}
+  try {
+    localStorage.setItem('rm_theme_v2', t)
+    localStorage.setItem('rm_theme', t)
+  } catch {}
 }
 function toggleTheme() {
   applyTheme(theme.value === 'dark' ? 'light' : 'dark')
@@ -958,7 +983,7 @@ const navGroups = computed(() => {
 
   const nodeBadge = pendingCnt > 0
     ? `+${pendingCnt}`
-    : (permNodes.length ? `${permOnline}/${permNodes.length}${ephOnline ? '⚡' : ''}` : '')
+    : (permNodes.length ? `${permOnline}/${permNodes.length}${ephOnline ? '+' : ''}` : '')
 
   const rawGroups = [
     {
@@ -966,7 +991,7 @@ const navGroups = computed(() => {
       pluginGroup: 'home',
       label: t('總覽'),
       items: [
-        { id: 'rack', icon: '🏠', label: t('總覽與快捷啟動'), badge: nodeBadge, dot: pendingCnt > 0 ? 'bg-emerald-500 led-pulse' : '' }
+        { id: 'rack', iconName: 'rack', label: t('總覽與快捷啟動'), badge: nodeBadge, dot: pendingCnt > 0 ? 'bg-emerald-600' : '' }
       ]
     },
     {
@@ -974,15 +999,15 @@ const navGroups = computed(() => {
       pluginGroup: 'ai',
       label: t('AI 與學習'),
       items: [
-        { id: 'courses', icon: '🎓', label: t('課程講義秒查') },
-        { id: 'cs_grad', icon: '🎓', label: t('資工碩班書審雷達') },
-        { id: 'femme_soule', icon: '🍷', label: t('Femme Soule 陪聊機器人') },
-        { id: 'voice_notes', icon: '🎙️', label: t('語音轉文字 AI 筆記') },
-        { id: 'web_clipper', icon: '🔖', label: t('AI 網頁剪藏庫') },
-        { id: 'openwebui', icon: '💬', label: t('Open WebUI 對話') },
-        { id: 'openclaw', icon: '🤖', label: t('OpenClaw 代理') },
-        { id: 'ai', icon: '🔥', label: t('模型雷達與算力池'), dot: cqBusy ? 'bg-blue-500 led-pulse' : '' },
-        { id: 'devstudio', icon: '🛠️', label: t('AI 開發工廠') }
+        { id: 'courses', iconName: 'courses', label: t('課程講義秒查') },
+        { id: 'cs_grad', iconName: 'cs_grad', label: t('資工碩班書審雷達') },
+        { id: 'femme_soule', iconName: 'femme_soule', label: t('Femme Soule 陪聊機器人') },
+        { id: 'voice_notes', iconName: 'voice_notes', label: t('語音轉文字 AI 筆記') },
+        { id: 'web_clipper', iconName: 'web_clipper', label: t('AI 網頁剪藏庫') },
+        { id: 'openwebui', iconName: 'openwebui', label: t('Open WebUI 對話') },
+        { id: 'openclaw', iconName: 'openclaw', label: t('OpenClaw 代理') },
+        { id: 'ai', iconName: 'ai', label: t('模型雷達與算力池'), dot: cqBusy ? 'bg-blue-600' : '' },
+        { id: 'devstudio', iconName: 'devstudio', label: t('AI 開發工廠') }
       ]
     },
     {
@@ -990,8 +1015,8 @@ const navGroups = computed(() => {
       pluginGroup: 'infra',
       label: t('儲存與雲端'),
       items: [
-        { id: 'nas', icon: '💾', label: t('NAS 與時光機') },
-        { id: 'docker', icon: '🐳', label: t('容器與私有雲應用') }
+        { id: 'nas', iconName: 'nas', label: t('NAS 與時光機') },
+        { id: 'docker', iconName: 'docker', label: t('容器與私有雲應用') }
       ]
     },
     {
@@ -999,10 +1024,10 @@ const navGroups = computed(() => {
       pluginGroup: 'ops',
       label: t('網路與能源'),
       items: [
-        { id: 'netsec', icon: '🛡️', label: t('網安、AdGuard 與蜜罐') },
-        { id: 'net_diag', icon: '📡', label: t('網路診斷工具箱') },
-        { id: 'energy', icon: '⚡', label: t('電費月報與溫控'), badge: alertCnt > 0 ? String(alertCnt) : '', dot: alertCnt > 0 ? 'bg-amber-500' : '' },
-        { id: 'ha', icon: '🏡', label: t('智慧家庭 HA') }
+        { id: 'netsec', iconName: 'netsec', label: t('網安、AdGuard 與蜜罐') },
+        { id: 'net_diag', iconName: 'net_diag', label: t('網路診斷工具箱') },
+        { id: 'energy', iconName: 'energy', label: t('電費月報與溫控'), badge: alertCnt > 0 ? String(alertCnt) : '', dot: alertCnt > 0 ? 'bg-amber-500' : '' },
+        { id: 'ha', iconName: 'ha', label: t('智慧家庭 HA') }
       ]
     },
     {
@@ -1012,17 +1037,17 @@ const navGroups = computed(() => {
       items: [
         {
           id: 'quant',
-          icon: '📈',
+          iconName: 'quant',
           label: t('OKX 帳戶與量化'),
           badge: snapshot.value.quant_summary?.okx_total_eq_usd != null
             ? `$${Number(snapshot.value.quant_summary.okx_total_eq_usd).toFixed(0)}`
             : '',
-          dot: ksActive ? 'bg-rose-500 led-pulse' : 'bg-emerald-500'
+          dot: ksActive ? 'bg-rose-600' : 'bg-emerald-600'
         },
-        { id: 'subscriptions', icon: '📦', label: t('訂閱與保固管家') },
-        { id: 'ytm_music', icon: '🎵', label: t('YouTube Music 沉浸音樂') },
-        { id: 'news', icon: '📰', label: t('每日國際新聞') },
-        { id: 'github_trending', icon: '🐙', label: t('GitHub 熱門專案') }
+        { id: 'subscriptions', iconName: 'subscriptions', label: t('訂閱與保固管家') },
+        { id: 'ytm_music', iconName: 'ytm_music', label: t('YouTube Music 沉浸音樂') },
+        { id: 'news', iconName: 'news', label: t('每日國際新聞') },
+        { id: 'github_trending', iconName: 'github_trending', label: t('GitHub 熱門專案') }
       ]
     },
     {
@@ -1030,10 +1055,10 @@ const navGroups = computed(() => {
       pluginGroup: 'system',
       label: t('系統與研究'),
       items: [
-        { id: 'privacy_ai', icon: '🧪', label: t('隱私 AI 實驗室') },
-        { id: 'tft', icon: '🖥️', label: t('2.8 吋實體螢幕') },
-        { id: 'store', icon: '🧩', label: t('Rack Store 插件商店') },
-        { id: 'settings', icon: '⚙️', label: t('系統設定與 OTA') }
+        { id: 'privacy_ai', iconName: 'privacy_ai', label: t('隱私 AI 實驗室') },
+        { id: 'tft', iconName: 'tft', label: t('2.8 吋實體螢幕') },
+        { id: 'store', iconName: 'store', label: t('Rack Store 插件商店') },
+        { id: 'settings', iconName: 'settings', label: t('系統設定與 OTA') }
       ]
     }
   ]
@@ -1055,13 +1080,12 @@ const navGroups = computed(() => {
           if (!ov) return item
           return {
             ...item,
-            icon: ov.icon || item.icon,
             label: ov.name ? td(ov.name) : item.label,
           }
         })
       const customs = customList
         .filter(c => (c.group || 'extras') === grp.pluginGroup)
-        .map(c => ({ id: c.id, icon: c.icon || '🧩', label: c.label }))
+        .map(c => ({ id: c.id, iconName: 'grid', label: c.label }))
       return { ...grp, items: [...kept, ...customs] }
     })
     .filter(grp => grp.items.length > 0)
@@ -1125,11 +1149,11 @@ const activeNavMeta = computed(() => {
   for (const grp of navGroups.value) {
     for (const item of grp.items) {
       if (item.id === currentTab.value) {
-        return { group: grp.label, icon: item.icon, label: item.label }
+        return { group: grp.label, iconName: item.iconName || item.id, label: item.label }
       }
     }
   }
-  return { group: t('總覽'), icon: '🏠', label: t('總覽與快捷啟動') }
+  return { group: t('總覽'), iconName: 'rack', label: t('總覽與快捷啟動') }
 })
 
 function navigateToTab(target) {
