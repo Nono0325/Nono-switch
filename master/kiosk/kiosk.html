@@ -785,8 +785,11 @@
         });
       }
 
-      function renderYtmBody(headerTitle) {
+      function renderYtmBody(headerTitle, noticeMsg) {
         var html = "";
+        if (noticeMsg) {
+          html += '<div class="alert-box warn" style="line-height:1.6;">⚠️ ' + escHtml(noticeMsg) + '</div>';
+        }
         if (headerTitle) {
           html += '<div style="font-size:11px;color:#94a3b8;margin-bottom:6px;">' + escHtml(headerTitle) + '</div>';
         }
@@ -834,13 +837,13 @@
 
         apiRequest("GET", url, null, function (st, d) {
           if (st !== 200 || !d) {
-            $("ytmBody").innerHTML = '<div class="alert-box warn">⚠️ ' + escHtml((d && d.detail) ? d.detail : "讀取失敗，請重試") + '</div>';
+            $("ytmBody").innerHTML = '<div class="alert-box warn" style="line-height:1.6;">⚠️ ' + escHtml((d && d.detail) ? d.detail : "讀取失敗，請重試") + '</div>';
             return;
           }
           ytmTracks = d.tracks || [];
           ytmPlaylists = d.playlists || [];
           var hdr = (ytmMode === "home" && d.account_name) ? ("已同步：" + d.account_name + " 的首頁個人推薦") : (d.title || "");
-          renderYtmBody(hdr);
+          renderYtmBody(hdr, d.notice || "");
         });
       };
 

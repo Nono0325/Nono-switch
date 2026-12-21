@@ -35,6 +35,7 @@ ALLOWED_YT_HOSTS = {
 }
 FAVS_META_KEY = "rack_kiosk_music_favs_v1"
 YTM_AUTH_META_KEY = "rack_kiosk_ytm_auth_v1"
+YTM_CACHE_META_KEY = "rack_kiosk_ytm_cache_v1"
 MAX_CACHE_FILES = 60
 PLAYLIST_ID_RE = re.compile(r"^[A-Za-z0-9_-]{2,80}$")
 
@@ -551,6 +552,7 @@ class KioskMusicService:
         if not enc:
             raise ValueError("尚未綁定 Google YouTube Music 帳號")
         auth_dict = json.loads(self.db.security.decrypt_secret(enc))
+        auth_dict.pop("content-encoding", None)
         return YTMusic(auth=auth_dict, language="zh_TW")
 
     def save_ytm_auth(self, raw_input: str) -> Dict[str, Any]:
@@ -564,6 +566,8 @@ class KioskMusicService:
         headers_raw = parse_ytm_browser_input(raw_input)
         auth_json_str = ytmusicapi.setup(headers_raw=headers_raw)
         auth_dict = json.loads(auth_json_str)
+        auth_dict.pop("content-encoding", None)
+        auth_json_str = json.dumps(auth_dict, ensure_ascii=False)
 
         ytm = YTMusic(auth=auth_dict, language="zh_TW")
         account_name = ""
@@ -589,6 +593,15 @@ class KioskMusicService:
         self.db.set_meta(YTM_AUTH_META_KEY, json.dumps(rec, ensure_ascii=False))
         self._ytm_home_cache = None
         self._ytm_home_ts = 0.0
+        # 綁定成功當下立刻預熱 SQLite 持久快取（我喜歡的音樂 & 個人歌單）
+        try:
+            self.get_ytm_liked(limit=50)
+        except Exception:
+            pass
+        try:
+            self.get_ytm_library_playlists(limit=25)
+        except Exception:
+            pass
         return {"status": "linked", **self.get_ytm_status()}
 
     def clear_ytm_auth(self) -> Dict[str, Any]:
@@ -679,38 +692,130 @@ class KioskMusicService:
         self._ytm_home_ts = now
         return dict(res)
 
+    def _load_ytm_cache(self) -> Dict[str, Any]:
+        raw = self.db.get_meta(YTM_CACHE_META_KEY)
+        if not raw:
+            return {}
+        try:
+            obj = json.loads(raw)
+            return obj if isinstance(obj, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_ytm_cache(self, patch: Dict[str, Any]) -> None:
+        try:
+            cur = self._load_ytm_cache()
+            cur.update(patch)
+            cur["updated_at"] = int(time.time())
+            self.db.set_meta(YTM_CACHE_META_KEY, json.dumps(cur, ensure_ascii=False))
+        except Exception:
+            pass
+
+    @staticmethod
+    def _is_ytm_auth_expired_error(err: Exception) -> bool:
+        s = str(err or "")
+        return any(
+            kw in s
+            for kw in (
+                "signInEndpoint",
+                "登入即可",
+                "Sign in",
+                "twoColumnBrowseResultsRenderer",
+                "multiPageMenuRenderer",
+                "HTTP 401",
+                "HTTP 403",
+            )
+        )
+
+    def _enrich_cached_flag(self, tracks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        out = []
+        for t in tracks:
+            if not isinstance(t, dict) or not t.get("id"):
+                continue
+            out.append({**t, "cached": os.path.exists(self._cache_path(t["id"]))})
+        return out
+
     def get_ytm_liked(self, limit: int = 40) -> Dict[str, Any]:
-        ytm = self._build_ytm_client()
-        pl = ytm.get_playlist("LM", limit=max(10, min(80, int(limit or 40)))) or {}
-        tracks = []
-        seen = set()
-        for it in (pl.get("tracks") or []):
-            tr = self._normalize_ytm_track(it)
-            if tr and tr["id"] not in seen:
-                seen.add(tr["id"])
-                tracks.append(tr)
-        return {
-            "title": str(pl.get("title") or "我喜歡的音樂"),
-            "tracks": tracks,
-        }
+        lim = max(10, min(80, int(limit or 40)))
+        try:
+            ytm = self._build_ytm_client()
+            try:
+                pl = ytm.get_liked_songs(limit=lim) or {}
+            except Exception:
+                pl = ytm.get_playlist("LM", limit=lim) or {}
+            tracks = []
+            seen = set()
+            for it in (pl.get("tracks") or []):
+                tr = self._normalize_ytm_track(it)
+                if tr and tr["id"] not in seen:
+                    seen.add(tr["id"])
+                    tracks.append(tr)
+            if tracks:
+                self._save_ytm_cache({"liked_tracks": tracks, "liked_title": str(pl.get("title") or "我喜歡的音樂")})
+            return {
+                "title": str(pl.get("title") or "我喜歡的音樂"),
+                "tracks": tracks,
+            }
+        except Exception as e:
+            if self._is_ytm_auth_expired_error(e):
+                cached = self._load_ytm_cache()
+                cached_tracks = self._enrich_cached_flag(cached.get("liked_tracks") or [])
+                notice = "Google 登入憑證已過期（瀏覽器自動輪替了 Cookie）。請用「無痕視窗」登入 music.youtube.com 複製一次 cURL 重新綁定，複製完直接關閉無痕視窗（勿按登出）即可維持 1–2 年。"
+                if cached_tracks:
+                    return {
+                        "title": str(cached.get("liked_title") or "我喜歡的音樂"),
+                        "tracks": cached_tracks,
+                        "stale": True,
+                        "auth_expired": True,
+                        "notice": notice,
+                    }
+                raise RuntimeError(notice)
+            raise
 
     def get_ytm_library_playlists(self, limit: int = 25) -> Dict[str, Any]:
-        ytm = self._build_ytm_client()
-        pls = ytm.get_library_playlists(limit=max(5, min(50, int(limit or 25)))) or []
-        out = []
-        for p in pls:
-            if not isinstance(p, dict):
-                continue
-            pid = str(p.get("playlistId") or "").strip()
-            if not pid or not PLAYLIST_ID_RE.match(pid):
-                continue
-            out.append({
-                "playlist_id": pid,
-                "title": str(p.get("title") or pid)[:64],
-                "sub": str(p.get("count") or p.get("description") or "播放清單")[:48],
-                "thumb": _pick_thumb(p),
-            })
-        return {"playlists": out}
+        lim = max(5, min(50, int(limit or 25)))
+        try:
+            ytm = self._build_ytm_client()
+            pls = ytm.get_library_playlists(limit=lim) or []
+            out = []
+            for p in pls:
+                if not isinstance(p, dict):
+                    continue
+                pid = str(p.get("playlistId") or "").strip()
+                if not pid or not PLAYLIST_ID_RE.match(pid):
+                    continue
+                out.append({
+                    "playlist_id": pid,
+                    "title": str(p.get("title") or pid)[:64],
+                    "sub": str(p.get("count") or p.get("description") or "播放清單")[:48],
+                    "thumb": _pick_thumb(p),
+                })
+            if out:
+                self._save_ytm_cache({"library_playlists": out})
+                return {"playlists": out}
+            # 若回傳空清單且帳號驗不過，改回退 SQLite 歷史快取並提示重新綁定
+            try:
+                ytm.get_account_info()
+            except Exception:
+                cached = self._load_ytm_cache()
+                cached_pls = cached.get("library_playlists") or []
+                notice = "Google 登入憑證已過期，請用「無痕視窗」登入 music.youtube.com 重新複製 cURL 綁定（複製後直接關閉視窗勿登出，可長期有效）。"
+                return {
+                    "playlists": cached_pls,
+                    "stale": bool(cached_pls),
+                    "auth_expired": True,
+                    "notice": notice,
+                }
+            return {"playlists": out}
+        except Exception as e:
+            if self._is_ytm_auth_expired_error(e):
+                cached = self._load_ytm_cache()
+                cached_pls = cached.get("library_playlists") or []
+                notice = "Google 登入憑證已過期，請用「無痕視窗」登入 music.youtube.com 重新複製 cURL 綁定（複製後直接關閉視窗勿登出）。"
+                if cached_pls:
+                    return {"playlists": cached_pls, "stale": True, "auth_expired": True, "notice": notice}
+                raise RuntimeError(notice)
+            raise
 
     def get_ytm_playlist_tracks(self, playlist_id: str, limit: int = 40) -> Dict[str, Any]:
         pid = (playlist_id or "").strip()
