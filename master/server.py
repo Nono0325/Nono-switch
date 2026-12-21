@@ -3,6 +3,7 @@
 # ==============================================================================
 
 import os
+import html as _html
 import time
 import subprocess
 import platform
@@ -14,7 +15,7 @@ from typing import Optional
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Query, Request, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import PlainTextResponse, JSONResponse
+from fastapi.responses import PlainTextResponse, JSONResponse, HTMLResponse
 from starlette.middleware.gzip import GZipMiddleware
 import uvicorn
 
@@ -1358,6 +1359,109 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             )
             return {"status": "success", "message": "已觸發主控端平滑更新！您的加密資料庫 master/data/rackmaster.db 將完整保留。"}
         return {"status": "success", "message": f"目前版本 v{listener.ota.get_local_version()} 已處於最新開發狀態"}
+
+    # --- 公開靜態政策頁 (/privacy, /terms — 免登入，供 Google OAuth 同意畫面連結使用) ---
+    def _render_editorial_legal_page(title: str, subtitle: str, body_html: str) -> HTMLResponse:
+        rack_title = _html.escape(str(listener.db.get_meta("rack_name") or "Rack Master"))
+        ver = _html.escape(str(listener.ota.get_local_version()))
+        doc = f"""<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{_html.escape(title)} · {rack_title}</title>
+  <style>
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0; padding: 48px 20px; background: #F8F9FA; color: #111827;
+      font-family: -apple-system, BlinkMacSystemFont, "Noto Sans TC", "Segoe UI", sans-serif;
+      line-height: 1.75; -webkit-font-smoothing: antialiased;
+    }}
+    .wrap {{
+      max-width: 720px; margin: 0 auto; background: #FFFFFF;
+      border: 1px solid #E5E7EB; border-radius: 8px; padding: 40px 36px;
+    }}
+    .eyebrow {{
+      font-size: 11px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #6B7280; letter-spacing: 0.12em; text-transform: uppercase;
+    }}
+    h1 {{ font-size: 24px; font-weight: 600; margin: 8px 0 6px 0; letter-spacing: -0.02em; }}
+    .sub {{ font-size: 13px; color: #4B5563; margin: 0 0 28px 0; padding-bottom: 20px; border-bottom: 1px solid #E5E7EB; }}
+    h2 {{ font-size: 15px; font-weight: 600; margin: 26px 0 8px 0; color: #111827; }}
+    p, li {{ font-size: 14px; color: #374151; margin: 0 0 10px 0; }}
+    ul {{ padding-left: 20px; margin: 0 0 12px 0; }}
+    a {{ color: #111827; text-underline-offset: 3px; }}
+    .foot {{
+      margin-top: 32px; padding-top: 18px; border-top: 1px solid #E5E7EB;
+      display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+      font-size: 12px; color: #6B7280;
+    }}
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="eyebrow">{rack_title} · v{ver}</div>
+    <h1>{_html.escape(title)}</h1>
+    <p class="sub">{_html.escape(subtitle)}</p>
+    {body_html}
+    <footer class="foot">
+      <span>{rack_title} (Self-Hosted Private Instance)</span>
+      <span><a href="/">返回首頁</a> · <a href="/privacy">隱私權政策</a> · <a href="/terms">服務條款</a></span>
+    </footer>
+  </main>
+</body>
+</html>"""
+        return HTMLResponse(content=doc, headers={"Cache-Control": "public, max-age=300"})
+
+    @app.get("/privacy", response_class=HTMLResponse)
+    @app.get("/privacy/", response_class=HTMLResponse)
+    def public_privacy_policy():
+        body = """
+        <h2>1. 適用範圍與部署模式</h2>
+        <p>本系統為私人自建部署之機櫃與家庭伺服器管理介面（Self-Hosted），所有運算、資料庫與設定皆保存於系統擁有者自有硬體中，不對不特定公眾提供雲端代管服務。</p>
+        <h2>2. Google API 與 YouTube 資料使用說明</h2>
+        <ul>
+          <li>本系統僅在系統擁有者主動完成 Google OAuth 2.0 授權後，透過 YouTube Data API 讀取該帳號之個人化音樂推薦、按讚曲目與播放清單，以便於區域網路內自有裝置播放與同步顯示。</li>
+          <li>本系統嚴格遵守 <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener">Google API Services User Data Policy</a>（含 Limited Use 規範），不將任何 Google 使用者資料用於廣告投放、第三方分析、資料轉售或模型訓練。</li>
+        </ul>
+        <h2>3. 資料儲存、加密與存取控制</h2>
+        <p>所有 OAuth 權杖（Access Token / Refresh Token）與系統憑證皆以 AES-GCM 加密儲存於本機 SQLite Vault 資料庫中，並受 JWT 與最小權限角色控管（RBAC）保護，絕不以明文傳輸或分享予第三方。</p>
+        <h2>4. 資料刪除與權限撤銷</h2>
+        <p>您可隨時透過下列任一方式立即撤銷授權並刪除本機保存之憑證：</p>
+        <ul>
+          <li>在系統內「YouTube Music 沉浸音樂 → Google 帳號」點擊「解除綁定」，立即清除本機加密憑證。</li>
+          <li>前往 <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">Google 帳戶安全性與第三方存取權</a> 移除本應用程式授權。</li>
+        </ul>
+        <h2>Privacy Policy Summary (English)</h2>
+        <p>This is a private self-hosted homelab dashboard operated solely by its owner. Google OAuth credentials are encrypted locally using AES-GCM to read the owner's personal YouTube Music library and playlists on local devices. No user data is sold, shared with third parties, or used for advertising. Access may be revoked at any time inside the dashboard or via Google Account Permissions.</p>
+        """
+        return _render_editorial_legal_page(
+            "隱私權政策 (Privacy Policy)",
+            "說明本自建系統如何保護本機資料與 Google OAuth 2.0 授權權杖。",
+            body,
+        )
+
+    @app.get("/terms", response_class=HTMLResponse)
+    @app.get("/terms/", response_class=HTMLResponse)
+    def public_terms_of_service():
+        body = """
+        <h2>1. 服務性質</h2>
+        <p>本系統為開源（MIT License）且由使用者自行架設於自有設備之機櫃與家庭伺服器管理工具，僅限系統擁有者與其授權之個人裝置存取使用。</p>
+        <h2>2. 第三方平台規範</h2>
+        <p>使用本系統連結 Google / YouTube 服務時，使用者應同時遵守 <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener">YouTube 服務條款</a> 與 Google 相關使用規範，不得將本系統用於未經授權之自動化抓取或商業再散播。</p>
+        <h2>3. 系統運作與免責聲明</h2>
+        <ul>
+          <li>本系統所有硬體監控、電源排程與量化工具均依現狀（AS IS）提供，僅供個人設備管理與研究用途，不構成任何形式之財務或投資建議。</li>
+          <li>系統擁有者應自行妥善保管管理員密碼、API 金鑰與備援硬體，並對自有網路與操作行為負責。</li>
+        </ul>
+        <h2>Terms of Service Summary (English)</h2>
+        <p>This self-hosted dashboard is provided under the MIT License on an "AS IS" basis for private, authorized hardware management only. Integrations with Google/YouTube services are subject to YouTube's Terms of Service. Nothing in this software constitutes financial or investment advice.</p>
+        """
+        return _render_editorial_legal_page(
+            "服務條款 (Terms of Service)",
+            "本自建系統之授權範圍、第三方平台遵守義務與免責說明。",
+            body,
+        )
 
     # --- 靜態網頁託管 (100% 離線內嵌資源之 Vite + Vue 3 儀表板) ---
     static_dir = os.path.join(os.path.dirname(__file__), "static")
