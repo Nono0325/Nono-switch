@@ -164,9 +164,9 @@ def _check_rbac_permission(role: str, method: str, path: str) -> Optional[str]:
     if r == "admin":
         return None
 
-    # 系統使用者管理僅限 admin (含 GET)
-    if path.startswith("/api/system/users"):
-        return "帳號與 RBAC 權限管理僅限管理員 (admin) 存取"
+    # 系統使用者管理與外網反向通道憑證僅限 admin (含 GET)
+    if path.startswith("/api/system/users") or path.startswith("/api/tunnel/nodes"):
+        return "此功能僅限管理員 (admin) 存取"
 
     if r == "viewer":
         if m in ("GET", "HEAD", "OPTIONS"):
@@ -1359,6 +1359,74 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             )
             return {"status": "success", "message": "已觸發主控端平滑更新！您的加密資料庫 master/data/rackmaster.db 將完整保留。"}
         return {"status": "success", "message": f"目前版本 v{listener.ota.get_local_version()} 已處於最新開發狀態"}
+
+    @app.get("/api/tunnel/nodes")
+    def list_remote_tunnel_nodes():
+        return {"nodes": listener.remote_tunnel.list_nodes()}
+
+    @app.post("/api/tunnel/nodes")
+    async def create_remote_tunnel_node(request: Request, payload: dict = None):
+        try:
+            origin = (request.headers.get("origin") or "").strip()
+            if not origin:
+                scheme = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+                host = request.headers.get("host") or ""
+                if host:
+                    origin = f"{scheme}://{host}"
+            node = listener.remote_tunnel.create_node(payload or {}, default_public_url=origin)
+            return {"status": "ok", "node": node}
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.post("/api/tunnel/nodes/{node_id}/rotate")
+    def rotate_remote_tunnel_token(node_id: str):
+        try:
+            node = listener.remote_tunnel.rotate_token(node_id)
+            return {"status": "ok", "node": node}
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+
+    @app.delete("/api/tunnel/nodes/{node_id}")
+    async def delete_remote_tunnel_node(node_id: str):
+        ok = await listener.remote_tunnel.delete_node(node_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="找不到指定的遠端通道節點")
+        return {"status": "ok", "deleted": node_id}
+
+    @app.get("/api/tunnel/nodes/{node_id}/package.zip")
+    def download_remote_tunnel_package(node_id: str, request: Request):
+        try:
+            scheme = request.headers.get("x-forwarded-proto") or request.url.scheme or "https"
+            host = request.headers.get("host") or ""
+            fallback_url = f"{scheme}://{host}" if host else ""
+            raw_zip, filename = listener.remote_tunnel.build_client_package_zip(node_id, fallback_public_url=fallback_url)
+            return Response(
+                content=raw_zip,
+                media_type="application/zip",
+                headers={
+                    "Content-Disposition": f'attachment; filename="{filename}"',
+                    "Cache-Control": "no-store",
+                },
+            )
+        except KeyError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.websocket("/api/tunnel/ws")
+    async def remote_tunnel_websocket(websocket: WebSocket):
+        client_ip = ""
+        try:
+            client_ip = (
+                websocket.headers.get("cf-connecting-ip")
+                or websocket.headers.get("x-forwarded-for", "").split(",")[0].strip()
+                or (websocket.client.host if websocket.client else "")
+            )
+        except Exception:
+            pass
+        await listener.remote_tunnel.handle_tunnel_ws(websocket, client_ip=client_ip)
 
     # --- 公開靜態政策頁 (/privacy, /terms — 免登入，供 Google OAuth 同意畫面連結使用) ---
     def _render_editorial_legal_page(title: str, subtitle: str, body_html: str) -> HTMLResponse:

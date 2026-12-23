@@ -9,12 +9,16 @@
 
 import os
 import sys
+import ssl
 import json
 import time
 import hmac
 import stat
 import glob
+import base64
+import struct
 import hashlib
+import secrets
 import socket
 import shutil
 import platform
@@ -1034,13 +1038,287 @@ class UniversalHTTPHandler(http.server.BaseHTTPRequestHandler):
         pass
 
 
+class _StdlibWSClient:
+    """零外部依賴 RFC 6455 WebSocket (ws/wss) 客戶端，專供校園/企業 NAT 穿透使用"""
+
+    def __init__(self, url: str, headers: dict = None, timeout: float = 15.0):
+        u = urllib.parse.urlparse(url)
+        self.scheme = u.scheme.lower()
+        self.host = u.hostname or ""
+        self.port = u.port or (443 if self.scheme == "wss" else 80)
+        self.path = (u.path or "/") + (f"?{u.query}" if u.query else "")
+        self.headers = dict(headers or {})
+        self.timeout = timeout
+        self.sock = None
+        self._buf = bytearray()
+        self._send_lock = threading.Lock()
+
+    def connect(self):
+        raw = socket.create_connection((self.host, self.port), timeout=self.timeout)
+        if self.scheme == "wss":
+            ctx = ssl.create_default_context()
+            raw = ctx.wrap_socket(raw, server_hostname=self.host)
+        raw.settimeout(45.0)
+        key = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
+        host_hdr = self.host if self.port in (80, 443) else f"{self.host}:{self.port}"
+        lines = [
+            f"GET {self.path} HTTP/1.1",
+            f"Host: {host_hdr}",
+            "Upgrade: websocket",
+            "Connection: Upgrade",
+            f"Sec-WebSocket-Key: {key}",
+            "Sec-WebSocket-Version: 13",
+            "User-Agent: Mozilla/5.0 RackMasterAgent/5.4",
+        ]
+        for k, v in self.headers.items():
+            if v:
+                lines.append(f"{k}: {v}")
+        req = ("\r\n".join(lines) + "\r\n\r\n").encode("utf-8")
+        raw.sendall(req)
+
+        resp = bytearray()
+        while b"\r\n\r\n" not in resp:
+            chunk = raw.recv(4096)
+            if not chunk:
+                raise ConnectionError("WebSocket handshake closed unexpectedly")
+            resp.extend(chunk)
+            if len(resp) > 65536:
+                raise ConnectionError("WebSocket handshake header too large")
+        sep = resp.index(b"\r\n\r\n")
+        head_txt = resp[:sep].decode("utf-8", errors="replace")
+        self._buf.extend(resp[sep + 4:])
+        status_line = head_txt.splitlines()[0] if head_txt else ""
+        if " 101 " not in status_line:
+            raise ConnectionError(f"WebSocket upgrade rejected: {status_line}")
+        self.sock = raw
+
+    def _recv_exact(self, n: int) -> bytes:
+        while len(self._buf) < n:
+            chunk = self.sock.recv(max(4096, n - len(self._buf)))
+            if not chunk:
+                raise ConnectionError("WebSocket EOF")
+            self._buf.extend(chunk)
+        out = bytes(self._buf[:n])
+        del self._buf[:n]
+        return out
+
+    def _send_frame(self, opcode: int, payload: bytes):
+        mask = secrets.token_bytes(4)
+        plen = len(payload)
+        hdr = bytearray([0x80 | (opcode & 0x0F)])
+        if plen < 126:
+            hdr.append(0x80 | plen)
+        elif plen < 65536:
+            hdr.append(0x80 | 126)
+            hdr.extend(struct.pack("!H", plen))
+        else:
+            hdr.append(0x80 | 127)
+            hdr.extend(struct.pack("!Q", plen))
+        hdr.extend(mask)
+        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+        with self._send_lock:
+            self.sock.sendall(bytes(hdr) + masked)
+
+    def send_text(self, text: str):
+        self._send_frame(0x1, text.encode("utf-8"))
+
+    def recv_text(self) -> str:
+        fragments = []
+        while True:
+            b1, b2 = self._recv_exact(2)
+            fin = bool(b1 & 0x80)
+            opcode = b1 & 0x0F
+            masked = bool(b2 & 0x80)
+            plen = b2 & 0x7F
+            if plen == 126:
+                plen = struct.unpack("!H", self._recv_exact(2))[0]
+            elif plen == 127:
+                plen = struct.unpack("!Q", self._recv_exact(8))[0]
+            mask = self._recv_exact(4) if masked else None
+            payload = self._recv_exact(plen) if plen else b""
+            if mask:
+                payload = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+            if opcode == 0x8:
+                raise ConnectionError("WebSocket closed by server")
+            elif opcode == 0x9:
+                self._send_frame(0xA, payload)
+                continue
+            elif opcode == 0xA:
+                continue
+            elif opcode in (0x1, 0x2, 0x0):
+                fragments.append(payload)
+                if fin:
+                    return b"".join(fragments).decode("utf-8", errors="replace")
+
+    def close(self):
+        if self.sock:
+            try:
+                self._send_frame(0x8, b"")
+            except Exception:
+                pass
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+            self.sock = None
+
+
+def _run_reverse_tunnel_loop(cfg: dict):
+    """背景常駐 WSS 反向加密通道：將主控端請求多工轉發至本機 Agent / Ollama / 自訂服務"""
+    ws_url = str(cfg.get("master_ws_url") or "").strip()
+    node_id = str(cfg.get("node_id") or "").strip()
+    token = str(cfg.get("tunnel_token") or "").strip()
+    allowed_ports = set(int(p) for p in (cfg.get("allowed_forward_ports") or [PORT, OLLAMA_PORT]))
+    allowed_ports.add(int(PORT))
+    allowed_ports.add(int(_COMPUTE_PREFS.get("ollama_port") or OLLAMA_PORT))
+    extra_hdrs = {}
+    if cfg.get("cf_access_client_id") and cfg.get("cf_access_client_secret"):
+        extra_hdrs["CF-Access-Client-Id"] = str(cfg["cf_access_client_id"])
+        extra_hdrs["CF-Access-Client-Secret"] = str(cfg["cf_access_client_secret"])
+
+    backoff = 2.0
+    while True:
+        ws = None
+        streams = {}
+        streams_lock = threading.Lock()
+
+        def _close_sid(sid_val: int):
+            with streams_lock:
+                s = streams.pop(sid_val, None)
+            if s is not None:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+
+        try:
+            print(f"[Tunnel] 連線至 {ws_url} (node={node_id})...", flush=True)
+            ws = _StdlibWSClient(ws_url, headers=extra_hdrs)
+            ws.connect()
+            ws.send_text(json.dumps({
+                "t": "auth",
+                "node_id": node_id,
+                "token": token,
+                "hostname": HOSTNAME,
+                "services": sorted(allowed_ports),
+            }, separators=(",", ":")))
+            raw_ack = ws.recv_text()
+            ack = json.loads(raw_ack)
+            if ack.get("t") != "auth_ok":
+                raise RuntimeError(f"認證失敗: {ack.get('detail', raw_ack)}")
+            backoff = 2.0
+            print(f"[Tunnel] 加密通道已建立！主控代理埠: Agent={ack.get('agent_proxy_port')}, Ollama={ack.get('ollama_proxy_port')}", flush=True)
+
+            while True:
+                raw_msg = ws.recv_text()
+                try:
+                    msg = json.loads(raw_msg)
+                except Exception:
+                    continue
+                t = msg.get("t")
+                if t == "ping":
+                    ws.send_text('{"t":"pong"}')
+                elif t == "open":
+                    sid = int(msg.get("sid") or 0)
+                    rport = int(msg.get("port") or 0)
+                    if rport not in allowed_ports:
+                        ws.send_text(json.dumps({"t": "close", "sid": sid, "err": "port_not_allowed"}))
+                        continue
+                    try:
+                        lsock = socket.create_connection(("127.0.0.1", rport), timeout=5.0)
+                        lsock.settimeout(None)
+                        with streams_lock:
+                            streams[sid] = lsock
+                        ws.send_text(json.dumps({"t": "opened", "sid": sid}))
+
+                        def _pump_local(s_id=sid, s_sock=lsock, w_cli=ws):
+                            try:
+                                while True:
+                                    data = s_sock.recv(32768)
+                                    if not data:
+                                        break
+                                    w_cli.send_text(json.dumps({
+                                        "t": "data",
+                                        "sid": s_id,
+                                        "b": base64.b64encode(data).decode("ascii"),
+                                    }, separators=(",", ":")))
+                            except Exception:
+                                pass
+                            finally:
+                                _close_sid(s_id)
+                                try:
+                                    w_cli.send_text(json.dumps({"t": "close", "sid": s_id}))
+                                except Exception:
+                                    pass
+
+                        threading.Thread(target=_pump_local, daemon=True).start()
+                    except Exception:
+                        ws.send_text(json.dumps({"t": "close", "sid": sid}))
+                elif t == "data":
+                    sid = int(msg.get("sid") or 0)
+                    b64 = msg.get("b") or ""
+                    with streams_lock:
+                        lsock = streams.get(sid)
+                    if lsock is not None and b64:
+                        try:
+                            lsock.sendall(base64.b64decode(b64))
+                        except Exception:
+                            _close_sid(sid)
+                elif t == "close":
+                    _close_sid(int(msg.get("sid") or 0))
+        except Exception as e:
+            print(f"[Tunnel] 連線中斷 ({e})，{int(backoff)} 秒後自動重連...", flush=True)
+        finally:
+            with streams_lock:
+                all_s = list(streams.values())
+                streams.clear()
+            for s in all_s:
+                try:
+                    s.close()
+                except Exception:
+                    pass
+            if ws is not None:
+                ws.close()
+        time.sleep(backoff)
+        backoff = min(15.0, backoff * 1.5)
+
+
+def _load_tunnel_config_from_cli() -> dict:
+    cfg_path = ""
+    for i, a in enumerate(sys.argv[1:], start=1):
+        if a == "--tunnel-config" and i + 1 < len(sys.argv):
+            cfg_path = sys.argv[i + 1]
+            break
+    if not cfg_path:
+        default_cand = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tunnel_config.json")
+        if os.path.isfile(default_cand):
+            cfg_path = default_cand
+    if not cfg_path or not os.path.isfile(cfg_path):
+        return {}
+    try:
+        with open(cfg_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 if __name__ == "__main__":
     # Windows pythonw.exe 無主控台時 sys.stdout / sys.stderr 為 None，重定向避免 uvicorn isatty() 例外
     if sys.stdout is None:
         sys.stdout = open(os.devnull, "w", encoding="utf-8")
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
-    # 若使用者設定「開機自動併入運算節點」，開機啟動 Agent 時自動拉起本機 Ollama 供區網使用
+    _tunnel_cfg = _load_tunnel_config_from_cli()
+    if _tunnel_cfg.get("master_ws_url") and _tunnel_cfg.get("tunnel_token"):
+        if _tunnel_cfg.get("node_id"):
+            DEVICE_ID = str(_tunnel_cfg["node_id"])
+        _PAIRED_AGENT_TOKEN = str(_tunnel_cfg["tunnel_token"])
+        if _tunnel_cfg.get("auto_join_compute", True):
+            _COMPUTE_PREFS["compute_pool_enabled"] = True
+            _COMPUTE_PREFS["auto_join_on_boot"] = True
+        threading.Thread(target=_run_reverse_tunnel_loop, args=(_tunnel_cfg,), daemon=True).start()
+    # 若使用者設定「開機自動併入運算節點」，開機啟動 Agent 時自動拉起本機 Ollama 供區網/通道使用
     if _COMPUTE_PREFS.get("compute_pool_enabled") and _COMPUTE_PREFS.get("auto_join_on_boot", True):
         threading.Thread(target=ensure_ollama_running, daemon=True).start()
     if HAS_FASTAPI:

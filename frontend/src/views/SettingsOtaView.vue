@@ -53,6 +53,8 @@
 
     <!-- 分頁 3：節點、授權與 OTA -->
     <template v-if="sysTab === 'nodes'">
+    <RemoteTunnelCard @toast="(m, tp) => $emit('toast', m, tp)" />
+
     <div class="rm-card border-amber-500/30 p-5 space-y-4">
       <div class="flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
@@ -306,6 +308,7 @@ import V5OperationsSuiteCard from '../components/V5OperationsSuiteCard.vue'
 import PluginManagerCard from '../components/PluginManagerCard.vue'
 import SecurityHardeningCard from '../components/SecurityHardeningCard.vue'
 import V12OpsHardeningCard from '../components/V12OpsHardeningCard.vue'
+import RemoteTunnelCard from '../components/RemoteTunnelCard.vue'
 
 const { t, locale, locales, setLocale } = useI18n()
 const sysTab = ref('ops')

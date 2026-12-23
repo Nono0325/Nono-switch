@@ -97,7 +97,10 @@ class ElasticComputePoolService:
             online = bool(ln.get("online", False))
             cp = ln.get("compute_pool") or {}
             gpu = cp.get("gpu") or ln.get("gpu")
-            ollama_port = int(cp.get("ollama_port") or d.get("ollama_port") or 11434)
+            if str(d.get("ip") or "") == "127.0.0.1" and d.get("ollama_port"):
+                ollama_port = int(d["ollama_port"])
+            else:
+                ollama_port = int(cp.get("ollama_port") or d.get("ollama_port") or 11434)
             ollama_url = f"http://{d['ip']}:{ollama_port}"
             pool_active = bool(online and cp.get("compute_pool_active"))
 

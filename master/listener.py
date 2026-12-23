@@ -43,6 +43,7 @@ from services.v12_ops_service import V12OpsService
 from services.femme_bot_service import FemmeBotService
 from services.iphone_kiosk_service import IPhoneKioskService
 from services.kiosk_music_service import KioskMusicService
+from services.remote_tunnel_service import RemoteTunnelService
 from services.compute_queue import XavierComputeQueue
 from services.workload_tracker import ClusterWorkloadTracker
 from services.telemetry_history import TelemetryHistoryService
@@ -136,6 +137,7 @@ class RackListener:
         self.lan_scanner = LanScannerService(self.db, alert_service=self.alerts)
         self.ups = UpsService(self.db, alert_service=self.alerts)
         self.nas_files = NasFileService(self.db)
+        self.remote_tunnel = RemoteTunnelService(self.db, self.registry, repo_root=REPO_ROOT)
         self.compute_pool = ElasticComputePoolService(self.db, self)
         self.consent = ConsentLedger(self.db, audit_service=self.audit_2fa)
         self.cap_registry = CapabilityRegistry()
@@ -553,6 +555,10 @@ class RackListener:
 
     async def stop(self):
         self._running = False
+        try:
+            await self.remote_tunnel.stop_all()
+        except Exception:
+            pass
         self.model_hub.stop_daily_scanner()
         await self.quant.stop()
         await self.collector.close()
