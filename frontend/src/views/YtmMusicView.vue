@@ -1,66 +1,62 @@
 <template>
-  <section class="ytm-shell relative rounded-2xl overflow-hidden border border-white/10 bg-[#030303] text-white min-h-[78vh] flex flex-col">
-    <!-- 動態封面環境光暈（仿 YouTube Music / YTM-Immersion 頂部氛圍漸層） -->
-    <div v-if="currentTrack" class="pointer-events-none absolute inset-x-0 top-0 h-80 overflow-hidden opacity-35">
-      <img :src="trackThumb(currentTrack)" alt="" class="w-full h-full object-cover scale-150 blur-3xl saturate-150" />
-      <div class="absolute inset-0 bg-gradient-to-b from-black/20 via-[#030303]/75 to-[#030303]"></div>
-    </div>
-
-    <!-- YouTube Music 頂部導覽列 -->
-    <header class="relative z-10 flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-white/10 bg-[#030303]/85 backdrop-blur-xl">
+  <section class="ytm-shell relative rounded-lg overflow-hidden border border-[#E5E7EB] bg-white text-[#111827] min-h-[78vh] flex flex-col">
+    <!-- YouTube Music 頂部導覽列（極簡編輯風） -->
+    <header class="relative z-10 flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-[#E5E7EB] bg-white">
       <div class="flex items-center gap-2.5 shrink-0">
-        <span class="w-8 h-8 rounded-full bg-gradient-to-tr from-[#ff0033] via-[#ff3366] to-[#8b5cf6] flex items-center justify-center shadow-lg shadow-rose-500/30 text-sm font-black">▶</span>
+        <span class="w-8 h-8 rounded-md bg-[#111827] text-white flex items-center justify-center text-xs font-bold">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4" /></svg>
+        </span>
         <div class="leading-tight">
           <div class="flex items-center gap-2">
-            <span class="font-bold text-[15px] tracking-tight text-white">YouTube Music</span>
-            <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-gradient-to-r from-rose-500/30 via-fuchsia-500/30 to-indigo-500/30 border border-fuchsia-400/40 text-fuchsia-200">
+            <span class="font-semibold text-[15px] tracking-tight text-[#111827]">YouTube Music</span>
+            <span class="text-[10px] font-mono font-semibold px-2 py-0.5 rounded bg-[#F3F4F6] border border-[#E5E7EB] text-[#374151]">
               IMMERSION
             </span>
           </div>
-          <div class="text-[10px] text-zinc-400">
+          <div class="text-[11px] text-[#6B7280]">
             {{ ytmStatus.linked ? ($t('已同步 Google 帳號：') + (ytmStatus.account_name || 'YouTube Music')) : $t('尚未綁定 Google 帳號 · 仍可搜尋播放') }}
           </div>
         </div>
       </div>
 
-      <!-- YouTube Music 膠囊搜尋列 -->
+      <!-- 搜尋列 -->
       <div class="flex-1 min-w-[220px] max-w-xl flex items-center gap-2">
-        <div class="flex-1 flex items-center gap-2 px-3.5 py-2 rounded-full bg-white/[0.08] border border-white/15 focus-within:border-white/40 transition">
-          <span class="text-zinc-400 text-xs">🔍</span>
+        <div class="flex-1 flex items-center gap-2 px-3 py-2 rounded-md bg-[#F8F9FA] border border-[#E5E7EB] focus-within:border-[#111827] focus-within:bg-white transition duration-150">
+          <svg class="w-3.5 h-3.5 text-[#6B7280] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
           <input
             v-model="searchQuery"
             @keydown.enter="runSearch"
             type="text"
             :placeholder="$t('搜尋歌曲、歌手，或貼上 YouTube Music 單曲／歌單網址...')"
-            class="w-full bg-transparent text-xs text-white placeholder-zinc-400 outline-none"
+            class="w-full bg-transparent text-xs text-[#111827] placeholder-[#9CA3AF] outline-none"
           />
-          <button v-if="searchQuery" @click="searchQuery = ''" class="text-zinc-400 hover:text-white text-xs">✕</button>
+          <button v-if="searchQuery" @click="searchQuery = ''" class="text-[#6B7280] hover:text-[#111827] text-xs">清除</button>
         </div>
         <button @click="runSearch" :disabled="searching || !searchQuery.trim()"
-          class="px-4 py-2 rounded-full bg-white text-black hover:bg-zinc-200 disabled:opacity-40 text-xs font-bold shrink-0 transition">
+          class="px-4 py-2 rounded-md bg-[#111827] text-white hover:bg-[#1F2937] disabled:opacity-40 text-xs font-medium shrink-0 transition duration-150">
           {{ searching ? $t('搜尋中...') : $t('搜尋') }}
         </button>
       </div>
 
-      <!-- 右上角一鍵進入 YTM-Immersion 全螢幕 -->
+      <!-- 右上角一鍵進入同步歌詞 -->
       <div class="flex items-center gap-2">
         <button v-if="currentTrack" @click="openImmersion"
-          class="px-3.5 py-1.5 rounded-full bg-gradient-to-r from-[#ff2e63] via-[#a855f7] to-[#3b82f6] text-white text-xs font-bold shadow-lg shadow-fuchsia-500/25 hover:brightness-110 transition">
-          {{ $t('✨ 沉浸歌詞') }}
+          class="px-3.5 py-1.5 rounded-md bg-[#111827] text-white text-xs font-medium hover:bg-[#1F2937] transition duration-150">
+          {{ $t('同步歌詞') }}
         </button>
       </div>
     </header>
 
-    <!-- YouTube Music 頂部分類膠囊列 -->
-    <nav class="relative z-10 flex items-center gap-2 px-5 py-3 overflow-x-auto border-b border-white/[0.06] bg-[#030303]/70">
+    <!-- 頂部分類頁籤列 -->
+    <nav class="relative z-10 flex items-center gap-2 px-5 py-2.5 overflow-x-auto border-b border-[#E5E7EB] bg-[#F8F9FA]">
       <button v-for="tab in subTabs" :key="tab.id" @click="switchSubTab(tab.id)"
-        class="px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition border"
-        :class="activeSub === tab.id ? 'bg-white text-black border-white' : 'bg-white/[0.07] text-zinc-200 border-white/10 hover:bg-white/[0.14]'">
+        class="px-3.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition duration-150 border"
+        :class="activeSub === tab.id ? 'bg-[#111827] text-white border-[#111827]' : 'bg-white text-[#374151] border-[#E5E7EB] hover:bg-[#F3F4F6]'">
         {{ tab.label }}
       </button>
       <button v-if="activeSub === 'home' && ytmStatus.linked" @click="loadHome(true)" :disabled="loadingFeed"
-        class="ml-auto px-3 py-1.5 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 text-xs text-zinc-300 shrink-0 transition">
-        {{ loadingFeed ? $t('⏳ 刷新中...') : $t('↻ 換一批推薦') }}
+        class="ml-auto px-3 py-1.5 rounded-md bg-white hover:bg-[#F3F4F6] border border-[#E5E7EB] text-xs text-[#374151] shrink-0 transition duration-150">
+        {{ loadingFeed ? $t('刷新中...') : $t('換一批推薦') }}
       </button>
     </nav>
 
@@ -79,8 +75,25 @@
           </button>
         </div>
 
-        <div v-else-if="loadingFeed && !homeData.shelves?.length && !homeData.tracks?.length" class="py-16 text-center text-xs text-zinc-400">
-          {{ $t('⏳ 正在從你的 YouTube Music 載入專屬首頁推薦...') }}
+        <div v-else-if="loadingFeed && !homeData.shelves?.length && !homeData.tracks?.length" class="py-16 text-center text-xs text-[#6B7280]">
+          {{ $t('正在從你的 YouTube Music 載入專屬首頁推薦...') }}
+        </div>
+
+        <div v-else-if="homeData.auth_expired || (!homeShelves.length && !loadingFeed)" class="rounded-lg border border-[#E5E7EB] bg-[#F8F9FA] p-6 text-center space-y-3">
+          <div class="text-sm font-semibold text-[#111827]">
+            {{ homeData.auth_expired ? 'Google 登入憑證已過期' : '目前尚無首頁個人推薦資料' }}
+          </div>
+          <p class="text-xs text-[#6B7280] max-w-lg mx-auto leading-relaxed">
+            {{ homeData.notice || '請前往「Google 帳號」分頁以 Google OAuth 2.0 重新登入（自動續期、不再過期），或直接使用上方搜尋列點歌播放。' }}
+          </p>
+          <div class="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button @click="activeSub = 'account'" class="px-4 py-2 rounded-md bg-[#111827] text-white text-xs font-medium hover:bg-[#1F2937] transition duration-150">
+              前往 Google OAuth 登入
+            </button>
+            <button @click="activeSub = 'search'" class="px-4 py-2 rounded-md bg-white text-[#111827] border border-[#E5E7EB] text-xs font-medium hover:bg-[#F3F4F6] transition duration-150">
+              直接搜尋播放
+            </button>
+          </div>
         </div>
 
         <template v-else>
@@ -1113,11 +1126,25 @@ onUnmounted(() => {
 <style scoped>
 .ytm-no-scrollbar::-webkit-scrollbar { display: none; }
 .ytm-no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
-@keyframes ytmFloat {
-  0%, 100% { transform: scale(1.7) translate(0, 0); }
-  50% { transform: scale(1.82) translate(-2%, 2%); }
+.ytm-shell :deep([class*="bg-[#030303]"]),
+.ytm-shell :deep([class*="bg-black"]),
+.ytm-shell :deep([class*="bg-zinc-900"]),
+.ytm-shell :deep([class*="bg-white/["]) {
+  background-color: #F8F9FA;
+  color: #111827;
 }
-.ytm-ambient-float {
-  animation: ytmFloat 18s ease-in-out infinite;
+.ytm-shell :deep([class*="border-white/"]) {
+  border-color: #E5E7EB;
+}
+.ytm-shell :deep(input),
+.ytm-shell :deep(textarea) {
+  background-color: #FFFFFF;
+  color: #111827;
+  border-color: #E5E7EB;
+}
+.ytm-shell :deep(button.bg-\[\#111827\]),
+.ytm-shell :deep(span.bg-\[\#111827\]) {
+  background-color: #111827;
+  color: #FFFFFF;
 }
 </style>
