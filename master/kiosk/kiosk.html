@@ -1184,8 +1184,15 @@
 
       function unlockMediaEl(el, isVid) {
         if (!el) return;
-        if (isVid && videoUnlocked) return;
-        if (!isVid && audioUnlocked) return;
+        if (isVid) {
+          // iOS 12 <video> 不接受 data:audio/wav，僅呼叫 load() 預熱，避免誤觸 onerror
+          if (!videoUnlocked) {
+            try { el.load(); } catch (e) {}
+            videoUnlocked = true;
+          }
+          return;
+        }
+        if (audioUnlocked) return;
         try {
           if (!el.src) {
             el.src = SILENT_WAV;
@@ -1194,11 +1201,11 @@
           if (pr && pr.then) {
             pr.then(function () {
               try { el.pause(); } catch (e) {}
-              if (isVid) videoUnlocked = true; else audioUnlocked = true;
+              audioUnlocked = true;
             }).catch(function () {});
           } else {
             try { el.pause(); } catch (e) {}
-            if (isVid) videoUnlocked = true; else audioUnlocked = true;
+            audioUnlocked = true;
           }
         } catch (e) {}
       }
@@ -1461,7 +1468,9 @@
         }
       };
       $("musicVideo").onerror = function () {
-        if (mediaMode !== "video" || !currentTrack) return;
+        var vd = $("musicVideo");
+        var curSrc = (vd && vd.src) ? String(vd.src) : "";
+        if (mediaMode !== "video" || !currentTrack || curSrc.indexOf("/api/kiosk/music/video/") === -1) return;
         delete prefetchedVideos[currentTrack.id];
         showToast("MV 播放異常，已切回純音訊");
         mediaMode = "audio";
