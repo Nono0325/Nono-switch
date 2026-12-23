@@ -1481,6 +1481,27 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 </html>"""
         return HTMLResponse(content=doc, headers={"Cache-Control": "public, max-age=300"})
 
+    @app.get("/about", response_class=HTMLResponse)
+    @app.get("/about/", response_class=HTMLResponse)
+    def public_app_about():
+        body = """
+        <h2>應用程式用途說明 (Application Purpose)</h2>
+        <p>本系統為個人自建之家庭伺服器與機櫃管理平台（Rack Master / Home Assistant Private Companion），部署於擁有者自有之樹莓派與區域網路設備，用於硬體監控、智慧家庭控制與自有裝置之個人音樂播放整合。</p>
+        <h2>Google OAuth 2.0 與 YouTube API 整合說明</h2>
+        <ul>
+          <li>本應用程式僅在擁有者主動完成 Google OAuth 2.0 授權後，使用唯讀權限讀取擁有者本人的 YouTube / YouTube Music 按讚清單與個人歌單，以便於家用區域網路內之自有裝置（如床頭控制終端與客廳音箱）同步顯示與播放。</li>
+          <li>本應用程式不向公眾開放註冊、不收集第三方使用者資料，且嚴格遵守 Google API Services User Data Policy（含 Limited Use 規範）。</li>
+        </ul>
+        <h2>About This Application (English)</h2>
+        <p>This is a private, self-hosted homelab and smart-home companion application operated solely by its owner on local hardware. When authorized via Google OAuth 2.0, it reads the owner's own YouTube / YouTube Music liked tracks and personal playlists for playback on local household devices. It does not offer public accounts, does not collect third-party user data, and strictly complies with the Google API Services User Data Policy (Limited Use).</p>
+        <p>Review our <a href="/privacy">Privacy Policy (隱私權政策)</a> and <a href="/terms">Terms of Service (服務條款)</a> for full details on local AES-GCM credential storage and one-click revocation.</p>
+        """
+        return _render_editorial_legal_page(
+            "Home Assistant · 應用程式簡介",
+            "私人自建家庭機櫃與個人音樂整合系統之公開說明頁。",
+            body,
+        )
+
     @app.get("/privacy", response_class=HTMLResponse)
     @app.get("/privacy/", response_class=HTMLResponse)
     def public_privacy_policy():
