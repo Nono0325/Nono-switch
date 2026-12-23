@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 import uuid
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlencode, urlparse
 import urllib.request
 
@@ -841,15 +841,25 @@ class KioskMusicService:
             "expires_at": int(time.time()) + exp_in,
         }
 
-        ytm = YTMusic(auth=token_dict, oauth_credentials=creds, language="zh_TW")
         account_name = ""
         channel_handle = ""
         try:
-            info = ytm.get_account_info() or {}
-            account_name = str(info.get("accountName") or "")[:48]
-            channel_handle = str(info.get("channelHandle") or "")[:48]
+            ch = self._yt_v3_get("channels", {"part": "snippet", "mine": "true"}, token_dict["access_token"])
+            items = ch.get("items") or []
+            if items and isinstance(items[0], dict):
+                sn = items[0].get("snippet") or {}
+                account_name = str(sn.get("title") or "")[:48]
+                channel_handle = str(sn.get("customUrl") or "")[:48]
         except Exception:
             pass
+        if not account_name:
+            try:
+                ytm = YTMusic(auth=token_dict, oauth_credentials=creds, language="zh_TW")
+                info = ytm.get_account_info() or {}
+                account_name = str(info.get("accountName") or "")[:48]
+                channel_handle = str(info.get("channelHandle") or "")[:48]
+            except Exception:
+                pass
 
         rec = {
             "auth_mode": "oauth",
@@ -951,10 +961,213 @@ class KioskMusicService:
             "cached": os.path.exists(self._cache_path(vid)),
         }
 
+    # ------------------------------------------------------------------
+    #  Google 官方 YouTube Data API v3 (OAuth 2.0 正式授權，自動續期、永不過期)
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _parse_iso8601_duration(iso_str: str) -> int:
+        m = re.match(r"^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$", str(iso_str or "").strip())
+        if not m:
+            return 0
+        h = int(m.group(1) or 0)
+        mn = int(m.group(2) or 0)
+        s = int(m.group(3) or 0)
+        return h * 3600 + mn * 60 + s
+
+    @staticmethod
+    def _yt_v3_thumb(snippet: Dict[str, Any], vid: str = "") -> str:
+        thumbs = (snippet or {}).get("thumbnails") or {}
+        for k in ("medium", "high", "standard", "default"):
+            u = (thumbs.get(k) or {}).get("url")
+            if u:
+                return str(u)
+        return f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg" if vid else ""
+
+    def _yt_v3_get(self, resource: str, params: Dict[str, Any], access_token: str) -> Dict[str, Any]:
+        qs = urlencode({k: str(v) for k, v in params.items() if v is not None})
+        url = f"https://www.googleapis.com/youtube/v3/{resource}?{qs}"
+        req = urllib.request.Request(
+            url,
+            headers={
+                "Authorization": f"Bearer {access_token}",
+                "Accept": "application/json",
+                "User-Agent": "RackMaster/13.0",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    def _get_valid_oauth_access_token(self) -> Optional[Tuple[str, str]]:
+        raw = self.db.get_meta(YTM_AUTH_META_KEY)
+        if not raw:
+            return None
+        try:
+            rec = json.loads(raw)
+        except Exception:
+            return None
+        if rec.get("auth_mode") != "oauth":
+            return None
+        auth_json = self.db.security.decrypt_secret(rec.get("auth_enc", ""))
+        if not auth_json:
+            return None
+        auth_dict = json.loads(auth_json)
+        cid, csec = self._load_ytm_oauth_client()
+        expires_at = float(auth_dict.get("expires_at") or 0)
+        if auth_dict.get("refresh_token") and cid and csec and time.time() >= (expires_at - 120):
+            try:
+                from ytmusicapi.auth.oauth import OAuthCredentials
+                creds = OAuthCredentials(client_id=cid, client_secret=csec)
+                fresh = creds.refresh_token(auth_dict["refresh_token"])
+                if isinstance(fresh, dict) and fresh.get("access_token"):
+                    auth_dict["access_token"] = fresh["access_token"]
+                    exp_in = int(fresh.get("expires_in") or 3600)
+                    auth_dict["expires_in"] = exp_in
+                    auth_dict["expires_at"] = int(time.time()) + exp_in
+                    if fresh.get("refresh_token"):
+                        auth_dict["refresh_token"] = fresh["refresh_token"]
+                    rec["auth_enc"] = self.db.security.encrypt_secret(json.dumps(auth_dict, ensure_ascii=False))
+                    rec["updated_at"] = int(time.time())
+                    self.db.set_meta(YTM_AUTH_META_KEY, json.dumps(rec, ensure_ascii=False))
+            except Exception as e:
+                logger.warning("YTM OAuth token refresh failed: %s", e)
+        tok = str(auth_dict.get("access_token") or "")
+        if not tok:
+            return None
+        acct = str(rec.get("account_name") or "Google YouTube Music")
+        # 若先前儲存的是預設名稱，順便補抓真實頻道名稱
+        if acct in ("", "Google YouTube Music"):
+            try:
+                ch = self._yt_v3_get("channels", {"part": "snippet", "mine": "true"}, tok)
+                items = ch.get("items") or []
+                if items and isinstance(items[0], dict):
+                    real_name = str((items[0].get("snippet") or {}).get("title") or "").strip()[:48]
+                    if real_name:
+                        acct = real_name
+                        rec["account_name"] = real_name
+                        self.db.set_meta(YTM_AUTH_META_KEY, json.dumps(rec, ensure_ascii=False))
+            except Exception:
+                pass
+        return tok, acct
+
+    def _yt_v3_liked(self, tok: str, limit: int = 40) -> Dict[str, Any]:
+        lim = max(10, min(50, int(limit or 40)))
+        data = self._yt_v3_get("videos", {"part": "snippet,contentDetails", "myRating": "like", "maxResults": lim}, tok)
+        tracks: List[Dict[str, Any]] = []
+        seen = set()
+        for it in (data.get("items") or []):
+            vid = str(it.get("id") or "").strip()
+            if not VIDEO_ID_RE.match(vid) or vid in seen:
+                continue
+            seen.add(vid)
+            sn = it.get("snippet") or {}
+            dur_s = self._parse_iso8601_duration((it.get("contentDetails") or {}).get("duration", ""))
+            artist = str(sn.get("channelTitle") or "YouTube Music").replace(" - Topic", "").strip()[:48]
+            tracks.append({
+                "id": vid,
+                "title": str(sn.get("title") or vid)[:90],
+                "artist": artist or "YouTube Music",
+                "duration": dur_s,
+                "duration_str": format_duration(dur_s),
+                "thumb": self._yt_v3_thumb(sn, vid),
+                "cached": os.path.exists(self._cache_path(vid)),
+            })
+        if tracks:
+            self._save_ytm_cache({"liked_tracks": tracks, "liked_title": "我喜歡的音樂"})
+        return {"title": "我喜歡的音樂", "tracks": tracks}
+
+    def _yt_v3_playlists(self, tok: str, limit: int = 25) -> Dict[str, Any]:
+        lim = max(5, min(50, int(limit or 25)))
+        data = self._yt_v3_get("playlists", {"part": "snippet,contentDetails", "mine": "true", "maxResults": lim}, tok)
+        out: List[Dict[str, Any]] = []
+        for it in (data.get("items") or []):
+            pid = str(it.get("id") or "").strip()
+            if not pid or not PLAYLIST_ID_RE.match(pid):
+                continue
+            sn = it.get("snippet") or {}
+            cnt = (it.get("contentDetails") or {}).get("itemCount")
+            sub = f"{cnt} 首曲目" if cnt is not None else "播放清單"
+            out.append({
+                "playlist_id": pid,
+                "title": str(sn.get("title") or pid)[:64],
+                "sub": sub,
+                "thumb": self._yt_v3_thumb(sn),
+            })
+        if out:
+            self._save_ytm_cache({"library_playlists": out})
+        return {"playlists": out}
+
+    def _yt_v3_playlist_tracks(self, tok: str, pid: str, limit: int = 40) -> Dict[str, Any]:
+        lim = max(10, min(50, int(limit or 40)))
+        pl_title = pid
+        try:
+            meta = self._yt_v3_get("playlists", {"part": "snippet", "id": pid}, tok)
+            mitems = meta.get("items") or []
+            if mitems:
+                pl_title = str((mitems[0].get("snippet") or {}).get("title") or pid)[:80]
+        except Exception:
+            pass
+        data = self._yt_v3_get("playlistItems", {"part": "snippet,contentDetails", "playlistId": pid, "maxResults": lim}, tok)
+        tracks: List[Dict[str, Any]] = []
+        seen = set()
+        for it in (data.get("items") or []):
+            sn = it.get("snippet") or {}
+            cd = it.get("contentDetails") or {}
+            vid = str(cd.get("videoId") or (sn.get("resourceId") or {}).get("videoId") or "").strip()
+            if not VIDEO_ID_RE.match(vid) or vid in seen:
+                continue
+            title = str(sn.get("title") or "").strip()
+            if title in ("Deleted video", "Private video"):
+                continue
+            seen.add(vid)
+            artist = str(sn.get("videoOwnerChannelTitle") or sn.get("channelTitle") or "YouTube Music").replace(" - Topic", "").strip()[:48]
+            tracks.append({
+                "id": vid,
+                "title": (title or vid)[:90],
+                "artist": artist or "YouTube Music",
+                "duration": 0,
+                "duration_str": "",
+                "thumb": self._yt_v3_thumb(sn, vid),
+                "cached": os.path.exists(self._cache_path(vid)),
+            })
+        return {"playlist_id": pid, "title": pl_title, "tracks": tracks}
+
     def get_ytm_home(self, force: bool = False) -> Dict[str, Any]:
+        """抓取已綁定帳號的個人首頁推薦、快速選歌與專屬歌單（快取 10 分鐘）"""
         now = time.time()
-        if not force and self._ytm_home_cache is not None and (now - self._ytm_home_ts) < 600:
+        if not force and self._ytm_home_cache and (now - self._ytm_home_ts < 600):
             return dict(self._ytm_home_cache)
+
+        oauth_pair = self._get_valid_oauth_access_token()
+        if oauth_pair is not None:
+            tok, acct = oauth_pair
+            liked_res = self._yt_v3_liked(tok, limit=24)
+            pl_res = self._yt_v3_playlists(tok, limit=12)
+            tracks = list(liked_res.get("tracks") or [])
+            playlists = list(pl_res.get("playlists") or [])
+            shelves_out: List[Dict[str, Any]] = []
+            if tracks:
+                shelves_out.append({"title": "快速選歌（你喜歡的音樂）", "kind": "tracks", "items": tracks[:18]})
+            if playlists:
+                shelves_out.append({"title": "你的專屬歌單", "kind": "playlists", "items": playlists[:12]})
+                # 順手展開第一個個人歌單作為第二排快速選歌
+                try:
+                    first_pl = self._yt_v3_playlist_tracks(tok, playlists[0]["playlist_id"], limit=12)
+                    fp_tracks = first_pl.get("tracks") or []
+                    if fp_tracks:
+                        shelves_out.append({"title": first_pl.get("title") or playlists[0]["title"], "kind": "tracks", "items": fp_tracks[:12]})
+                except Exception:
+                    pass
+            res = {
+                "linked": True,
+                "account_name": acct,
+                "tracks": tracks[:30],
+                "playlists": playlists[:12],
+                "shelves": shelves_out[:6],
+                "updated_at": int(now),
+            }
+            self._ytm_home_cache = res
+            self._ytm_home_ts = now
+            return dict(res)
 
         try:
             ytm = self._build_ytm_client()
@@ -1071,6 +1284,9 @@ class KioskMusicService:
 
     def get_ytm_liked(self, limit: int = 40) -> Dict[str, Any]:
         lim = max(10, min(80, int(limit or 40)))
+        oauth_pair = self._get_valid_oauth_access_token()
+        if oauth_pair is not None:
+            return self._yt_v3_liked(oauth_pair[0], limit=lim)
         try:
             ytm = self._build_ytm_client()
             try:
@@ -1106,6 +1322,9 @@ class KioskMusicService:
 
     def get_ytm_library_playlists(self, limit: int = 25) -> Dict[str, Any]:
         lim = max(5, min(50, int(limit or 25)))
+        oauth_pair = self._get_valid_oauth_access_token()
+        if oauth_pair is not None:
+            return self._yt_v3_playlists(oauth_pair[0], limit=lim)
         try:
             ytm = self._build_ytm_client()
             pls = ytm.get_library_playlists(limit=lim) or []
@@ -1153,6 +1372,9 @@ class KioskMusicService:
         pid = (playlist_id or "").strip()
         if not PLAYLIST_ID_RE.match(pid):
             raise ValueError("無效的播放清單 ID")
+        oauth_pair = self._get_valid_oauth_access_token()
+        if oauth_pair is not None:
+            return self._yt_v3_playlist_tracks(oauth_pair[0], pid, limit=limit)
         ytm = self._build_ytm_client()
         pl = ytm.get_playlist(pid, limit=max(10, min(80, int(limit or 40)))) or {}
         tracks = []
