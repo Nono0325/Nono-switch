@@ -822,8 +822,22 @@ class KioskMusicService:
         if not force and self._ytm_home_cache is not None and (now - self._ytm_home_ts) < 600:
             return dict(self._ytm_home_cache)
 
-        ytm = self._build_ytm_client()
-        raw_shelves = ytm.get_home(limit=4) or []
+        try:
+            ytm = self._build_ytm_client()
+            raw_shelves = ytm.get_home(limit=4) or []
+        except Exception as e:
+            if self._is_ytm_auth_expired_error(e):
+                return {
+                    "linked": True,
+                    "auth_expired": True,
+                    "account_name": self.get_ytm_status().get("account_name", ""),
+                    "tracks": [],
+                    "playlists": [],
+                    "shelves": [],
+                    "notice": "Google 登入憑證已過期，請在電腦端重新以 Google OAuth 登入；目前仍可直接使用上方搜尋列播放任何歌曲。",
+                    "updated_at": int(now),
+                }
+            raise
         tracks: List[Dict[str, Any]] = []
         playlists: List[Dict[str, Any]] = []
         shelves_out: List[Dict[str, Any]] = []
