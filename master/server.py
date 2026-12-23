@@ -287,7 +287,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 
         async def __call__(self, scope, receive, send):
             p = scope.get("path") or ""
-            if scope["type"] == "http" and not p.startswith(("/embed/", "/api/ollama-pool/", "/api/kiosk/music/stream/")):
+            if scope["type"] == "http" and not p.startswith(("/embed/", "/api/ollama-pool/", "/api/kiosk/music/stream/", "/api/kiosk/music/video/")):
                 await self.gzip_app(scope, receive, send)
             else:
                 await self.raw_app(scope, receive, send)
@@ -352,12 +352,12 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
                 pass
             elif path.startswith("/api/ota/bundle/") and request.method == "GET" and listener.ota.verify_agent_token_any(request.headers.get("X-Rack-Agent-Token", "")):
                 pass
-            elif path.startswith("/api/kiosk/music/stream/") and request.method in ("GET", "HEAD"):
+            elif (path.startswith("/api/kiosk/music/stream/") or path.startswith("/api/kiosk/music/video/")) and request.method in ("GET", "HEAD"):
                 vid = path.rsplit("/", 1)[-1]
                 exp_q = request.query_params.get("exp", "0")
                 sig_q = request.query_params.get("sig", "")
                 if not listener.kiosk_music.verify_stream_signature(vid, exp_q, sig_q):
-                    return JSONResponse(status_code=403, content={"detail": "音訊串流簽章無效或已過期"})
+                    return JSONResponse(status_code=403, content={"detail": "影音串流簽章無效或已過期"})
             else:
                 claims = _verify_request_jwt(request, listener.db)
                 if not claims:

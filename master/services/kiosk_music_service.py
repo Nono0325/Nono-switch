@@ -261,6 +261,13 @@ class KioskMusicService:
         sig = hmac.new(self.db.security.raw_key, msg, hashlib.sha256).hexdigest()[:32]
         return f"/api/kiosk/music/stream/{vid}?exp={exp}&sig={sig}"
 
+    def sign_video_url(self, video_id: str, ttl_secs: int = 21600) -> str:
+        vid = self.validate_video_id(video_id)
+        exp = int(time.time()) + int(ttl_secs)
+        msg = f"kiosk_music:{vid}:{exp}".encode("ascii")
+        sig = hmac.new(self.db.security.raw_key, msg, hashlib.sha256).hexdigest()[:32]
+        return f"/api/kiosk/music/video/{vid}?exp={exp}&sig={sig}"
+
     def verify_stream_signature(self, video_id: str, exp: int, sig: str) -> bool:
         try:
             vid = self.validate_video_id(video_id)
@@ -470,6 +477,133 @@ class KioskMusicService:
         path = self._cache_path(video_id)
         if not os.path.exists(path):
             raise FileNotFoundError("音訊快取尚未就緒")
+        return path
+
+    # ------------------------------------------------------------------
+    #  準備並快取 H.264 + AAC MP4 影片檔（供 iOS 12 iPhone 6 原生 <video> 硬解播放）
+    # ------------------------------------------------------------------
+    def _video_cache_path(self, video_id: str) -> str:
+        vid = self.validate_video_id(video_id)
+        return os.path.join(self.cache_dir, f"{vid}.mp4")
+
+    def _prune_video_cache(self, max_videos: int = 12) -> None:
+        try:
+            files = [
+                os.path.join(self.cache_dir, f)
+                for f in os.listdir(self.cache_dir)
+                if f.endswith(".mp4")
+            ]
+            if len(files) <= max_videos:
+                return
+            files.sort(key=lambda p: os.path.getmtime(p))
+            for stale in files[: len(files) - max_videos]:
+                try:
+                    os.remove(stale)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _cleanup_video_temp_files(self, vid: str) -> None:
+        try:
+            prefix = f"{vid}.mv."
+            for fname in os.listdir(self.cache_dir):
+                if fname.startswith(prefix):
+                    try:
+                        os.remove(os.path.join(self.cache_dir, fname))
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+
+    def prepare_video(self, video_id: str) -> Dict[str, Any]:
+        vid = self.validate_video_id(video_id)
+        out_path = self._video_cache_path(vid)
+        lock = self._get_video_lock(f"mv:{vid}")
+
+        with lock:
+            cached = os.path.exists(out_path) and os.path.getsize(out_path) > 16384
+            if not cached:
+                self._cleanup_video_temp_files(vid)
+                tmp_tmpl = os.path.join(self.cache_dir, f"{vid}.mv.%(ext)s")
+                url = f"https://www.youtube.com/watch?v={vid}"
+                js_args = self._js_runtime_args()
+                fmt = (
+                    "best[ext=mp4][vcodec^=avc1][acodec^=mp4a][height<=720]/"
+                    "bestvideo[ext=mp4][vcodec^=avc1][height<=720]+bestaudio[ext=m4a]/"
+                    "18/best[ext=mp4][height<=720]"
+                )
+                common_args = self._ytdlp_cmd() + js_args + [
+                    "--merge-output-format",
+                    "mp4",
+                    "--postprocessor-args",
+                    "ffmpeg:-movflags +faststart",
+                    "--no-playlist",
+                    "--no-warnings",
+                    "--retries",
+                    "3",
+                    "--fragment-retries",
+                    "3",
+                    "--socket-timeout",
+                    "15",
+                    "--max-filesize",
+                    "120M",
+                    "-o",
+                    tmp_tmpl,
+                ]
+                attempts = [
+                    common_args + ["-f", fmt, url],
+                    common_args + [
+                        "--extractor-args",
+                        "youtube:player_client=visionos,web_safari,tv",
+                        "-f",
+                        fmt,
+                        url,
+                    ],
+                    common_args + [
+                        "--extractor-args",
+                        "youtube:player_client=tv,mweb",
+                        "-f",
+                        "18/best[ext=mp4][height<=720]",
+                        url,
+                    ],
+                ]
+                last_err = "MV 影片下載失敗"
+                for idx, cmd in enumerate(attempts):
+                    try:
+                        res = subprocess.run(cmd, capture_output=True, text=True, timeout=90, check=False)
+                        cand = os.path.join(self.cache_dir, f"{vid}.mv.mp4")
+                        if os.path.exists(cand) and os.path.getsize(cand) > 16384:
+                            os.replace(cand, out_path)
+                            break
+                        last_err = (res.stderr or res.stdout or last_err).strip()[:220]
+                    except subprocess.TimeoutExpired:
+                        last_err = f"MV 下載逾時 (attempt {idx + 1})"
+                    self._cleanup_video_temp_files(vid)
+
+                if not (os.path.exists(out_path) and os.path.getsize(out_path) > 16384):
+                    logger.warning("KioskMusic prepare_video failed for %s: %s", vid, last_err)
+                    raise RuntimeError(f"MV 影片解析失敗：{last_err}")
+                self._cleanup_video_temp_files(vid)
+                self._prune_video_cache()
+            else:
+                try:
+                    os.utime(out_path, None)
+                except Exception:
+                    pass
+
+        return {
+            "status": "ready",
+            "video_id": vid,
+            "cached": cached,
+            "size_bytes": os.path.getsize(out_path),
+            "video_url": self.sign_video_url(vid),
+        }
+
+    def get_video_file(self, video_id: str) -> str:
+        path = self._video_cache_path(video_id)
+        if not os.path.exists(path):
+            raise FileNotFoundError("MV 影片尚未快取")
         return path
 
     # ------------------------------------------------------------------
@@ -961,15 +1095,13 @@ class KioskMusicService:
                 cached = self._load_ytm_cache()
                 cached_tracks = self._enrich_cached_flag(cached.get("liked_tracks") or [])
                 notice = "Google 登入憑證已過期（瀏覽器自動輪替了 Cookie）。請用「無痕視窗」登入 music.youtube.com 複製一次 cURL 重新綁定，複製完直接關閉無痕視窗（勿按登出）即可維持 1–2 年。"
-                if cached_tracks:
-                    return {
-                        "title": str(cached.get("liked_title") or "我喜歡的音樂"),
-                        "tracks": cached_tracks,
-                        "stale": True,
-                        "auth_expired": True,
-                        "notice": notice,
-                    }
-                raise RuntimeError(notice)
+                return {
+                    "title": str(cached.get("liked_title") or "我喜歡的音樂"),
+                    "tracks": cached_tracks,
+                    "stale": bool(cached_tracks),
+                    "auth_expired": True,
+                    "notice": notice,
+                }
             raise
 
     def get_ytm_library_playlists(self, limit: int = 25) -> Dict[str, Any]:

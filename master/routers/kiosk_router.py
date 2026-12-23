@@ -145,6 +145,31 @@ def create_kiosk_router(listener) -> APIRouter:
             headers={"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600"},
         )
 
+    @router.post("/api/kiosk/music/prepare-video")
+    async def prepare_kiosk_music_video(payload: dict):
+        vid = str((payload or {}).get("video_id") or "")
+        loop = asyncio.get_running_loop()
+        try:
+            return await loop.run_in_executor(None, listener.kiosk_music.prepare_video, vid)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=str(e))
+
+    @router.get("/api/kiosk/music/video/{video_id}")
+    def stream_kiosk_music_video(video_id: str):
+        try:
+            fpath = listener.kiosk_music.get_video_file(video_id)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except FileNotFoundError:
+            raise HTTPException(status_code=404, detail="MV 影片尚未快取")
+        return FileResponse(
+            fpath,
+            media_type="video/mp4",
+            headers={"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=3600"},
+        )
+
     @router.get("/api/kiosk/music/favorites")
     def list_kiosk_music_favorites():
         return {"favorites": listener.kiosk_music.list_favorites()}

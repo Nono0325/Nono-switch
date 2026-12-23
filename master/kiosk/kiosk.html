@@ -590,8 +590,11 @@
       </div>
     </div>
 
-    <!-- 全域常駐迷你播放條 -->
+    <!-- 全域常駐迷你播放條（支援純音訊與 H.264 MV 影片切換） -->
     <div id="playerDock" class="player-dock hidden">
+      <div id="mvStage" class="hidden" style="margin-bottom:8px;background:#000000;border-radius:6px;overflow:hidden;border:1px solid #E5E7EB;">
+        <video id="musicVideo" controls playsinline webkit-playsinline preload="metadata" style="width:100%;max-height:210px;display:block;background:#000000;"></video>
+      </div>
       <div class="player-head">
         <img id="nowPlayingCover" class="dock-cover" src="" alt="" onclick="toggleImmersion(true)" />
         <div class="player-meta" onclick="toggleImmersion(true)">
@@ -599,6 +602,7 @@
           <div id="nowPlayingArtist" class="player-artist">YouTube Music</div>
         </div>
         <div class="player-ctrls">
+          <button id="btnMvToggle" class="mini-btn" onclick="toggleMvMode()">MV</button>
           <button class="mini-btn" onclick="castCurrentToSpeaker()" title="投放至音箱">投放</button>
           <button class="mini-btn" onclick="toggleImmersion(true)">歌詞</button>
           <button id="btnPlayPause" class="mini-btn accent" onclick="togglePlayPause()">播放</button>
@@ -652,9 +656,15 @@
       var currentTrackIdx = -1;
       var currentTrack = null;
       var loadedTrackId = "";
+      var loadedVideoId = "";
+      var mediaMode = "audio";
       var playReqSeq = 0;
       var prefetchedStreams = {};
+      var prefetchedVideos = {};
       var prefetchInFlight = {};
+      var audioUnlocked = false;
+      var videoUnlocked = false;
+      var SILENT_WAV = "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
       var consecutiveFailCount = 0;
       var audioErrorRetried = false;
       var stallTimer = null;
@@ -1168,9 +1178,43 @@
         }, 1800);
       }
 
-      function applyStreamAndPlay(track, streamUrl) {
+      function activeMediaEl() {
+        return (mediaMode === "video") ? $("musicVideo") : $("musicAudio");
+      }
+
+      function unlockMediaEl(el, isVid) {
+        if (!el) return;
+        if (isVid && videoUnlocked) return;
+        if (!isVid && audioUnlocked) return;
+        try {
+          if (!el.src) {
+            el.src = SILENT_WAV;
+          }
+          var pr = el.play();
+          if (pr && pr.then) {
+            pr.then(function () {
+              try { el.pause(); } catch (e) {}
+              if (isVid) videoUnlocked = true; else audioUnlocked = true;
+            }).catch(function () {});
+          } else {
+            try { el.pause(); } catch (e) {}
+            if (isVid) videoUnlocked = true; else audioUnlocked = true;
+          }
+        } catch (e) {}
+      }
+
+      function syncMvUi() {
+        var isVid = (mediaMode === "video");
+        $("mvStage").className = isVid ? "" : "hidden";
+        $("musicAudio").style.display = isVid ? "none" : "block";
+        $("btnMvToggle").innerHTML = isVid ? "音訊" : "MV";
+        $("btnMvToggle").className = isVid ? "mini-btn accent" : "mini-btn";
+      }
+
+      function applyStreamAndPlay(track, streamUrl, seekSec) {
         var au = $("musicAudio");
         if (!au || !track) return;
+        try { $("musicVideo").pause(); } catch (e) {}
         track.cached = true;
         loadedTrackId = track.id;
         audioErrorRetried = false;
@@ -1179,12 +1223,19 @@
         renderMusicLists();
         au.src = streamUrl;
         au.load();
+        if (seekSec && seekSec > 1) {
+          au.onloadedmetadata = function () {
+            try { au.currentTime = seekSec; } catch (e) {}
+            au.onloadedmetadata = null;
+          };
+        }
         try {
           var pr = au.play();
           if (pr && pr.catch) {
             pr.catch(function () {
               $("btnPlayPause").innerHTML = "播放";
               $("immPlayBtn").innerHTML = SVG_PLAY;
+              showToast("音訊已就緒，請點一下播放鍵");
             });
           }
         } catch (e) {}
@@ -1200,30 +1251,137 @@
         } catch (e) {}
       }
 
+      function applyVideoAndPlay(track, videoUrl, seekSec) {
+        var vd = $("musicVideo");
+        if (!vd || !track) return;
+        try { $("musicAudio").pause(); } catch (e) {}
+        loadedVideoId = track.id;
+        $("nowPlayingTitle").innerHTML = escHtml(track.title);
+        $("nowPlayingArtist").innerHTML = escHtml((track.artist || "YouTube Music") + " · MV");
+        renderMusicLists();
+        vd.src = videoUrl;
+        vd.load();
+        if (seekSec && seekSec > 1) {
+          vd.onloadedmetadata = function () {
+            try { vd.currentTime = seekSec; } catch (e) {}
+            vd.onloadedmetadata = null;
+          };
+        }
+        try {
+          var pr = vd.play();
+          if (pr && pr.catch) {
+            pr.catch(function () {
+              $("btnPlayPause").innerHTML = "播放";
+              $("immPlayBtn").innerHTML = SVG_PLAY;
+              showToast("MV 已就緒，請點一下影片播放");
+            });
+          }
+        } catch (e) {}
+      }
+
+      function loadVideoForTrack(track, seekSec, mySeq) {
+        if (!track || !track.id) return;
+        var preV = prefetchedVideos[track.id];
+        if (preV && preV.url && (new Date().getTime() - preV.ts) < 14400000) {
+          applyVideoAndPlay(track, preV.url, seekSec || 0);
+          return;
+        }
+        $("nowPlayingTitle").innerHTML = "載入 MV：" + escHtml(track.title);
+        $("btnPlayPause").innerHTML = "...";
+        apiRequest("POST", "/api/kiosk/music/prepare-video", { video_id: track.id }, function (st, d) {
+          if (mySeq && mySeq !== playReqSeq) return;
+          if (st !== 200 || !d || !d.video_url) {
+            var errMsg = (d && d.detail) ? d.detail : "MV 載入失敗，切回純音訊";
+            showToast(String(errMsg).slice(0, 30));
+            mediaMode = "audio";
+            syncMvUi();
+            startTrack(track, false);
+            return;
+          }
+          prefetchedVideos[track.id] = { url: d.video_url, ts: new Date().getTime() };
+          applyVideoAndPlay(track, d.video_url, seekSec || 0);
+        });
+      }
+
+      window.toggleMvMode = function () {
+        if (!currentTrack || !currentTrack.id) {
+          showToast("請先選擇一首曲目");
+          return;
+        }
+        var curEl = activeMediaEl();
+        var savedTime = (curEl && curEl.currentTime) ? curEl.currentTime : 0;
+        if (mediaMode === "audio") {
+          unlockMediaEl($("musicVideo"), true);
+          try { $("musicAudio").pause(); } catch (e) {}
+          mediaMode = "video";
+          syncMvUi();
+          if (loadedVideoId === currentTrack.id && $("musicVideo").src) {
+            try {
+              if (savedTime > 1) $("musicVideo").currentTime = savedTime;
+              var prV = $("musicVideo").play();
+              if (prV && prV.catch) { prV.catch(function () {}); }
+            } catch (e) {}
+          } else {
+            loadVideoForTrack(currentTrack, savedTime, ++playReqSeq);
+          }
+        } else {
+          unlockMediaEl($("musicAudio"), false);
+          try { $("musicVideo").pause(); } catch (e) {}
+          mediaMode = "audio";
+          syncMvUi();
+          if (loadedTrackId === currentTrack.id && $("musicAudio").src) {
+            try {
+              if (savedTime > 1) $("musicAudio").currentTime = savedTime;
+              var prA = $("musicAudio").play();
+              if (prA && prA.catch) { prA.catch(function () {}); }
+            } catch (e) {}
+          } else {
+            startTrack(currentTrack, false);
+          }
+        }
+      };
+
       function startTrack(track, isAutoNext) {
         if (!track || !track.id) return;
-        if (!isAutoNext && currentTrack && currentTrack.id === track.id && loadedTrackId === track.id && $("musicAudio").src) {
-          window.togglePlayPause();
-          return;
+        var isVid = (mediaMode === "video");
+        if (!isAutoNext) {
+          unlockMediaEl(isVid ? $("musicVideo") : $("musicAudio"), isVid);
+        }
+        if (!isAutoNext && currentTrack && currentTrack.id === track.id) {
+          if (!isVid && loadedTrackId === track.id && $("musicAudio").src) {
+            window.togglePlayPause();
+            return;
+          }
+          if (isVid && loadedVideoId === track.id && $("musicVideo").src) {
+            window.togglePlayPause();
+            return;
+          }
         }
         if (!isAutoNext) consecutiveFailCount = 0;
         clearStallWatchdog();
         var mySeq = ++playReqSeq;
         currentTrack = track;
         loadedTrackId = "";
+        loadedVideoId = "";
         isAudioPlaying = false;
         $("playerDock").className = "player-dock";
+        syncMvUi();
         $("nowPlayingCover").src = trackThumb(track);
-        $("nowPlayingTitle").innerHTML = "解析中：" + escHtml(track.title);
+        $("nowPlayingTitle").innerHTML = (isVid ? "載入 MV：" : "解析中：") + escHtml(track.title);
         $("nowPlayingArtist").innerHTML = escHtml(track.artist || "YouTube Music");
         $("btnPlayPause").innerHTML = "...";
         syncImmHeader();
         fetchTrackLyrics(track);
         renderMusicLists();
 
+        if (isVid) {
+          loadVideoForTrack(track, 0, mySeq);
+          return;
+        }
+
         var pre = prefetchedStreams[track.id];
         if (pre && pre.url && (new Date().getTime() - pre.ts) < 14400000) {
-          applyStreamAndPlay(track, pre.url);
+          applyStreamAndPlay(track, pre.url, 0);
           return;
         }
 
@@ -1246,25 +1404,69 @@
           }
           consecutiveFailCount = 0;
           prefetchedStreams[track.id] = { url: d.stream_url, ts: new Date().getTime() };
-          applyStreamAndPlay(track, d.stream_url);
+          applyStreamAndPlay(track, d.stream_url, 0);
         });
       }
 
       window.togglePlayPause = function () {
-        var au = $("musicAudio");
-        if (!au) return;
-        if (!au.src || (currentTrack && loadedTrackId !== currentTrack.id)) {
+        var el = activeMediaEl();
+        if (!el) return;
+        var isVid = (mediaMode === "video");
+        unlockMediaEl(el, isVid);
+        if (!el.src || (currentTrack && ((isVid && loadedVideoId !== currentTrack.id) || (!isVid && loadedTrackId !== currentTrack.id)))) {
           if (currentTrack) startTrack(currentTrack, false);
           return;
         }
-        if (au.paused) {
+        if (el.paused) {
           try {
-            var pr = au.play();
+            var pr = el.play();
             if (pr && pr.catch) { pr.catch(function () {}); }
           } catch (e) {}
         } else {
-          try { au.pause(); } catch (e) {}
+          try { el.pause(); } catch (e) {}
         }
+      };
+
+      $("musicVideo").onplay = function () {
+        isAudioPlaying = true;
+        $("btnPlayPause").innerHTML = "暫停";
+        $("immPlayBtn").innerHTML = SVG_PAUSE;
+        renderMusicLists();
+      };
+      $("musicVideo").onpause = function () {
+        isAudioPlaying = false;
+        $("btnPlayPause").innerHTML = "播放";
+        $("immPlayBtn").innerHTML = SVG_PLAY;
+        renderMusicLists();
+      };
+      $("musicVideo").onended = function () {
+        if (loopOne) {
+          try {
+            $("musicVideo").currentTime = 0;
+            $("musicVideo").play();
+          } catch (e) {}
+          return;
+        }
+        window.playNextTrack(true);
+      };
+      $("musicVideo").ontimeupdate = function () {
+        if (mediaMode !== "video") return;
+        var vd = $("musicVideo");
+        var ct = vd.currentTime || 0;
+        var dur = vd.duration || 0;
+        if (immOpen) {
+          $("immCurTime").innerHTML = fmtSec(ct);
+          $("immDurTime").innerHTML = fmtSec(dur);
+          $("immProgBar").style.width = (dur > 0 ? Math.min(100, (ct / dur) * 100) : 0) + "%";
+        }
+      };
+      $("musicVideo").onerror = function () {
+        if (mediaMode !== "video" || !currentTrack) return;
+        delete prefetchedVideos[currentTrack.id];
+        showToast("MV 播放異常，已切回純音訊");
+        mediaMode = "audio";
+        syncMvUi();
+        startTrack(currentTrack, true);
       };
 
       $("musicAudio").onplay = function () {
