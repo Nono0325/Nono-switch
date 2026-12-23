@@ -920,8 +920,10 @@ class KioskMusicService:
                 "Sign in",
                 "twoColumnBrowseResultsRenderer",
                 "multiPageMenuRenderer",
+                "HTTP 400",
                 "HTTP 401",
                 "HTTP 403",
+                "invalid argument",
             )
         )
 
