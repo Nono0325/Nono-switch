@@ -17,7 +17,7 @@
     </header>
 
     <form @submit.prevent="submitJob" class="bg-[#F8F9FA] border border-[#E5E7EB] rounded-md p-4 space-y-3">
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
         <label class="block space-y-1">
           <span class="text-[11px] font-medium text-[#374151]">任務類型</span>
           <select v-model="form.task_type" class="w-full px-3 py-2 text-xs bg-white border border-[#E5E7EB] rounded text-[#111827]">
@@ -25,6 +25,15 @@
             <option value="llm_translate">技術文件繁中翻譯</option>
             <option value="llm_code_review">程式碼資安與效能審查</option>
             <option value="custom_prompt">自訂批次提示詞</option>
+          </select>
+        </label>
+        <label class="block space-y-1">
+          <span class="text-[11px] font-medium text-[#374151]">執行節點</span>
+          <select v-model="form.target_node" class="w-full px-3 py-2 text-xs bg-white border border-[#E5E7EB] rounded text-[#111827]">
+            <option value="auto">自動選擇最優節點</option>
+            <option v-for="n in poolNodes" :key="n.id" :value="n.id">
+              {{ n.name }}（{{ n.online ? '在線' : '離線' }}）
+            </option>
           </select>
         </label>
         <label class="block space-y-1">
@@ -122,17 +131,26 @@ import { apiFetch } from '../api'
 
 const emit = defineEmits(['toast'])
 const jobs = ref([])
+const poolNodes = ref([])
 const submitting = ref(false)
 const expandedId = ref('')
 let pollTimer = null
 
 const form = ref({
   task_type: 'llm_summarize',
+  target_node: 'auto',
   title: '',
   model: '',
   content: '',
   announce_on_complete: false,
 })
+
+async function loadPoolNodes() {
+  try {
+    const res = await apiFetch('/api/compute-pool/overview')
+    poolNodes.value = res.elastic_pc_nodes || []
+  } catch {}
+}
 
 async function loadJobs() {
   try {
@@ -170,6 +188,7 @@ async function removeJob(id) {
 }
 
 onMounted(() => {
+  loadPoolNodes()
   loadJobs()
   pollTimer = setInterval(loadJobs, 6000)
 })

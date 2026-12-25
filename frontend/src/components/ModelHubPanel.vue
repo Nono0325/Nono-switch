@@ -5,29 +5,28 @@
       <div class="space-y-1">
         <p class="text-[11px] font-mono uppercase tracking-[0.16em] rm-text-muted">Live AI Model Radar · v7.9</p>
         <div class="flex flex-wrap items-center gap-2">
-          <h3 class="text-base sm:text-lg font-bold rm-text">{{ $t('🛰️ 即時最新 AI 模型抓取與跨節點算力中心') }}</h3>
-          <span class="text-[11px] font-mono px-2 py-0.5 rounded-full border"
-            :class="fromLive ? 'border-emerald-500/40 text-emerald-400 bg-emerald-500/10' : 'border-amber-500/40 text-amber-300 bg-amber-500/10'">
+          <h3 class="text-base sm:text-lg font-semibold rm-text">{{ $t('即時最新 AI 模型抓取與跨節點算力中心') }}</h3>
+          <span class="text-[11px] font-mono px-2 py-0.5 rounded-full border border-[#E5E7EB] bg-[#F8F9FA] text-[#374151]">
             {{ fromLive ? $t('官方即時同步') : $t('精選快取模式') }}
           </span>
           <span v-if="dailyScan.new_count > 0"
-            class="text-[11px] font-mono px-2 py-0.5 rounded-full border border-sky-500/40 text-sky-300 bg-sky-500/15">
-            {{ $t('🆕 發現 {count} 個新發佈模型', { count: dailyScan.new_count }) }}
+            class="text-[11px] font-mono px-2 py-0.5 rounded-full border border-[#E5E7EB] bg-[#F3F4F6] text-[#111827]">
+            {{ $t('發現 {count} 個新發佈模型', { count: dailyScan.new_count }) }}
           </span>
         </div>
         <p class="text-xs rm-text-muted">
-          {{ $t('即時連線 Ollama 官方庫與 HuggingFace 趨勢榜，自動評估 RTX 4070 (12GB) 與 AGX Xavier (16GB) 顯存適配度並一鍵跨機拉取') }}
+          {{ $t('即時連線 Ollama 官方庫與 HuggingFace 趨勢榜，支援跨節點一鍵拉取至 Jetson AGX、RTX 4070 與學校電腦（外網通道）。') }}
         </p>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
         <button v-if="dailyScan.new_count > 0" @click="ackNewReleases"
-          class="px-3 py-1.5 rounded-lg border border-sky-500/40 text-sky-300 hover:bg-sky-500/10 text-xs">
+          class="px-3 py-1.5 rounded-md border border-[#E5E7EB] text-[#374151] hover:bg-[#F3F4F6] text-xs transition duration-150">
           {{ $t('標記已讀') }}
         </button>
         <button @click="syncNow" :disabled="scanning"
-          class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold transition">
-          {{ scanning ? $t('同步中...') : $t('🔄 立即同步最新模型') }}
+          class="px-3.5 py-1.5 rounded-md bg-[#111827] hover:bg-[#1F2937] disabled:opacity-50 text-white text-xs font-medium transition duration-150">
+          {{ scanning ? $t('同步中...') : $t('立即同步最新模型') }}
         </button>
       </div>
     </div>
@@ -70,24 +69,26 @@
     <div class="flex flex-wrap items-center justify-between gap-3">
       <div class="flex flex-wrap gap-2">
         <button @click="hubTab = 'ollama'"
-          class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition"
+          class="px-3.5 py-2 rounded-md text-xs font-medium border transition duration-150"
           :class="hubTab === 'ollama' ? 'rm-btn-primary border-transparent' : 'rm-inset border-rack-border rm-text-secondary'">
-          {{ $t('🧠 Ollama 最新／熱門大模型') }}
+          {{ $t('Ollama 最新／熱門大模型') }}
         </button>
         <button @click="switchToHf"
-          class="px-3.5 py-2 rounded-xl text-xs font-semibold border transition"
+          class="px-3.5 py-2 rounded-md text-xs font-medium border transition duration-150"
           :class="hubTab === 'hf_t2i' ? 'rm-btn-primary border-transparent' : 'rm-inset border-rack-border rm-text-secondary'">
-          {{ $t('🎨 HuggingFace 最新生圖模型趨勢') }}
+          {{ $t('HuggingFace 最新生圖模型趨勢') }}
         </button>
       </div>
 
-      <!-- 目標拉取節點選擇 -->
+      <!-- 目標拉取節點選擇（動態含 Jetson AGX、RTX 4070 與學校電腦外網通道） -->
       <div v-if="hubTab === 'ollama'" class="flex items-center gap-2 text-xs">
         <span class="rm-text-muted">{{ $t('目標節點') }}</span>
-        <select v-model="pullTarget" class="bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs rm-text outline-none">
-          <option value="jetson_agx">{{ $t('Jetson AGX Xavier (24/7 常駐)') }}</option>
-          <option value="pc">{{ $t('Nono RTX 4070 PC (彈性算力池)') }}</option>
-          <option value="both">{{ $t('⚡ 雙節點同時同步 (Xavier + 4070)') }}</option>
+        <select v-model="pullTarget" class="bg-white border border-[#E5E7EB] rounded-md px-2.5 py-1.5 text-xs text-[#111827] outline-none">
+          <option value="jetson_agx">{{ $t('Jetson AGX Xavier（24/7 常駐）') }}</option>
+          <option v-for="pc in poolNodes" :key="pc.id" :value="pc.id">
+            {{ pc.name }}（{{ pc.online ? '在線' : '離線' }}{{ pc.ip === '127.0.0.1' ? ' · 外網通道' : '' }}）
+          </option>
+          <option value="all">{{ $t('全節點同步（所有在線算力節點含學校電腦）') }}</option>
         </select>
       </div>
     </div>
@@ -463,11 +464,22 @@ async function ackNewReleases() {
   } catch {}
 }
 
+const poolNodes = ref([])
+
+async function loadPoolNodes() {
+  try {
+    const res = await apiFetch('/api/compute-pool/overview')
+    poolNodes.value = res.elastic_pc_nodes || []
+  } catch {}
+}
+
 function onAutoRefresh() {
   pollPullStatus()
+  loadPoolNodes()
 }
 
 onMounted(async () => {
+  loadPoolNodes()
   loadOllama(false)
   await pollPullStatus()
   if (pullJobs.value.some(j => j.active)) ensurePullPolling()

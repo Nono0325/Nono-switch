@@ -608,8 +608,8 @@ class ModelHubService:
         started: List[Dict[str, Any]] = []
         warnings: List[str] = []
 
-        want_agx = tgt in ("jetson_agx", "both")
-        want_pc = tgt in ("pc", "both") or (tgt not in ("jetson_agx", "both", "pc"))
+        want_agx = tgt in ("jetson_agx", "both", "all")
+        want_pc = tgt in ("pc", "both", "all") or (tgt not in ("jetson_agx", "both", "all", "pc"))
 
         if want_agx:
             cur_task = self._pull_tasks.get("jetson_agx")
@@ -622,23 +622,33 @@ class ModelHubService:
         if want_pc:
             ov = self.listener.compute_pool.get_pool_overview(snapshot=snapshot)
             pcs = ov.get("elastic_pc_nodes") or []
-            pc_node = None
-            if tgt not in ("pc", "both"):
-                pc_node = next((p for p in pcs if p["id"] == tgt), None)
-            if pc_node is None and pcs:
-                pc_node = next((p for p in pcs if p.get("online")), pcs[0])
-            if pc_node and pc_node.get("online"):
-                try:
-                    await self.listener.compute_pool.proxy_agent_action(
-                        pc_node["id"], "/api/compute/models/pull", {"model": clean}
-                    )
-                    started.append({"node_id": pc_node["id"], "node_name": pc_node["name"], "model": clean})
-                except Exception as e:
-                    warnings.append(f"{pc_node['name']} 拉取啟動失敗：{e}")
+            targets: List[Dict[str, Any]] = []
+            if tgt in ("both", "all"):
+                targets = [p for p in pcs if p.get("online")]
+            elif tgt == "pc":
+                cand = next((p for p in pcs if p.get("online")), pcs[0] if pcs else None)
+                if cand:
+                    targets = [cand]
             else:
-                if tgt == "pc":
-                    raise ValueError("彈性電腦算力節點 (RTX 4070 PC) 目前離線或休眠中，請先 WoL 喚醒或改拉取至 AGX Xavier")
-                warnings.append("RTX 4070 PC 目前離線，已先為常駐 AGX Xavier 啟動下載")
+                cand = next((p for p in pcs if p["id"] == tgt), None)
+                if cand:
+                    targets = [cand]
+
+            online_targets = [p for p in targets if p.get("online")]
+            if online_targets:
+                for pc_node in online_targets:
+                    try:
+                        await self.listener.compute_pool.proxy_agent_action(
+                            pc_node["id"], "/api/compute/models/pull", {"model": clean}
+                        )
+                        started.append({"node_id": pc_node["id"], "node_name": pc_node["name"], "model": clean})
+                    except Exception as e:
+                        warnings.append(f"{pc_node['name']} 拉取啟動失敗：{e}")
+            else:
+                if tgt not in ("both", "all"):
+                    label = targets[0]["name"] if targets else tgt
+                    raise ValueError(f"算力節點 ({label}) 目前離線或尚未就緒，請確認連線後再試")
+                warnings.append("目前沒有在線的彈性電腦算力節點，已先為常駐 AGX Xavier 啟動下載")
 
         self.listener.audit_2fa.record(
             actor=actor,

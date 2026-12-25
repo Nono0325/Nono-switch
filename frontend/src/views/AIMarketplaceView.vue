@@ -1,12 +1,12 @@
 <template>
   <div class="space-y-6">
-    <div class="bg-gradient-to-r from-emerald-950/70 via-rack-panel to-slate-900 border border-emerald-500/30 rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div class="bg-white border border-[#E5E7EB] rounded-lg p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
       <div>
-        <h2 class="text-lg sm:text-xl font-bold text-emerald-300">{{ $t('🤖 邊緣 AI 算力中樞 & 一鍵應用市集') }}</h2>
-        <p class="text-xs text-slate-400 mt-1">{{ $t('將跨機 Ollama 推論、Open WebUI 免密對話台與 OpenClaw 自動配對代理封裝為一鍵部署卡片') }}</p>
+        <h2 class="text-base sm:text-lg font-semibold text-[#111827]">{{ $t('邊緣 AI 算力中樞與應用市集') }}</h2>
+        <p class="text-xs text-[#6B7280] mt-1 leading-relaxed">{{ $t('統一調度 Jetson AGX、RTX 4070 與學校電腦（外網加密通道）之 Ollama 算力池、批次佇列與模型雷達。') }}</p>
       </div>
-      <button @click="loadMarketplace" class="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 self-start md:self-auto">
-        {{ $t('🔄 重新整理服務狀態') }}
+      <button @click="loadMarketplace" class="px-3.5 py-2 rounded-md bg-white border border-[#E5E7EB] hover:bg-[#F3F4F6] text-xs font-medium text-[#111827] transition duration-150 self-start md:self-auto">
+        {{ $t('重新整理狀態') }}
       </button>
     </div>
 

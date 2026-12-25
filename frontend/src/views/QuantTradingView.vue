@@ -1,41 +1,42 @@
 <template>
   <div class="space-y-5">
-    <div class="rounded-2xl border p-4 sm:p-5 shadow-lg transition"
-      :class="isLockedDown ? 'bg-rose-950/60 border-rose-500/60' : 'bg-gradient-to-r from-emerald-950/50 via-rack-panel to-slate-900 border-emerald-500/35'">
+    <div class="rounded-lg border p-4 sm:p-5 bg-white transition duration-150"
+      :class="isLockedDown ? 'border-[#EF4444]' : 'border-[#E5E7EB]'">
       <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div class="space-y-1.5">
           <div class="flex items-center gap-2 flex-wrap">
-            <span class="text-base sm:text-lg font-bold text-white">{{ $t('📈 Rack Quant · OKX 帳戶監控與量化中心') }}</span>
-            <span class="text-[11px] px-2.5 py-0.5 rounded-full border font-bold"
-              :class="isLockedDown ? 'bg-rose-600/30 text-rose-200 border-rose-400' : (overview.execution_mode === 'live' ? 'bg-amber-500/20 text-amber-300 border-amber-400/50' : 'bg-emerald-500/20 text-emerald-300 border-emerald-400/40')">
-              {{ isLockedDown ? $t('🛑 風控鎖死 / 急停生效中') : (overview.execution_mode === 'live' ? $t('⚡ OKX 實盤模式 (現貨 1x)') : (overview.execution_mode === 'okx_demo' ? $t('🧪 OKX 官方模擬盤 (x-simulated-trading: 1)') : $t('🧪 本地即時紙上模擬 (零資金風險)'))) }}
+            <span class="text-base sm:text-lg font-semibold text-[#111827]">{{ $t('Rack Quant · OKX 帳戶監控與量化中心') }}</span>
+            <span class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full border font-medium"
+              :class="isLockedDown ? 'bg-[#FEF2F2] text-[#991B1B] border-[#FECACA]' : 'bg-[#F8F9FA] text-[#111827] border-[#E5E7EB]'">
+              <span class="w-1.5 h-1.5 rounded-full" :class="isLockedDown ? 'bg-[#EF4444]' : 'bg-[#10B981]'"></span>
+              {{ isLockedDown ? $t('風控鎖死 / 急停生效中') : (overview.execution_mode === 'live' ? $t('OKX 實盤模式 (現貨 1x)') : (overview.execution_mode === 'okx_demo' ? $t('OKX 官方模擬盤') : $t('本地即時紙上模擬'))) }}
             </span>
-            <span class="text-[10px] px-2 py-0.5 rounded bg-slate-900 border border-slate-700 text-slate-300 font-mono">
-              {{ overview.live_unlock?.eligible ? $t('僅限現貨 1x · 實盤門檻已解鎖') : $t('僅限現貨 1x · 實盤物理鎖定中') }}
+            <span class="text-[10px] px-2 py-0.5 rounded bg-[#F8F9FA] border border-[#E5E7EB] text-[#6B7280] font-mono tabular-nums">
+              {{ overview.live_unlock?.eligible ? $t('僅限現貨 1x · 實盤門檻已解鎖') : $t('僅限現貨 1x · 實盤鎖定中') }}
             </span>
           </div>
-          <p class="text-xs text-slate-300">
-            {{ $t('Pi 4 主控 24/7 硬風控執行 · Jetson AGX Xavier 定期 Purged Walk-Forward 自我學習 · 新模型須經影子擂台實戰考核方可晉升') }}
+          <p class="text-xs text-[#6B7280] leading-relaxed">
+            {{ $t('Pi 4 主控 24/7 硬風控執行 · Jetson AGX Xavier 定期 Purged Walk-Forward 自我學習 · 影子擂台實戰考核晉升') }}
           </p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
           <button @click="toggleAutoTrade" :disabled="busy"
-            class="px-3 py-2 rounded-xl border text-xs font-semibold transition"
-            :class="overview.auto_trade ? 'bg-sky-600/25 border-sky-400/50 text-sky-200' : 'bg-slate-900 border-slate-700 text-slate-400'">
-            {{ overview.auto_trade ? $t('🤖 自動模擬策略：開啟') : $t('⏸️ 自動模擬策略：暫停') }}
+            class="px-3 py-1.5 rounded-md border text-xs font-medium transition duration-150"
+            :class="overview.auto_trade ? 'bg-[#111827] border-[#111827] text-white' : 'bg-white border-[#E5E7EB] text-[#374151] hover:bg-[#F3F4F6]'">
+            {{ overview.auto_trade ? $t('自動策略：開啟') : $t('自動策略：暫停') }}
           </button>
           <button @click="runTickNow" :disabled="busy"
-            class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold transition">
-            {{ $t('🔄 立即掃描行情') }}
+            class="px-3 py-1.5 rounded-md bg-white hover:bg-[#F3F4F6] border border-[#E5E7EB] text-[#111827] text-xs font-medium transition duration-150">
+            {{ $t('立即掃描行情') }}
           </button>
           <button v-if="!isLockedDown" @click="triggerKillSwitch" :disabled="busy"
-            class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold shadow-lg shadow-rose-900/40 transition">
-            {{ $t('🛑 一鍵緊急急停 (Kill-Switch)') }}
+            class="px-3.5 py-1.5 rounded-md bg-white hover:bg-[#FEF2F2] border border-[#EF4444] text-[#991B1B] text-xs font-medium transition duration-150">
+            {{ $t('一鍵急停 (Kill-Switch)') }}
           </button>
           <button v-else @click="resetKillSwitch" :disabled="busy"
-            class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition">
-            {{ $t('🔓 解除急停與熔斷鎖定') }}
+            class="px-3.5 py-1.5 rounded-md bg-[#111827] hover:bg-[#1F2937] text-white text-xs font-medium transition duration-150">
+            {{ $t('解除急停與熔斷鎖定') }}
           </button>
         </div>
       </div>

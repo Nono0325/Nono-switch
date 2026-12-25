@@ -388,8 +388,41 @@ main .rounded-2xl {
 }
 
 /* Restrained steady status dot — no distracting pulse/bounce (GEMINI.md §3) */
-.led-pulse {
-  animation: none;
+.led-pulse,
+.animate-pulse,
+.animate-bounce {
+  animation: none !important;
+}
+
+/* Global GEMINI.md enforcement: Zero gradients, zero heavy shadows, flat hairline editorial tables */
+[class*="bg-gradient-to-"] {
+  background-image: none !important;
+}
+
+.shadow-sm,
+.shadow,
+.shadow-md,
+.shadow-lg,
+.shadow-xl,
+.shadow-2xl {
+  box-shadow: none !important;
+}
+
+[data-theme='light'] .bg-rack-panel,
+[data-theme='light'] [class*="bg-slate-900"],
+[data-theme='light'] [class*="bg-slate-950"] {
+  background-color: #ffffff !important;
+  border-color: #e5e7eb !important;
+}
+
+[data-theme='light'] table tbody tr {
+  background-color: transparent !important;
+  border-bottom: 1px solid #e5e7eb;
+  transition: background-color 150ms ease;
+}
+
+[data-theme='light'] table tbody tr:hover {
+  background-color: #f3f4f6 !important;
 }
 
 .no-scrollbar::-webkit-scrollbar {
