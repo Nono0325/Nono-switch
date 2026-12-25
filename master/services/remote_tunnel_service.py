@@ -27,6 +27,8 @@ OLLAMA_PORT_MIN = 19400
 OLLAMA_PORT_MAX = 19499
 EXTRA_PORT_MIN = 19500
 EXTRA_PORT_MAX = 19699
+MAX_STREAMS_PER_NODE = 64
+MAX_FRAME_BYTES = 131072
 NODE_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{3,48}$")
 
 
@@ -96,6 +98,12 @@ class _TunnelSession:
         writer: asyncio.StreamWriter,
         remote_port: int,
     ) -> None:
+        if len(self.streams) >= MAX_STREAMS_PER_NODE:
+            try:
+                writer.close()
+            except Exception:
+                pass
+            return
         sid = self._next_sid
         self._next_sid += 1
         ev = asyncio.Event()
@@ -518,15 +526,26 @@ class RemoteTunnelService:
         safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "-", node_id).strip("-") or "remote"
         return buf.getvalue(), f"rack-remote-node-{safe_slug}.zip"
 
-    async def handle_tunnel_ws(self, websocket: Any, client_ip: str = "") -> None:
+    async def handle_tunnel_ws(
+        self,
+        websocket: Any,
+        client_ip: str = "",
+        on_auth_fail=None,
+        on_auth_ok=None,
+    ) -> None:
         await websocket.accept()
         node_id = ""
         sess: Optional[_TunnelSession] = None
         ping_task: Optional[asyncio.Task] = None
         try:
             raw_hello = await asyncio.wait_for(websocket.receive_text(), timeout=15.0)
+            if len(raw_hello) > 8192:
+                await websocket.close(code=1009)
+                return
             hello = json.loads(raw_hello)
             if not isinstance(hello, dict) or hello.get("t") != "auth":
+                if on_auth_fail:
+                    on_auth_fail(client_ip, "")
                 await websocket.send_text(json.dumps({"t": "auth_err", "detail": "Invalid handshake"}))
                 await websocket.close(code=1008)
                 return
@@ -535,9 +554,13 @@ class RemoteTunnelService:
             token = str(hello.get("token") or "").strip()
             cfg = self.verify_tunnel_auth(node_id, token)
             if not cfg:
+                if on_auth_fail:
+                    on_auth_fail(client_ip, node_id)
                 await websocket.send_text(json.dumps({"t": "auth_err", "detail": "Invalid node_id or token"}))
                 await websocket.close(code=1008)
                 return
+            if on_auth_ok:
+                on_auth_ok(client_ip)
 
             # 若該節點已有舊連線，平滑關閉舊通道
             old = self._sessions.pop(node_id, None)
@@ -614,6 +637,10 @@ class RemoteTunnelService:
 
             while True:
                 raw_msg = await websocket.receive_text()
+                if len(raw_msg) > MAX_FRAME_BYTES:
+                    logger.warning("[外網反向通道] 節點 %s 傳送超過上限幀 (%d bytes)，強制斷線", node_id, len(raw_msg))
+                    await websocket.close(code=1009)
+                    break
                 try:
                     pkt = json.loads(raw_msg)
                 except Exception:

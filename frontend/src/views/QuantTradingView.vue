@@ -88,6 +88,8 @@
       </button>
     </div>
 
+    <ArbitrageGridCard v-if="quantTab === 'market' || quantTab === 'account'" @toast="(m, tp) => $emit('toast', m, tp)" />
+
     <!-- ================================================================ -->
     <!-- TAB 1：🏦 帳戶與今日復盤（每日打開最先看的核心畫面）                 -->
     <!-- ================================================================ -->
@@ -873,6 +875,7 @@ import { apiFetch, getAuthToken } from '../api'
 import { useI18n } from '../i18n'
 import QuantBacktestCard from '../components/QuantBacktestCard.vue'
 import LocalModelSelect from '../components/LocalModelSelect.vue'
+import ArbitrageGridCard from '../components/ArbitrageGridCard.vue'
 
 const { t, locale } = useI18n()
 const emit = defineEmits(['toast', 'navigate'])

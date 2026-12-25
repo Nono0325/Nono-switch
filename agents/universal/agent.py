@@ -173,6 +173,9 @@ def _ollama_req(method: str, path: str, body=None, timeout: float = 2.5):
         return json.loads(raw) if raw.strip() else {}
 
 
+_TUNNEL_MODE = False
+
+
 def ensure_ollama_running() -> bool:
     try:
         _ollama_req("GET", "/api/tags", timeout=1.5)
@@ -184,7 +187,7 @@ def ensure_ollama_running() -> bool:
         return False
     port = int(_COMPUTE_PREFS.get("ollama_port") or OLLAMA_PORT)
     env = os.environ.copy()
-    env["OLLAMA_HOST"] = f"0.0.0.0:{port}"
+    env["OLLAMA_HOST"] = f"{'127.0.0.1' if _TUNNEL_MODE else '0.0.0.0'}:{port}"
     env["OLLAMA_CONTEXT_LENGTH"] = "8192"
     env["OLLAMA_FLASH_ATTENTION"] = "1"
     env["OLLAMA_KV_CACHE_TYPE"] = "q4_0"
@@ -776,9 +779,6 @@ def udp_beacon_loop():
         time.sleep(5)
 
 
-threading.Thread(target=udp_beacon_loop, daemon=True).start()
-
-
 def trigger_power(cmd_name: str):
     if (
         sys.platform == "win32"
@@ -1310,7 +1310,10 @@ if __name__ == "__main__":
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w", encoding="utf-8")
     _tunnel_cfg = _load_tunnel_config_from_cli()
+    _bind_host = "0.0.0.0"
     if _tunnel_cfg.get("master_ws_url") and _tunnel_cfg.get("tunnel_token"):
+        _TUNNEL_MODE = True
+        _bind_host = "127.0.0.1"
         if _tunnel_cfg.get("node_id"):
             DEVICE_ID = str(_tunnel_cfg["node_id"])
         _PAIRED_AGENT_TOKEN = str(_tunnel_cfg["tunnel_token"])
@@ -1318,13 +1321,15 @@ if __name__ == "__main__":
             _COMPUTE_PREFS["compute_pool_enabled"] = True
             _COMPUTE_PREFS["auto_join_on_boot"] = True
         threading.Thread(target=_run_reverse_tunnel_loop, args=(_tunnel_cfg,), daemon=True).start()
+    else:
+        threading.Thread(target=udp_beacon_loop, daemon=True).start()
     # 若使用者設定「開機自動併入運算節點」，開機啟動 Agent 時自動拉起本機 Ollama 供區網/通道使用
     if _COMPUTE_PREFS.get("compute_pool_enabled") and _COMPUTE_PREFS.get("auto_join_on_boot", True):
         threading.Thread(target=ensure_ollama_running, daemon=True).start()
     if HAS_FASTAPI:
         try:
-            uvicorn.run(app, host="0.0.0.0", port=PORT, reload=False, log_config=None)
+            uvicorn.run(app, host=_bind_host, port=PORT, reload=False, log_config=None)
             sys.exit(0)
         except Exception:
             pass
-    ThreadedHTTPServer(("0.0.0.0", PORT), UniversalHTTPHandler).serve_forever()
+    ThreadedHTTPServer((_bind_host, PORT), UniversalHTTPHandler).serve_forever()

@@ -119,6 +119,21 @@ class TestV142RemoteTunnel(unittest.TestCase):
                 th.join(timeout=5.0)
                 self.assertEqual(received_by_local, [b"PONG_FROM_SCHOOL"])
 
+            # Verify OKX arbitrage & dynamic grid calculation
+            arb = listener.quant.get_arbitrage_and_grid_overview(capital_usdt=1000.0)
+            self.assertEqual(arb["capital_usdt"], 1000.0)
+            self.assertGreaterEqual(len(arb["items"]), 1)
+            self.assertIn("grid", arb["items"][0])
+
+            # Verify kiosk role is blocked from /ws/rack and /ws/ssh
+            kiosk_tok = listener.db.security.issue_jwt("iphone6", role="kiosk")
+            with self.assertRaises(Exception):
+                with client.websocket_connect(f"/ws/rack?token={kiosk_tok}"):
+                    pass
+            with self.assertRaises(Exception):
+                with client.websocket_connect(f"/ws/ssh/master_pi?token={kiosk_tok}"):
+                    pass
+
 
 if __name__ == "__main__":
     unittest.main()

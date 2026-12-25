@@ -147,6 +147,10 @@ def create_quant_router(listener) -> APIRouter:
     def list_quant_daily_digests(limit: int = Query(10)):
         return {"digests": listener.quant.list_daily_digests(limit=limit)}
 
+    @router.get("/api/quant/arbitrage/overview")
+    def get_quant_arbitrage_overview(capital_usdt: float = Query(0.0)):
+        return listener.quant.get_arbitrage_and_grid_overview(capital_usdt=capital_usdt)
+
     @router.get("/api/quant/export.csv")
     def export_quant_orders_csv():
         csv_text = listener.quant.export_orders_csv()

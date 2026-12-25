@@ -2279,3 +2279,79 @@ class QuantTradingEngine:
             "orders": orders,
             "risk_events": risk_events,
         }
+
+    def get_arbitrage_and_grid_overview(self, capital_usdt: float = 0.0) -> Dict[str, Any]:
+        """計算 OKX 期現資金費率套利（Delta-Neutral）與動態區間網格建議參數（純即時運算，零額外 API 負載）"""
+        pf = self._get_portfolio_state("champion")
+        eff_cap = float(capital_usdt or 0.0)
+        if eff_cap <= 0:
+            eff_cap = float(pf.get("equity_usdt") or 100.0)
+        eff_cap = max(10.0, eff_cap)
+
+        roundtrip_fee_rate = 0.0020  # 現貨 0.10% + 永續 0.05% 雙邊估算 ≈ 0.20%
+        items: List[Dict[str, Any]] = []
+
+        symbols = list(self.public_cfg.get("symbols") or ["BTC-USDT", "ETH-USDT", "SOL-USDT"])
+        for sym in symbols:
+            mkt = self.market_cache.get(sym) or {}
+            candles = self.candles_cache.get(sym) or []
+            last_px = float(mkt.get("last") or (candles[-1]["close"] if candles else 0.0) or 0.0)
+            fr = float(mkt.get("funding_rate") or 0.0)
+            daily_rate = fr * 3.0  # 每 8 小時結算一次，每日 3 次
+            apr_pct = round(daily_rate * 365.0 * 100.0, 2)
+            est_daily_usdt = round(eff_cap * daily_rate, 4)
+            est_monthly_usdt = round(est_daily_usdt * 30.0, 2)
+            breakeven_days = round(roundtrip_fee_rate / daily_rate, 1) if daily_rate > 1e-7 else None
+
+            if apr_pct >= 10.0 and breakeven_days is not None and breakeven_days <= 10.0:
+                arb_verdict = "適合建倉"
+            elif apr_pct > 0:
+                arb_verdict = "觀望（費率偏低）"
+            else:
+                arb_verdict = "禁止建倉（負費率）"
+
+            # 動態區間網格：依近期 K 線高低點估算合理震盪區間與每格淨利
+            lows = [float(c.get("low") or last_px) for c in candles[-96:] if c.get("low")] if candles else []
+            highs = [float(c.get("high") or last_px) for c in candles[-96:] if c.get("high")] if candles else []
+            if lows and highs and last_px > 0:
+                hi_24 = max(highs)
+                lo_24 = min(lows)
+                span_pct = max(0.025, min(0.18, ((hi_24 - lo_24) / last_px) * 1.25))
+            else:
+                span_pct = 0.06
+
+            lower_px = round(last_px * (1.0 - span_pct / 2.0), 4) if last_px > 0 else 0.0
+            upper_px = round(last_px * (1.0 + span_pct / 2.0), 4) if last_px > 0 else 0.0
+            grid_count = max(6, min(20, int(round((span_pct * 100.0) / 0.65))))
+            gross_step_pct = (span_pct * 100.0) / grid_count
+            net_grid_profit_pct = round(max(0.0, gross_step_pct - 0.16), 2)  # 扣除 Maker/Taker 雙邊手續費
+            min_grid_capital_usdt = round(grid_count * 6.0, 1)
+
+            items.append({
+                "symbol": sym,
+                "last_price": round(last_px, 4),
+                "change_24h_pct": round(float(mkt.get("change_24h_pct") or 0.0), 2),
+                "funding_rate_8h_pct": round(fr * 100.0, 4),
+                "funding_apr_pct": apr_pct,
+                "est_daily_usdt": est_daily_usdt,
+                "est_monthly_usdt": est_monthly_usdt,
+                "breakeven_days": breakeven_days,
+                "arb_verdict": arb_verdict,
+                "grid": {
+                    "lower_price": lower_px,
+                    "upper_price": upper_px,
+                    "range_pct": round(span_pct * 100.0, 2),
+                    "grid_count": grid_count,
+                    "net_profit_per_grid_pct": net_grid_profit_pct,
+                    "min_capital_usdt": min_grid_capital_usdt,
+                },
+            })
+
+        best = max(items, key=lambda x: x["funding_apr_pct"]) if items else None
+        return {
+            "capital_usdt": round(eff_cap, 2),
+            "updated_at": int(self.last_tick_ts or time.time()),
+            "best_symbol": best["symbol"] if best else "",
+            "best_apr_pct": best["funding_apr_pct"] if best else 0.0,
+            "items": items,
+        }

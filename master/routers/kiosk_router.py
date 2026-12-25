@@ -4,8 +4,11 @@
 
 import asyncio
 import os
+from concurrent.futures import ThreadPoolExecutor
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
+
+_MEDIA_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="kiosk-media")
 
 
 def create_kiosk_router(listener) -> APIRouter:
@@ -125,7 +128,7 @@ def create_kiosk_router(listener) -> APIRouter:
         vid = str((payload or {}).get("video_id") or "")
         loop = asyncio.get_running_loop()
         try:
-            return await loop.run_in_executor(None, listener.kiosk_music.prepare_audio, vid)
+            return await loop.run_in_executor(_MEDIA_EXECUTOR, listener.kiosk_music.prepare_audio, vid)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
@@ -150,7 +153,7 @@ def create_kiosk_router(listener) -> APIRouter:
         vid = str((payload or {}).get("video_id") or "")
         loop = asyncio.get_running_loop()
         try:
-            return await loop.run_in_executor(None, listener.kiosk_music.prepare_video, vid)
+            return await loop.run_in_executor(_MEDIA_EXECUTOR, listener.kiosk_music.prepare_video, vid)
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
@@ -336,7 +339,7 @@ def create_kiosk_router(listener) -> APIRouter:
             if action == "cast_track":
                 vid = str(p.get("video_id") or "").strip()
                 loop = asyncio.get_running_loop()
-                prep = await loop.run_in_executor(None, listener.kiosk_music.prepare_audio, vid)
+                prep = await loop.run_in_executor(_MEDIA_EXECUTOR, listener.kiosk_music.prepare_audio, vid)
                 local_ip = detect_local_ip()
                 port = int(os.environ.get("RACKMASTER_PORT", "8080"))
                 media_url = f"http://{local_ip}:{port}{prep['stream_url']}"
@@ -365,5 +368,34 @@ def create_kiosk_router(listener) -> APIRouter:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"音箱控制失敗：{e}")
+
+    @router.post("/api/kiosk/speakers/announce")
+    async def announce_kiosk_speaker(payload: dict):
+        """透過 Home Assistant TTS 向 Google Nest Mini 播報繁體中文語音訊息"""
+        p = payload or {}
+        message = str(p.get("message") or "").strip()[:240]
+        if not message:
+            raise HTTPException(status_code=400, detail="請輸入要播報的語音訊息")
+        entity_id = str(p.get("entity_id") or "").strip()
+        if not entity_id:
+            players = await listener.ha.list_media_players()
+            if not players:
+                raise HTTPException(status_code=404, detail="找不到可用的智慧音箱實體")
+            entity_id = players[0]["entity_id"]
+        if not entity_id.startswith("media_player."):
+            raise HTTPException(status_code=400, detail="無效的音箱實體 ID")
+
+        last_err = ""
+        for svc_domain, svc_name, svc_data in (
+            ("tts", "google_translate_say", {"entity_id": entity_id, "message": message, "language": "zh-TW"}),
+            ("tts", "cloud_say", {"entity_id": entity_id, "message": message, "language": "zh-TW"}),
+            ("tts", "speak", {"entity_id": "tts.google_en_com", "media_player_entity_id": entity_id, "message": message}),
+        ):
+            try:
+                res = await listener.ha.call_service(svc_domain, svc_name, svc_data)
+                return {"status": "ok", "entity_id": entity_id, "service": f"{svc_domain}.{svc_name}", "message": message, "result": res}
+            except Exception as e:
+                last_err = str(e)
+        raise HTTPException(status_code=502, detail=f"音箱語音播報失敗（請確認 Home Assistant 已啟用 TTS 服務）：{last_err}")
 
     return router

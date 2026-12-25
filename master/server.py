@@ -306,6 +306,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         ("/api/cs-grad/programs/scan", 6, 60),
         ("/api/cs-grad/ai/", 12, 60),
         ("/api/plugin-apps/net-diag/", 25, 60),
+        ("/api/v80/honeypot/report", 10, 60),
     )
 
     @app.middleware("http")
@@ -1101,7 +1102,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     @app.websocket("/ws/rack")
     async def websocket_rack_stream(websocket: WebSocket):
         claims = _verify_ws_jwt(websocket, listener.db)
-        if not claims or claims.get("role", "admin") == "viewer":
+        if not claims or claims.get("role", "admin") not in ("admin", "operator"):
             await websocket.close(code=1008)
             return
         await websocket.accept()
@@ -1122,12 +1123,11 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         websocket: WebSocket,
         device_id: str,
         username: str = Query(""),
-        password: str = Query(None),
         cols: int = Query(100),
         rows: int = Query(30),
     ):
         claims = _verify_ws_jwt(websocket, listener.db)
-        if not claims or claims.get("role", "admin") == "viewer":
+        if not claims or claims.get("role", "") != "admin":
             await websocket.close(code=1008)
             return
 
@@ -1136,7 +1136,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             master_sec = listener.db.get_service_config("master", include_secrets=True)
             target_ip = "127.0.0.1"
             eff_user = username if (username and username != "root") else (master_sec.get("ssh_user") or (dev or {}).get("ssh_user") or detect_default_user())
-            eff_pass = password or master_sec.get("ssh_pass") or (dev or {}).get("ssh_pass") or ""
+            eff_pass = master_sec.get("ssh_pass") or (dev or {}).get("ssh_pass") or ""
         else:
             if not dev:
                 await websocket.accept()
@@ -1145,7 +1145,7 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
                 return
             target_ip = dev.get("ip")
             eff_user = username if (username and username != "root") else dev.get("ssh_user", "root")
-            eff_pass = password or dev.get("ssh_pass", "")
+            eff_pass = dev.get("ssh_pass", "")
 
         await SSHWebBridge.handle_ssh_session(
             websocket=websocket,
@@ -1417,16 +1417,21 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 
     @app.websocket("/api/tunnel/ws")
     async def remote_tunnel_websocket(websocket: WebSocket):
-        client_ip = ""
-        try:
-            client_ip = (
-                websocket.headers.get("cf-connecting-ip")
-                or websocket.headers.get("x-forwarded-for", "").split(",")[0].strip()
-                or (websocket.client.host if websocket.client else "")
-            )
-        except Exception:
-            pass
-        await listener.remote_tunnel.handle_tunnel_ws(websocket, client_ip=client_ip)
+        direct_host = (websocket.client.host if websocket.client else "") or ""
+        client_ip = direct_host
+        if _is_trusted_proxy(direct_host):
+            cf_ip = (websocket.headers.get("cf-connecting-ip") or "").strip()
+            xff = (websocket.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+            client_ip = cf_ip or xff or direct_host
+        if listener.firewall.is_ip_blocked(client_ip):
+            await websocket.close(code=1008)
+            return
+        await listener.remote_tunnel.handle_tunnel_ws(
+            websocket,
+            client_ip=client_ip,
+            on_auth_fail=lambda ip, nid: listener.firewall.record_login_failure(ip, username=f"tunnel:{nid or 'unknown'}"),
+            on_auth_ok=lambda ip: listener.firewall.record_login_success(ip),
+        )
 
     # --- 公開靜態政策頁 (/privacy, /terms — 免登入，供 Google OAuth 同意畫面連結使用) ---
     def _render_editorial_legal_page(title: str, subtitle: str, body_html: str) -> HTMLResponse:
