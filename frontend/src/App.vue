@@ -187,6 +187,13 @@
                 <span class="hidden sm:inline">{{ snapshot.night_mode?.active ? $t('喚醒機櫃') : $t('夜間模式') }}</span>
               </button>
 
+              <button @click="toggleTheme"
+                class="px-2.5 h-8 rounded-md rm-btn-ghost inline-flex items-center gap-1.5 text-xs font-medium"
+                :title="theme === 'dark' ? $t('切換淺色極簡主題') : $t('切換深色黑曜主題')">
+                <EditorialIcon :name="theme === 'dark' ? 'sun' : 'moon'" :size="13" />
+                <span class="hidden md:inline">{{ theme === 'dark' ? $t('淺色') : $t('深色') }}</span>
+              </button>
+
               <button @click="triggerAutoRefresh(true)"
                 class="w-8 h-8 rounded-md rm-btn-ghost inline-flex items-center justify-center"
                 :title="$t('立即刷新') + (lastRefreshLabel ? ' · ' + lastRefreshLabel : '')">

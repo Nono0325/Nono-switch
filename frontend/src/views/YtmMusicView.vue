@@ -1126,25 +1126,30 @@ onUnmounted(() => {
 <style scoped>
 .ytm-no-scrollbar::-webkit-scrollbar { display: none; }
 .ytm-no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+.ytm-shell {
+  background-color: var(--rm-surface);
+  color: var(--rm-text);
+  border-color: var(--rm-border);
+}
 .ytm-shell :deep([class*="bg-[#030303]"]),
 .ytm-shell :deep([class*="bg-black"]),
 .ytm-shell :deep([class*="bg-zinc-900"]),
 .ytm-shell :deep([class*="bg-white/["]) {
-  background-color: #F8F9FA;
-  color: #111827;
+  background-color: var(--rm-surface-2);
+  color: var(--rm-text);
 }
 .ytm-shell :deep([class*="border-white/"]) {
-  border-color: #E5E7EB;
+  border-color: var(--rm-border);
 }
 .ytm-shell :deep(input),
 .ytm-shell :deep(textarea) {
-  background-color: #FFFFFF;
-  color: #111827;
-  border-color: #E5E7EB;
+  background-color: var(--rm-surface);
+  color: var(--rm-text);
+  border-color: var(--rm-border);
 }
 .ytm-shell :deep(button.bg-\[\#111827\]),
 .ytm-shell :deep(span.bg-\[\#111827\]) {
-  background-color: #111827;
-  color: #FFFFFF;
+  background-color: var(--rm-accent);
+  color: var(--rm-accent-fg);
 }
 </style>

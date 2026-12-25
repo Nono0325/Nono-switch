@@ -401,6 +401,59 @@
       background: #FFFFFF; border: 1px solid #E5E7EB; border-radius: 8px; line-height: 1.65;
     }
     .hidden { display: none !important; }
+
+    /* iPhone 6 Kiosk 深色黑曜單色主題 (與主站 GEMINI.md 雙向同步) */
+    body.dark { background: #0B0C0E; color: #F9FAFB; }
+    body.dark .topbar,
+    body.dark .tabbar,
+    body.dark .player-dock,
+    body.dark .panel,
+    body.dark .track-list,
+    body.dark .ha-card,
+    body.dark .speaker-card,
+    body.dark .empty-state,
+    body.dark .login-wrap,
+    body.dark .imm-overlay,
+    body.dark .imm-top,
+    body.dark .imm-head-track,
+    body.dark .imm-foot { background: #111316; color: #F9FAFB; border-color: #262930; }
+    body.dark .clock-strip,
+    body.dark .kpi-strip,
+    body.dark .kpi-cell,
+    body.dark .node-row,
+    body.dark .music-row,
+    body.dark .detail-row { border-color: #262930; }
+    body.dark .brand,
+    body.dark .clock-time,
+    body.dark .metric-big,
+    body.dark .kpi-val,
+    body.dark .sec-title,
+    body.dark .music-title,
+    body.dark .player-title,
+    body.dark .ha-name,
+    body.dark .tab-btn.active { color: #F9FAFB; }
+    body.dark .clock-date,
+    body.dark .metric-sub,
+    body.dark .kpi-label,
+    body.dark .kpi-foot,
+    body.dark .sec-sub,
+    body.dark .music-sub,
+    body.dark .player-artist,
+    body.dark .tab-btn { color: #9CA3AF; }
+    body.dark .inp,
+    body.dark .subtab,
+    body.dark .mini-btn,
+    body.dark .btn,
+    body.dark .badge,
+    body.dark .ytm-pl-card { background: #181B20; color: #F9FAFB; border-color: #262930; }
+    body.dark .subtab.active,
+    body.dark .mini-btn.accent,
+    body.dark .btn.primary,
+    body.dark .imm-circle { background: #F9FAFB; color: #111827; border-color: #F9FAFB; }
+    body.dark .music-row.playing { background: #181B20; }
+    body.dark .imm-line.active { color: #F9FAFB; }
+    body.dark .imm-prog-wrap { background: #262930; }
+    body.dark .imm-prog-bar { background: #F9FAFB; }
   </style>
 </head>
 <body>
@@ -467,6 +520,7 @@
     <div class="topbar">
       <div class="brand">RACK MASTER</div>
       <div class="status-pills">
+        <button id="btnKioskTheme" class="badge" style="cursor:pointer;" onclick="toggleKioskTheme()">深色</button>
         <span id="pillStorage" class="badge ok">SSD</span>
         <span id="pillBat" class="badge">--%</span>
         <span id="pillNet" class="badge ok">在線</span>
@@ -641,6 +695,8 @@
   <script>
     (function () {
       var TOKEN_KEY = "rm_kiosk_jwt_v1";
+      var THEME_KEY = "rm_kiosk_theme_v1";
+      var kioskDark = false;
       var currentTab = "overview";
       var lastAlertKey = "";
       var pollTimer = null;
@@ -683,6 +739,22 @@
       var SVG_PAUSE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="5" x2="8" y2="19"></line><line x1="16" y1="5" x2="16" y2="19"></line></svg>';
 
       function $(id) { return document.getElementById(id); }
+
+      function applyKioskTheme(isDark) {
+        kioskDark = !!isDark;
+        document.body.className = kioskDark ? "dark" : "";
+        var btn = $("btnKioskTheme");
+        if (btn) btn.innerHTML = kioskDark ? "淺色" : "深色";
+        try { localStorage.setItem(THEME_KEY, kioskDark ? "dark" : "light"); } catch (e) {}
+      }
+
+      window.toggleKioskTheme = function () {
+        applyKioskTheme(!kioskDark);
+      };
+
+      try {
+        if (localStorage.getItem(THEME_KEY) === "dark") applyKioskTheme(true);
+      } catch (e) {}
 
       function showToast(msg) {
         var el = $("toast");

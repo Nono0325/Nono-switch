@@ -425,6 +425,97 @@ main .rounded-2xl {
   background-color: #f3f4f6 !important;
 }
 
+/* ============================================================================
+   Global Obsidian Dark Monochrome Bridge ([data-theme='dark'])
+   Ensures EVERY plugin & component (including GEMINI.md light-first panels)
+   flips cleanly to low-glare dark monochrome with zero bright-white blocks.
+   ============================================================================ */
+[data-theme='dark'] .bg-white,
+[data-theme='dark'] [class*="bg-[#FFFFFF]"],
+[data-theme='dark'] [class*="bg-[#ffffff]"] {
+  background-color: #111316 !important;
+}
+
+[data-theme='dark'] [class*="bg-[#F8F9FA]"],
+[data-theme='dark'] [class*="bg-[#f8f9fa]"],
+[data-theme='dark'] [class*="bg-[#F3F4F6]"],
+[data-theme='dark'] [class*="bg-[#f3f4f6]"] {
+  background-color: #181b20 !important;
+}
+
+[data-theme='dark'] [class*="hover:bg-[#F3F4F6]"]:hover,
+[data-theme='dark'] [class*="hover:bg-[#f3f4f6]"]:hover {
+  background-color: #20242c !important;
+}
+
+[data-theme='dark'] [class*="border-[#E5E7EB]"],
+[data-theme='dark'] [class*="border-[#e5e7eb]"],
+[data-theme='dark'] [class*="border-[#D1D5DB]"],
+[data-theme='dark'] [class*="divide-[#E5E7EB]"] > :not([hidden]) ~ :not([hidden]) {
+  border-color: #262930 !important;
+}
+
+[data-theme='dark'] [class*="border-[#111827]"] {
+  border-color: #f9fafb !important;
+}
+
+[data-theme='dark'] [class*="text-[#111827]"] {
+  color: #f9fafb !important;
+}
+
+[data-theme='dark'] [class*="text-[#374151]"],
+[data-theme='dark'] [class*="text-[#4B5563]"] {
+  color: #d1d5db !important;
+}
+
+[data-theme='dark'] [class*="text-[#6B7280]"] {
+  color: #9ca3af !important;
+}
+
+/* Invert primary charcoal buttons to high-contrast light ink in dark mode */
+[data-theme='dark'] button[class*="bg-[#111827]"],
+[data-theme='dark'] span[class*="bg-[#111827]"] {
+  background-color: #f9fafb !important;
+  color: #111827 !important;
+  border-color: #f9fafb !important;
+}
+
+[data-theme='dark'] button[class*="bg-[#111827]"]:hover {
+  background-color: #e5e7eb !important;
+}
+
+/* Semantic badges in dark mode (muted dark tint + legible light ink) */
+[data-theme='dark'] [class*="bg-[#ECFDF5]"] {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+[data-theme='dark'] [class*="text-[#065F46]"] {
+  color: #6ee7b7 !important;
+}
+[data-theme='dark'] [class*="bg-[#FEF2F2]"] {
+  background-color: rgba(239, 68, 68, 0.14) !important;
+}
+[data-theme='dark'] [class*="text-[#991B1B]"] {
+  color: #fca5a5 !important;
+}
+
+[data-theme='dark'] input,
+[data-theme='dark'] select,
+[data-theme='dark'] textarea {
+  background-color: #181b20 !important;
+  color: #f9fafb !important;
+  border-color: #373c46 !important;
+}
+
+[data-theme='dark'] table tbody tr {
+  background-color: transparent !important;
+  border-bottom: 1px solid #262930;
+  transition: background-color 150ms ease;
+}
+
+[data-theme='dark'] table tbody tr:hover {
+  background-color: #181b20 !important;
+}
+
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
