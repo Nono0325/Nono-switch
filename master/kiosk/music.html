@@ -184,11 +184,22 @@
     }
     .track-row:last-child { border-bottom: none; }
     .track-row.playing { background: #F3F4F6; }
-    .tr-thumb {
-      width: 42px; height: 42px; border-radius: 4px;
+    .tr-thumb-wrap {
+      position: relative; width: 44px; height: 44px; border-radius: 5px;
       background: #F3F4F6; border: 1px solid #E5E7EB;
-      object-fit: cover; margin-right: 10px; -webkit-flex-shrink: 0; flex-shrink: 0;
+      overflow: hidden; margin-right: 10px; -webkit-flex-shrink: 0; flex-shrink: 0;
     }
+    .tr-thumb {
+      width: 44px; height: 44px; object-fit: cover; display: block;
+    }
+    .tr-play-ov {
+      position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+      display: -webkit-flex; display: flex;
+      -webkit-align-items: center; align-items: center;
+      -webkit-justify-content: center; justify-content: center;
+      background: rgba(17, 24, 39, 0.34); color: #FFFFFF;
+    }
+    .track-row.playing .tr-play-ov { background: rgba(17, 24, 39, 0.62); }
     .tr-info { -webkit-flex: 1; flex: 1; min-width: 0; }
     .tr-title {
       font-size: 13px; font-weight: 500; color: #111827;
@@ -240,7 +251,7 @@
     body.dark .search-input, body.dark .login-input {
       background: #181B20; border-color: #262930; color: #F9FAFB;
     }
-    body.dark .cover, body.dark .tr-thumb { background: #181B20; border-color: #262930; }
+    body.dark .cover, body.dark .tr-thumb-wrap { background: #181B20; border-color: #262930; }
     body.dark .track-row { border-color: #262930; }
     body.dark .track-row.playing { background: #181B20; }
     body.dark .prog-bar { background: #262930; }
@@ -347,8 +358,17 @@
       var playSeq = 0;
       var audioEl = document.getElementById("bgAudio");
       var videoEl = document.getElementById("mvPlayer");
+      var SVG_PLAY = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+      var SVG_PAUSE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="5" x2="8" y2="19"></line><line x1="16" y1="5" x2="16" y2="19"></line></svg>';
 
       function $(id) { return document.getElementById(id); }
+
+      function trackThumb(t) {
+        if (t && t.thumb) return t.thumb;
+        if (t && t.thumbnail) return t.thumbnail;
+        if (t && t.id) return "https://i.ytimg.com/vi/" + encodeURIComponent(t.id) + "/mqdefault.jpg";
+        return "";
+      }
 
       function esc(s) {
         return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -432,13 +452,14 @@
 
       function updateMediaSession(track) {
         document.title = (track.title || "Rack 音樂") + (track.artist ? (" - " + track.artist) : "");
+        var artUrl = trackThumb(track);
         try {
           if ("mediaSession" in navigator && window.MediaMetadata) {
             navigator.mediaSession.metadata = new window.MediaMetadata({
               title: track.title || "未知曲目",
               artist: track.artist || "Rack 音樂",
               album: "Rack Master",
-              artwork: track.thumbnail ? [{ src: track.thumbnail, sizes: "256x256", type: "image/jpeg" }] : []
+              artwork: artUrl ? [{ src: artUrl, sizes: "320x180", type: "image/jpeg" }] : []
             });
             navigator.mediaSession.setActionHandler("play", function () { togglePlay(true); });
             navigator.mediaSession.setActionHandler("pause", function () { togglePlay(false); });
@@ -496,7 +517,8 @@
 
         $("nowTitle").innerHTML = esc(curTrack.title || "未命名");
         $("nowArtist").innerHTML = esc(curTrack.artist || "");
-        if (curTrack.thumbnail) $("nowCover").src = curTrack.thumbnail;
+        var cov = trackThumb(curTrack);
+        if (cov) $("nowCover").src = cov;
         updateMediaSession(curTrack);
         renderList();
 
@@ -631,8 +653,11 @@
           var ph = "";
           for (var i = 0; i < playlists.length; i++) {
             var pl = playlists[i];
+            var pThumb = pl.thumb || pl.thumbnail || "";
             ph += '<div class="track-row" onclick="openPlaylist(\'' + esc(pl.id) + '\')">'
-              + '<img class="tr-thumb" src="' + esc(pl.thumbnail || "") + '" alt="" />'
+              + '<div class="tr-thumb-wrap">'
+              + (pThumb ? ('<img class="tr-thumb" src="' + esc(pThumb) + '" onerror="this.style.display=\'none\'" alt="" />') : '')
+              + '</div>'
               + '<div class="tr-info"><div class="tr-title">' + esc(pl.title) + '</div>'
               + '<div class="tr-sub">' + esc(pl.count || "") + '</div></div>'
               + '<span class="tr-act">開啟</span></div>';
@@ -651,8 +676,13 @@
           var t = list[j];
           var isCur = curTrack && curTrack.id === t.id;
           var fn = (activeTab === "queue") ? ("playFromQueue(" + j + ")") : ("playFromList(" + j + ")");
+          var thumb = trackThumb(t);
+          var iconSvg = (isCur && !audioEl.paused) ? SVG_PAUSE : SVG_PLAY;
           html += '<div class="track-row' + (isCur ? ' playing' : '') + '" onclick="' + fn + '">'
-            + '<img class="tr-thumb" src="' + esc(t.thumbnail || "") + '" alt="" />'
+            + '<div class="tr-thumb-wrap">'
+            + (thumb ? ('<img class="tr-thumb" src="' + esc(thumb) + '" onerror="this.style.display=\'none\'" alt="" />') : '')
+            + '<div class="tr-play-ov">' + iconSvg + '</div>'
+            + '</div>'
             + '<div class="tr-info"><div class="tr-title">' + esc(t.title || "未命名") + '</div>'
             + '<div class="tr-sub">' + esc(t.artist || "") + '</div></div>'
             + '<span class="tr-act">' + (isCur ? '播放中' : '播放') + '</span></div>';
