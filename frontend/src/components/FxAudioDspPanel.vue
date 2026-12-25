@@ -17,6 +17,14 @@
       <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
+          @click="calibrationOpen = !calibrationOpen"
+          class="px-3 py-1.5 text-xs font-medium rounded border transition duration-150"
+          :class="calibrationOpen ? 'bg-[#111827] text-white border-[#111827]' : 'bg-white text-[#111827] border-[#E5E7EB] hover:bg-[#F3F4F6]'"
+        >
+          麥克風喇叭校準
+        </button>
+        <button
+          type="button"
           @click="downloadDesktopApp"
           :disabled="downloading"
           class="px-3 py-1.5 text-xs font-medium rounded border border-[#E5E7EB] bg-white text-[#111827] hover:bg-[#F3F4F6] transition duration-150"
@@ -41,6 +49,13 @@
         </button>
       </div>
     </header>
+
+    <!-- 麥克風喇叭聲學校準面板 -->
+    <SpeakerCalibrationPanel
+      v-if="calibrationOpen"
+      :dsp="dsp"
+      @apply-calibration="onApplyCalibration"
+    />
 
     <!-- 即時單色極簡頻譜條 -->
     <div class="h-12 px-3 py-2 bg-[#F8F9FA] border border-[#E5E7EB] rounded flex items-end gap-1">
@@ -109,6 +124,7 @@
 import { ref, reactive, onMounted, onUnmounted } from 'vue'
 import { apiFetch, getAuthToken } from '../api'
 import { DSP_PRESETS, EQ_LABELS } from '../utils/rackAudioDsp'
+import SpeakerCalibrationPanel from './SpeakerCalibrationPanel.vue'
 
 const props = defineProps({
   dsp: { type: Object, required: true },
@@ -128,6 +144,7 @@ const effectDefs = [
 
 const enabled = ref(true)
 const downloading = ref(false)
+const calibrationOpen = ref(false)
 const activePreset = ref('music')
 const effects = reactive({ ...DSP_PRESETS.music.effects })
 const bands = reactive([...DSP_PRESETS.music.bands])
@@ -217,6 +234,15 @@ function onBandChange(idx, val) {
 
 function resetFlat() {
   selectPreset('flat')
+}
+
+function onApplyCalibration(correctionBands) {
+  if (!Array.isArray(correctionBands) || correctionBands.length !== 9) return
+  enabled.value = true
+  activePreset.value = 'custom'
+  correctionBands.forEach((v, i) => { bands[i] = Number(v) || 0 })
+  props.dsp.resume()
+  syncToEngine()
 }
 
 function tickSpectrum() {

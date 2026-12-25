@@ -145,9 +145,9 @@ export class RackAudioDsp {
       this.compressor.release.value = 0.18
       this.makeupGain = this.ctx.createGain()
 
-      // 6. Real-time Spectrum Analyser
+      // 6. Real-time Spectrum Analyser (high-res FFT for 9-band acoustic calibration)
       this.analyser = this.ctx.createAnalyser()
-      this.analyser.fftSize = 128
+      this.analyser.fftSize = 2048
       this.analyser.smoothingTimeConstant = 0.78
 
       // Wire chain
@@ -260,12 +260,90 @@ export class RackAudioDsp {
     if (!this.analyser) return new Array(count).fill(4)
     const buf = new Uint8Array(this.analyser.frequencyBinCount)
     this.analyser.getByteFrequencyData(buf)
-    const step = Math.max(1, Math.floor(buf.length / count))
+    // Focus on musical 40Hz..16kHz bins
+    const usable = Math.min(buf.length, Math.floor(buf.length * 0.72))
+    const step = Math.max(1, Math.floor(usable / count))
     const out = []
     for (let i = 0; i < count; i++) {
       const v = buf[Math.min(buf.length - 1, i * step)] || 0
       out.push(Math.max(4, Math.round((v / 255) * 100)))
     }
     return out
+  }
+
+  /**
+   * 讀取目前播放音訊在 9 個 ISO 頻段的 dB 能量（用於「邊播音樂邊校準」比對參考）
+   */
+  getSourceBandDb() {
+    if (!this.analyser || !this.ctx) return null
+    const buf = new Float32Array(this.analyser.frequencyBinCount)
+    this.analyser.getFloatFrequencyData(buf)
+    const binHz = this.ctx.sampleRate / this.analyser.fftSize
+    return EQ_FREQS.map((freq) => {
+      const lo = Math.max(1, Math.floor((freq * 0.78) / binHz))
+      const hi = Math.min(buf.length - 1, Math.ceil((freq * 1.28) / binHz))
+      let sum = 0
+      let cnt = 0
+      for (let i = lo; i <= hi; i++) {
+        if (Number.isFinite(buf[i]) && buf[i] > -120) {
+          sum += buf[i]
+          cnt++
+        }
+      }
+      return cnt > 0 ? sum / cnt : -90
+    })
+  }
+
+  /**
+   * 播放平直頻譜粉紅噪音（供麥克風量測喇叭與房間真實頻響）
+   */
+  startPinkNoise(volume = 0.16) {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext
+    if (!this.ctx && AudioCtx) this.ctx = new AudioCtx()
+    if (!this.ctx) return false
+    if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {})
+    this.stopPinkNoise()
+
+    const sr = this.ctx.sampleRate
+    const len = sr * 3
+    const buffer = this.ctx.createBuffer(1, len, sr)
+    const out = buffer.getChannelData(0)
+    // Paul Kellet refined pink noise filter (-3 dB/octave = equal energy per octave)
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1
+      b0 = 0.99886 * b0 + white * 0.0555179
+      b1 = 0.99332 * b1 + white * 0.0750759
+      b2 = 0.96900 * b2 + white * 0.1538520
+      b3 = 0.86650 * b3 + white * 0.3104856
+      b4 = 0.55000 * b4 + white * 0.5329522
+      b5 = -0.7616 * b5 - white * 0.0168980
+      out[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.09
+      b6 = white * 0.115926
+    }
+
+    const src = this.ctx.createBufferSource()
+    src.buffer = buffer
+    src.loop = true
+    const gain = this.ctx.createGain()
+    gain.gain.value = Math.max(0.02, Math.min(0.4, volume))
+    src.connect(gain)
+    gain.connect(this.ctx.destination)
+    src.start()
+    this._pinkSrc = src
+    this._pinkGain = gain
+    return true
+  }
+
+  stopPinkNoise() {
+    try {
+      if (this._pinkSrc) {
+        this._pinkSrc.stop()
+        this._pinkSrc.disconnect()
+      }
+      if (this._pinkGain) this._pinkGain.disconnect()
+    } catch {}
+    this._pinkSrc = null
+    this._pinkGain = null
   }
 }

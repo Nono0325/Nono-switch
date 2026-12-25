@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
 META_KEY = "rack_audio_dsp_preset_v1"
+CAL_META_KEY = "rack_audio_dsp_calibration_v1"
 EXE_STORAGE_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "data",
@@ -482,6 +483,37 @@ def create_audio_dsp_router(listener) -> APIRouter:
         }
         listener.db.set_meta(META_KEY, json.dumps(state, ensure_ascii=False))
         return {"status": "ok", **state}
+
+    @router.get("/api/audio-dsp/calibration")
+    def get_speaker_calibration():
+        raw = listener.db.get_meta(CAL_META_KEY)
+        if not raw:
+            return {"has_data": False}
+        try:
+            d = json.loads(raw)
+            return d if isinstance(d, dict) else {"has_data": False}
+        except Exception:
+            return {"has_data": False}
+
+    @router.post("/api/audio-dsp/calibration")
+    def save_speaker_calibration(payload: dict = None):
+        p = payload or {}
+        measured = p.get("measured_db")
+        correction = p.get("correction_db")
+        if not isinstance(measured, list) or len(measured) != 9 or not isinstance(correction, list) or len(correction) != 9:
+            raise HTTPException(status_code=400, detail="measured_db 與 correction_db 必須為 9 段數值")
+        import time as _t
+        rec = {
+            "has_data": True,
+            "source_device": str(p.get("source_device") or "電腦麥克風")[:40],
+            "mode": str(p.get("mode") or "pink_noise")[:24],
+            "target_curve": str(p.get("target_curve") or "harman")[:24],
+            "measured_db": [round(float(v), 1) for v in measured],
+            "correction_db": [max(-9, min(9, int(round(float(v))))) for v in correction],
+            "updated_at": int(_t.time()),
+        }
+        listener.db.set_meta(CAL_META_KEY, json.dumps(rec, ensure_ascii=False))
+        return {"status": "ok", **rec}
 
     @router.get("/api/audio-dsp/RackAudioDSP.exe")
     def download_windows_audio_dsp_exe():
