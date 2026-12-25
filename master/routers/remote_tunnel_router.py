@@ -138,13 +138,14 @@ def create_remote_tunnel_router(listener, is_trusted_proxy_fn) -> APIRouter:
         _, port, token = _require_online_node(node_id)
         ps_cmd = (
             "$pr=Get-CimInstance Win32_Process -EA 0|?{$_.Name -like 'python*' -and $_.CommandLine -like '*Discord-Boot*'}|select -First 1;"
-            "$d=$null;try{$d=Invoke-RestMethod -Uri 'http://127.0.0.1:5000/api/status' -TimeoutSec 2}catch{};"
-            "$lg=@(Get-Content 'C:\\NonoCode\\Discord-Boot\\logs\\bot.log' -Tail 18 -Encoding UTF8 -EA 0);"
-            "$o=[ordered]@{running=[bool]$pr;pid=if($pr){[int]$pr.ProcessId}else{0};"
-            "mem_mb=if($pr){[Math]::Round($pr.WorkingSetSize/1MB,1)}else{0};"
-            "started_at=if($pr -and $pr.CreationDate){$pr.CreationDate.ToString('yyyy-MM-dd HH:mm:ss')}else{''};"
+            "$d=$null;try{$raw=Invoke-RestMethod -Uri 'http://127.0.0.1:5000/api/status' -TimeoutSec 2;"
+            "$d=[ordered]@{bot_name=$raw.bot_name;guilds=$raw.guilds;latency_ms=$raw.latency_ms}}catch{};"
+            "$lg=@(Get-Content 'C:\\NonoCode\\Discord-Boot\\logs\\bot.log' -Tail 12 -Encoding UTF8 -EA 0|%{$s=[string]$_;if($s.Length -gt 180){$s.Substring(0,180)+'...'}else{$s}});"
+            "$o=[ordered]@{running=[bool]$pr;pid=$(if($pr){[int]$pr.ProcessId}else{0});"
+            "mem_mb=$(if($pr){[Math]::Round($pr.WorkingSetSize/1MB,1)}else{0});"
+            "started_at=$(if($pr -and $pr.CreationDate){$pr.CreationDate.ToString('yyyy-MM-dd HH:mm:ss')}else{''});"
             "dashboard=$d;recent_logs=$lg};"
-            "$o|ConvertTo-Json -Depth 5 -Compress"
+            "$o|ConvertTo-Json -Depth 4 -Compress"
         )
         try:
             async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
