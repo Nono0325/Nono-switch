@@ -122,7 +122,7 @@ def create_remote_tunnel_router(listener, is_trusted_proxy_fn) -> APIRouter:
                 if r.status_code == 404:
                     r = await client.post(
                         f"http://127.0.0.1:{port}/api/remote/exec",
-                        json={"command": "rundll32.exe user32.dll,LockWorkStation", "timeout": 10},
+                        json={"command": "Start-Process rundll32.exe -ArgumentList 'user32.dll,LockWorkStation'", "timeout": 10},
                         headers={"X-Rack-Agent-Token": token},
                     )
                 if r.status_code >= 400:
