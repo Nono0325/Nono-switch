@@ -38,8 +38,13 @@
         </button>
       </div>
 
-      <!-- 右上角一鍵進入同步歌詞 -->
+      <!-- 右上角一鍵進入 DSP 音效與同步歌詞 -->
       <div class="flex items-center gap-2">
+        <button @click="dspOpen = !dspOpen"
+          class="px-3.5 py-1.5 rounded-md text-xs font-medium border transition duration-150"
+          :class="dspOpen ? 'bg-[#111827] text-white border-[#111827]' : 'bg-white text-[#111827] border-[#E5E7EB] hover:bg-[#F3F4F6]'">
+          {{ $t('DSP 音效') }}
+        </button>
         <button v-if="currentTrack" @click="openImmersion"
           class="px-3.5 py-1.5 rounded-md bg-[#111827] text-white text-xs font-medium hover:bg-[#1F2937] transition duration-150">
           {{ $t('同步歌詞') }}
@@ -61,7 +66,8 @@
     </nav>
 
     <!-- 主內容捲動區 -->
-    <div class="relative z-10 flex-1 overflow-y-auto px-5 py-5 pb-28 space-y-8">
+    <div class="relative z-10 flex-1 overflow-y-auto px-5 py-5 pb-28 space-y-6">
+      <FxAudioDspPanel v-if="dspOpen" :dsp="audioDsp" />
       <!-- 1. 首頁 (YouTube Music 快速選歌 + 橫向合輯架) -->
       <template v-if="activeSub === 'home'">
         <div v-if="!ytmStatus.linked" class="rounded-2xl border border-white/10 bg-white/[0.04] p-6 text-center space-y-3">
@@ -447,7 +453,7 @@
     </footer>
 
     <!-- 隱藏原生 Audio 引擎 -->
-    <audio ref="audioEl" @timeupdate="onTimeUpdate" @loadedmetadata="onMetaLoaded" @play="isPlaying = true" @pause="isPlaying = false" @ended="onEnded"></audio>
+    <audio ref="audioEl" crossorigin="anonymous" @timeupdate="onTimeUpdate" @loadedmetadata="onMetaLoaded" @play="onAudioPlay" @pause="isPlaying = false" @ended="onEnded"></audio>
 
     <!-- ====================================================================== -->
     <!-- ✨ YTM-IMMERSION 全螢幕沉浸同步歌詞模式 (Apple Music × Glassmorphism) -->
@@ -590,6 +596,8 @@
 import { ref, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n/index.js'
+import FxAudioDspPanel from '../components/FxAudioDspPanel.vue'
+import { RackAudioDsp } from '../utils/rackAudioDsp'
 
 const emit = defineEmits(['toast'])
 const { t } = useI18n()
@@ -617,6 +625,16 @@ const duration = ref(0)
 const volume = ref(0.85)
 const loopOne = ref(false)
 const audioEl = ref(null)
+const dspOpen = ref(false)
+const audioDsp = new RackAudioDsp()
+
+function onAudioPlay() {
+  isPlaying.value = true
+  if (audioEl.value) {
+    audioDsp.attach(audioEl.value)
+    audioDsp.resume()
+  }
+}
 
 const immersionOpen = ref(false)
 const immersionPanel = ref('lyrics')
