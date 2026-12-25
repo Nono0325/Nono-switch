@@ -5,10 +5,17 @@
 
 import io
 import json
+import os
 import zipfile
 from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import FileResponse
 
 META_KEY = "rack_audio_dsp_preset_v1"
+EXE_STORAGE_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "data",
+    "RackAudioDSP.exe",
+)
 
 DEFAULT_DSP_STATE = {
     "enabled": True,
@@ -30,7 +37,11 @@ import math
 import urllib.request
 import webbrowser
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk, messagebox, simpledialog
+try:
+    import winreg
+except Exception:
+    winreg = None
 
 EQ_FREQS = [115, 250, 450, 630, 1300, 2700, 5300, 7500, 13000]
 EQ_LABELS = ["115Hz", "250Hz", "450Hz", "630Hz", "1.3k", "2.7k", "5.3k", "7.5k", "13k"]
@@ -46,9 +57,63 @@ PRESETS = {
     "flat": ("原音直通", {"clarity": 0, "ambience": 0, "surround": 0, "dynamic": 0, "bass": 0}, [0, 0, 0, 0, 0, 0, 0, 0, 0]),
 }
 
-APP_DIR = os.path.dirname(os.path.abspath(__file__))
-CFG_PATH = os.path.join(APP_DIR, "dsp_config.json")
-STATE_PATH = os.path.join(APP_DIR, "dsp_state.json")
+if getattr(sys, "frozen", False):
+    APP_DIR = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    APP_DIR = os.path.dirname(os.path.abspath(__file__))
+
+def _resolve_data_dir():
+    try:
+        test_f = os.path.join(APP_DIR, ".write_test")
+        with open(test_f, "w", encoding="utf-8") as f:
+            f.write("ok")
+        os.remove(test_f)
+        return APP_DIR
+    except Exception:
+        d = os.path.join(os.environ.get("APPDATA", APP_DIR), "RackAudioDSP")
+        os.makedirs(d, exist_ok=True)
+        return d
+
+DATA_DIR = _resolve_data_dir()
+CFG_PATH = os.path.join(DATA_DIR, "dsp_config.json")
+STATE_PATH = os.path.join(DATA_DIR, "dsp_state.json")
+RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_REG_NAME = "RackAudioDSP"
+
+
+def is_autostart_enabled() -> bool:
+    if not winreg:
+        return False
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_READ) as k:
+            val, _ = winreg.QueryValueEx(k, RUN_REG_NAME)
+            return bool(val)
+    except Exception:
+        return False
+
+
+def set_autostart_enabled(enable: bool) -> tuple:
+    if not winreg:
+        return False, "僅支援 Windows 系統"
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_SET_VALUE) as k:
+            if enable:
+                if getattr(sys, "frozen", False):
+                    cmd = f'"{os.path.abspath(sys.executable)}"'
+                else:
+                    pyw = os.path.join(os.path.dirname(sys.executable), "pythonw.exe")
+                    exe = pyw if os.path.isfile(pyw) else sys.executable
+                    cmd = f'"{exe}" "{os.path.abspath(__file__)}"'
+                winreg.SetValueEx(k, RUN_REG_NAME, 0, winreg.REG_SZ, cmd)
+                return True, "已開啟 Windows 開機自動啟動"
+            else:
+                try:
+                    winreg.DeleteValue(k, RUN_REG_NAME)
+                except FileNotFoundError:
+                    pass
+                return True, "已關閉 Windows 開機自動啟動"
+    except Exception as e:
+        return False, f"設定開機自啟失敗：{e}"
 
 
 def find_eqapo_config_dir():
@@ -176,14 +241,16 @@ class RackDspGui:
 
         right = tk.Frame(hdr)
         right.pack(side="right")
-        self.btn_theme = tk.Button(right, text="淺色", command=self.toggle_theme, padx=10, pady=4, relief="solid", bd=1)
-        self.btn_theme.pack(side="left", padx=4)
-        self.btn_sync = tk.Button(right, text="從機櫃同步預設", command=self.sync_from_rack, padx=10, pady=4, relief="solid", bd=1)
-        self.btn_sync.pack(side="left", padx=4)
-        self.btn_eqapo = tk.Button(right, text="安裝系統音效引擎", command=lambda: webbrowser.open("https://sourceforge.net/projects/equalizerapo/"), padx=10, pady=4, relief="solid", bd=1)
-        self.btn_eqapo.pack(side="left", padx=4)
-        self.btn_power = tk.Button(right, text="DSP 已啟用", command=self.toggle_power, padx=12, pady=4, relief="solid", bd=1)
-        self.btn_power.pack(side="left", padx=4)
+        self.btn_theme = tk.Button(right, text="淺色", command=self.toggle_theme, padx=9, pady=4, relief="solid", bd=1)
+        self.btn_theme.pack(side="left", padx=3)
+        self.btn_autostart = tk.Button(right, text="開機自啟", command=self.toggle_autostart, padx=9, pady=4, relief="solid", bd=1)
+        self.btn_autostart.pack(side="left", padx=3)
+        self.btn_sync = tk.Button(right, text="從機櫃同步", command=self.sync_from_rack, padx=9, pady=4, relief="solid", bd=1)
+        self.btn_sync.pack(side="left", padx=3)
+        self.btn_eqapo = tk.Button(right, text="安裝系統音效引擎", command=lambda: webbrowser.open("https://sourceforge.net/projects/equalizerapo/"), padx=9, pady=4, relief="solid", bd=1)
+        self.btn_eqapo.pack(side="left", padx=3)
+        self.btn_power = tk.Button(right, text="DSP 已啟用", command=self.toggle_power, padx=11, pady=4, relief="solid", bd=1)
+        self.btn_power.pack(side="left", padx=3)
 
         # Preset row
         p_row = tk.Frame(self.container)
@@ -266,6 +333,15 @@ class RackDspGui:
 
         for b in (self.btn_theme, self.btn_sync, self.btn_eqapo):
             b.configure(bg=sf, fg=fg, activebackground=sf2, activeforeground=fg, highlightbackground=bd)
+        auto_on = is_autostart_enabled()
+        self.btn_autostart.configure(
+            text=("開機自啟: 開" if auto_on else "開機自啟: 關"),
+            bg=(ac_bg if auto_on else sf),
+            fg=(ac_fg if auto_on else fg),
+            activebackground=sf2,
+            activeforeground=fg,
+            highlightbackground=bd,
+        )
         self.btn_power.configure(
             text=("DSP 已啟用" if self.enabled.get() else "原音直通"),
             bg=(ac_bg if self.enabled.get() else sf),
@@ -326,10 +402,27 @@ class RackDspGui:
         )
         self.status_lbl.configure(text=("● " if ok else "○ ") + msg)
 
+    def toggle_autostart(self):
+        target = not is_autostart_enabled()
+        ok, msg = set_autostart_enabled(target)
+        self._apply_theme()
+        self.status_lbl.configure(text=("● " if ok else "○ ") + msg)
+
     def sync_from_rack(self):
         if not self.rack_url:
-            messagebox.showinfo("提示", "dsp_config.json 未設定機櫃網址。")
-            return
+            entered = simpledialog.askstring(
+                "設定機櫃主控網址",
+                "請輸入機櫃網址（例如 http://192.168.x.x:8080）：",
+                parent=self.root,
+            )
+            if not entered:
+                return
+            self.rack_url = entered.strip().rstrip("/")
+            try:
+                with open(CFG_PATH, "w", encoding="utf-8") as f:
+                    json.dump({"rack_url": self.rack_url}, f, ensure_ascii=False, indent=2)
+            except Exception:
+                pass
         try:
             url = f"{self.rack_url}/api/audio-dsp/preset"
             req = urllib.request.Request(url, headers={"User-Agent": "RackAudioDSP/1.0"})
@@ -389,6 +482,17 @@ def create_audio_dsp_router(listener) -> APIRouter:
         }
         listener.db.set_meta(META_KEY, json.dumps(state, ensure_ascii=False))
         return {"status": "ok", **state}
+
+    @router.get("/api/audio-dsp/RackAudioDSP.exe")
+    def download_windows_audio_dsp_exe():
+        if not os.path.isfile(EXE_STORAGE_PATH):
+            raise HTTPException(status_code=404, detail="尚未在主控端建置 RackAudioDSP.exe，請先改下載 .zip 版本")
+        return FileResponse(
+            EXE_STORAGE_PATH,
+            media_type="application/octet-stream",
+            filename="RackAudioDSP.exe",
+            headers={"Cache-Control": "no-store"},
+        )
 
     @router.get("/api/audio-dsp/windows-package.zip")
     def download_windows_audio_dsp_package(request: Request):

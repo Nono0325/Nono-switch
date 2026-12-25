@@ -21,7 +21,7 @@
           :disabled="downloading"
           class="px-3 py-1.5 text-xs font-medium rounded border border-[#E5E7EB] bg-white text-[#111827] hover:bg-[#F3F4F6] transition duration-150"
         >
-          {{ downloading ? '打包中...' : '下載 Windows 桌面版 (.zip)' }}
+          {{ downloading ? '下載中...' : '下載 Windows 版 (.exe)' }}
         </button>
         <select
           v-model="activePreset"
@@ -155,15 +155,19 @@ async function downloadDesktopApp() {
   downloading.value = true
   try {
     const tok = getAuthToken()
-    const resp = await fetch('/api/audio-dsp/windows-package.zip', {
-      headers: tok ? { Authorization: `Bearer ${tok}` } : {},
-    })
+    const headers = tok ? { Authorization: `Bearer ${tok}` } : {}
+    let resp = await fetch('/api/audio-dsp/RackAudioDSP.exe', { headers })
+    let filename = 'RackAudioDSP.exe'
+    if (!resp.ok) {
+      resp = await fetch('/api/audio-dsp/windows-package.zip', { headers })
+      filename = 'rack-audio-dsp-windows.zip'
+    }
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
     const blob = await resp.blob()
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = 'rack-audio-dsp-windows.zip'
+    a.download = filename
     document.body.appendChild(a)
     a.click()
     a.remove()
