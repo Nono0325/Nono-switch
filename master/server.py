@@ -353,6 +353,8 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
                 pass
             elif path.startswith("/api/ota/bundle/") and request.method == "GET" and listener.ota.verify_agent_token_any(request.headers.get("X-Rack-Agent-Token", "")):
                 pass
+            elif path == "/api/audio-dsp/preset" and request.method == "GET":
+                pass
             elif (path.startswith("/api/kiosk/music/stream/") or path.startswith("/api/kiosk/music/video/")) and request.method in ("GET", "HEAD"):
                 vid = path.rsplit("/", 1)[-1]
                 exp_q = request.query_params.get("exp", "0")
@@ -1360,11 +1362,13 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
             return {"status": "success", "message": "已觸發主控端平滑更新！您的加密資料庫 master/data/rackmaster.db 將完整保留。"}
         return {"status": "success", "message": f"目前版本 v{listener.ota.get_local_version()} 已處於最新開發狀態"}
 
-    # --- 模組化外網反向通道與公開靜態展示／政策路由 ---
+    # --- 模組化外網反向通道、音效 DSP 與公開靜態展示／政策路由 ---
     from routers.remote_tunnel_router import create_remote_tunnel_router
     from routers.public_pages_router import create_public_pages_router
+    from routers.audio_dsp_router import create_audio_dsp_router
     app.include_router(create_remote_tunnel_router(listener, _is_trusted_proxy))
     app.include_router(create_public_pages_router(listener))
+    app.include_router(create_audio_dsp_router(listener))
 
     # --- 靜態網頁託管 (100% 離線內嵌資源之 Vite + Vue 3 儀表板) ---
     static_dir = os.path.join(os.path.dirname(__file__), "static")

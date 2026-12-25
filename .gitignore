@@ -75,3 +75,4 @@ Thumbs.db
 
 # Local generated remote tunnel client zips (contain per-node secrets)
 rack-remote-node-*.zip
+rack-audio-dsp-windows.zip

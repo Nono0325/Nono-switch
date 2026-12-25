@@ -15,6 +15,14 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          @click="downloadDesktopApp"
+          :disabled="downloading"
+          class="px-3 py-1.5 text-xs font-medium rounded border border-[#E5E7EB] bg-white text-[#111827] hover:bg-[#F3F4F6] transition duration-150"
+        >
+          {{ downloading ? '打包中...' : '下載 Windows 桌面版 (.zip)' }}
+        </button>
         <select
           v-model="activePreset"
           @change="selectPreset(activePreset)"
@@ -99,6 +107,7 @@
 
 <script setup>
 import { ref, reactive, onMounted, onUnmounted } from 'vue'
+import { apiFetch, getAuthToken } from '../api'
 import { DSP_PRESETS, EQ_LABELS } from '../utils/rackAudioDsp'
 
 const props = defineProps({
@@ -118,21 +127,50 @@ const effectDefs = [
 ]
 
 const enabled = ref(true)
+const downloading = ref(false)
 const activePreset = ref('music')
 const effects = reactive({ ...DSP_PRESETS.music.effects })
 const bands = reactive([...DSP_PRESETS.music.bands])
 const spectrum = ref(new Array(24).fill(6))
 let rafId = null
+let syncTimer = null
 
 function persist() {
+  const payload = {
+    enabled: enabled.value,
+    preset: activePreset.value,
+    effects: { ...effects },
+    bands: [...bands],
+  }
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      enabled: enabled.value,
-      preset: activePreset.value,
-      effects: { ...effects },
-      bands: [...bands],
-    }))
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
   } catch {}
+  if (syncTimer) clearTimeout(syncTimer)
+  syncTimer = setTimeout(() => {
+    apiFetch('/api/audio-dsp/preset', { method: 'POST', body: payload }).catch(() => {})
+  }, 500)
+}
+
+async function downloadDesktopApp() {
+  downloading.value = true
+  try {
+    const tok = getAuthToken()
+    const resp = await fetch('/api/audio-dsp/windows-package.zip', {
+      headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+    })
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+    const blob = await resp.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = 'rack-audio-dsp-windows.zip'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  } catch {} finally {
+    downloading.value = false
+  }
 }
 
 function syncToEngine() {
