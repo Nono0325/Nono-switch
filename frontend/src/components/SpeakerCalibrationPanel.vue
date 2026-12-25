@@ -17,6 +17,15 @@
       <div class="flex flex-wrap items-center gap-2">
         <button
           type="button"
+          @click="toggleNoiseOnly"
+          :disabled="measuring"
+          class="px-2.5 py-1.5 text-[11px] font-medium rounded border transition duration-150 disabled:opacity-40"
+          :class="noiseOnlyPlaying ? 'border-[#111827] bg-[#111827] text-white' : 'border-[#E5E7EB] bg-white text-[#111827] hover:bg-[#F3F4F6]'"
+        >
+          {{ noiseOnlyPlaying ? '停止粉紅噪音' : '僅播粉紅噪音（供手機收音）' }}
+        </button>
+        <button
+          type="button"
           @click="loadRemoteCalibration"
           :disabled="measuring"
           class="px-2.5 py-1.5 text-[11px] font-medium rounded border border-[#E5E7EB] bg-white text-[#111827] hover:bg-[#F3F4F6] disabled:opacity-40 transition duration-150"
@@ -179,6 +188,7 @@ const mode = ref(isMobile ? 'phone_listen' : 'pink_noise')
 const targetCurve = ref('harman')
 const strength = ref(0.75)
 const measuring = ref(false)
+const noiseOnlyPlaying = ref(false)
 const progressPct = ref(0)
 const statusMsg = ref('')
 const errorState = ref(false)
@@ -232,6 +242,7 @@ function cleanupMic() {
     sampleTimer = null
   }
   props.dsp.stopPinkNoise()
+  noiseOnlyPlaying.value = false
   if (micStream) {
     micStream.getTracks().forEach((t) => t.stop())
     micStream = null
@@ -239,6 +250,22 @@ function cleanupMic() {
   if (micCtx) {
     micCtx.close().catch(() => {})
     micCtx = null
+  }
+}
+
+function toggleNoiseOnly() {
+  errorState.value = false
+  if (noiseOnlyPlaying.value) {
+    props.dsp.stopPinkNoise()
+    props.dsp.setEnabled(prevDspEnabled)
+    noiseOnlyPlaying.value = false
+    statusMsg.value = '已停止粉紅噪音。若手機已量測完成，請點「讀取手機最新量測」。'
+  } else {
+    prevDspEnabled = props.dsp.enabled
+    props.dsp.setEnabled(false)
+    props.dsp.startPinkNoise(0.16)
+    noiseOnlyPlaying.value = true
+    statusMsg.value = '正在由本機喇叭播放平直粉紅噪音（未開啟本機麥克風）——現在請用手機開啟機櫃頁面並點「開始麥克風校準」！'
   }
 }
 
@@ -270,7 +297,7 @@ async function startCalibration() {
     })
   } catch (e) {
     errorState.value = true
-    statusMsg.value = `無法開啟麥克風：${e?.message || '權限被拒絕'}`
+    statusMsg.value = `無法開啟麥克風（${e?.message || '權限被拒絕'}）：請點網址列左側圖示將「麥克風」改為允許；若要用手機收音，電腦請改點「僅播粉紅噪音（供手機收音）」。`
     return
   }
 
