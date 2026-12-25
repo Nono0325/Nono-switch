@@ -149,8 +149,16 @@
               <button
                 v-if="n.connected"
                 type="button"
+                @click="lockRemoteScreen(n)"
+                class="px-2.5 py-1.5 text-[11px] font-medium text-[#111827] bg-white border border-[#111827] rounded hover:bg-[#F3F4F6] transition duration-150"
+              >
+                鎖定螢幕
+              </button>
+              <button
+                v-if="n.connected"
+                type="button"
                 @click="openRemoteControl(n)"
-                class="px-2.5 py-1.5 text-[11px] font-medium text-[#111827] bg-[#F8F9FA] border border-[#111827] rounded hover:bg-[#F3F4F6] transition duration-150"
+                class="px-2.5 py-1.5 text-[11px] font-medium text-[#111827] bg-[#F8F9FA] border border-[#E5E7EB] rounded hover:bg-[#F3F4F6] transition duration-150"
               >
                 遠端畫面與指令
               </button>
@@ -188,6 +196,10 @@
           遠端控制：{{ remoteNode.name }} <span class="font-mono text-[#6B7280]">({{ remoteNode.node_id }})</span>
         </div>
         <div class="flex items-center gap-2">
+          <button type="button" @click="lockRemoteScreen(remoteNode)"
+            class="px-2.5 py-1 text-[11px] font-medium text-white bg-[#111827] rounded hover:bg-[#1F2937]">
+            鎖定螢幕
+          </button>
           <button type="button" @click="refreshScreen" :disabled="screenBusy"
             class="px-2.5 py-1 text-[11px] font-medium text-[#111827] bg-white border border-[#E5E7EB] rounded hover:bg-[#F3F4F6]">
             {{ screenBusy ? '擷取中...' : '刷新桌面畫面' }}
@@ -363,6 +375,16 @@ function closeRemoteControl() {
   remoteNode.value = null
   screenError.value = ''
   execOutput.value = ''
+}
+
+async function lockRemoteScreen(node) {
+  if (!node || !node.node_id) return
+  try {
+    await apiFetch(`/api/tunnel/nodes/${encodeURIComponent(node.node_id)}/lock-screen`, { method: 'POST' })
+    emit('toast', `已遠端鎖定「${node.name}」螢幕`, 'success')
+  } catch (e) {
+    emit('toast', `遠端鎖屏失敗：${e.message || e}`, 'error')
+  }
 }
 
 async function openRemoteControl(node) {

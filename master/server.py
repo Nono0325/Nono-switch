@@ -1466,6 +1466,38 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"遠端指令執行失敗：{e}")
 
+    @app.post("/api/tunnel/nodes/{node_id}/lock-screen")
+    async def proxy_remote_tunnel_lock_screen(node_id: str):
+        nodes = listener.remote_tunnel._load_nodes()
+        cfg = nodes.get(node_id)
+        if not cfg:
+            raise HTTPException(status_code=404, detail="找不到指定的遠端節點")
+        sess = listener.remote_tunnel._sessions.get(node_id)
+        if not sess or sess.closed:
+            raise HTTPException(status_code=503, detail="遠端節點目前離線")
+        token = listener.db.security.decrypt_secret(cfg.get("token_enc") or "")
+        port = int(cfg["agent_proxy_port"])
+        try:
+            async with httpx.AsyncClient(trust_env=False, timeout=15.0) as client:
+                # 優先嘗試專用 lock-screen 端點，若為舊版 Agent 則自動降級走已授權的 exec 呼叫原生 LockWorkStation
+                r = await client.post(
+                    f"http://127.0.0.1:{port}/api/remote/lock-screen",
+                    headers={"X-Rack-Agent-Token": token},
+                )
+                if r.status_code == 404:
+                    r = await client.post(
+                        f"http://127.0.0.1:{port}/api/remote/exec",
+                        json={"command": "rundll32.exe user32.dll,LockWorkStation", "timeout": 10},
+                        headers={"X-Rack-Agent-Token": token},
+                    )
+                if r.status_code >= 400:
+                    raise HTTPException(status_code=502, detail=r.text[:200])
+                return {"status": "locked", "node_id": node_id, "name": cfg.get("name") or node_id}
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"遠端鎖屏失敗：{e}")
+
     @app.websocket("/api/tunnel/ws")
     async def remote_tunnel_websocket(websocket: WebSocket):
         direct_host = (websocket.client.host if websocket.client else "") or ""

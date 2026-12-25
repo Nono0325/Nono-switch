@@ -969,6 +969,14 @@ if HAS_FASTAPI:
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    @app.post("/api/remote/lock-screen")
+    def api_remote_lock_screen(request: Request):
+        _require_token(request)
+        try:
+            return lock_local_screen()
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
 
 def capture_screen_jpeg() -> bytes:
     """擷取本機桌面即時縮圖 (JPEG)，支援 Pillow 或 Windows 內建 .NET System.Drawing（零額外依賴）"""
@@ -1003,6 +1011,26 @@ def capture_screen_jpeg() -> bytes:
         if res.returncode == 0 and res.stdout.strip():
             return base64.b64decode(res.stdout.strip())
     raise RuntimeError("目前環境不支援螢幕擷取（請確認已登入桌面或安裝 Pillow）")
+
+
+def lock_local_screen() -> dict:
+    """立即鎖定本機作業系統螢幕 (Windows / macOS / Linux)"""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ok = bool(ctypes.windll.user32.LockWorkStation())
+            if ok:
+                return {"status": "locked", "platform": "win32"}
+        except Exception:
+            pass
+        subprocess.Popen(["rundll32.exe", "user32.dll,LockWorkStation"], creationflags=_SUBPROC_FLAGS)
+        return {"status": "locked", "platform": "win32"}
+    elif sys.platform == "darwin":
+        subprocess.Popen(["pmset", "displaysleepnow"])
+        return {"status": "locked", "platform": "darwin"}
+    else:
+        subprocess.Popen(["loginctl", "lock-session"])
+        return {"status": "locked", "platform": "linux"}
 
 
 def run_remote_command(cmd: str, timeout: int = 20) -> dict:
@@ -1129,6 +1157,11 @@ class UniversalHTTPHandler(http.server.BaseHTTPRequestHandler):
                 ))
             except Exception as e:
                 self.send_json({"detail": str(e)}, 400)
+        elif path == "/api/remote/lock-screen":
+            try:
+                self.send_json(lock_local_screen())
+            except Exception as e:
+                self.send_json({"detail": str(e)}, 500)
         else:
             self.send_json({"error": "Not Found"}, 404)
 
