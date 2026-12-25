@@ -188,6 +188,9 @@
                   <span class="px-1.5 py-0.2 rounded-full border text-[10px]" :class="fitBadgeClass(tg.fit?.tier)">
                     {{ fitLabel(tg.fit?.tier) }}
                   </span>
+                  <span v-if="schoolNode" class="px-1.5 py-0.2 rounded-full border text-[10px]" :class="schoolFitInfo(tg.size_gb, tg.size_label).cls">
+                    {{ schoolFitInfo(tg.size_gb, tg.size_label).label }}
+                  </span>
                 </div>
                 <button @click="pullSpecific(tg.tag)" :disabled="tg.is_cloud"
                   class="px-2.5 py-1 rounded bg-sky-600 hover:bg-sky-500 disabled:opacity-40 text-white font-semibold shrink-0">
@@ -239,6 +242,9 @@
               <span class="px-1.5 py-0.5 rounded border text-[10px]"
                 :class="hm.fit_agx === 'optimal' ? 'border-emerald-500/40 text-emerald-300' : 'border-slate-600 text-slate-400'">
                 AGX 2GB: {{ hm.fit_agx === 'optimal' ? $t('可直跑') : $t('不建議') }}
+              </span>
+              <span v-if="schoolNode" class="px-1.5 py-0.5 rounded border text-[10px]" :class="schoolHfFit(hm.arch).cls">
+                {{ schoolHfFit(hm.arch).label }}
               </span>
             </div>
             <p class="rm-text-secondary">{{ hm.note }}</p>
@@ -465,6 +471,56 @@ async function ackNewReleases() {
 }
 
 const poolNodes = ref([])
+
+const schoolNode = computed(() => {
+  const list = poolNodes.value || []
+  return list.find(n => n.id === 'school_pc' || n.ip === '127.0.0.1' || String(n.name || '').includes('學校')) || null
+})
+
+function parseSizeGb(sizeGb, sizeLabel) {
+  if (typeof sizeGb === 'number' && !Number.isNaN(sizeGb) && sizeGb > 0) return sizeGb
+  const m = String(sizeLabel || '').match(/([\d.]+)\s*(GB|MB)/i)
+  if (!m) return null
+  const val = parseFloat(m[1])
+  return m[2].toUpperCase() === 'MB' ? (val / 1024) : val
+}
+
+function schoolFitInfo(sizeGb, sizeLabel) {
+  const n = schoolNode.value
+  const vramGb = n?.gpu?.vram_total_mb ? (Number(n.gpu.vram_total_mb) / 1024) : 0
+  const gb = parseSizeGb(sizeGb, sizeLabel)
+  const tagName = n?.name || '學校電腦'
+  const vramTag = vramGb > 0 ? `${Math.round(vramGb)}GB` : 'CPU'
+  if (gb === null) {
+    return { label: `${tagName}(${vramTag}): 待評估`, cls: 'border-slate-600 text-slate-300 bg-slate-800/40' }
+  }
+  if (vramGb > 0) {
+    if (gb <= vramGb * 0.78) {
+      return { label: `${tagName}(${vramTag}): GPU 滿速`, cls: 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10' }
+    }
+    if (gb <= vramGb * 1.35) {
+      return { label: `${tagName}(${vramTag}): 混算可跑`, cls: 'border-amber-500/40 text-amber-300 bg-amber-500/10' }
+    }
+    return { label: `${tagName}(${vramTag}): 顯存不足`, cls: 'border-rose-500/40 text-rose-300 bg-rose-500/10' }
+  }
+  if (gb <= 4.5) return { label: `${tagName}(CPU): 可跑`, cls: 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10' }
+  if (gb <= 8.5) return { label: `${tagName}(CPU): 較慢`, cls: 'border-amber-500/40 text-amber-300 bg-amber-500/10' }
+  return { label: `${tagName}(CPU): 過大`, cls: 'border-rose-500/40 text-rose-300 bg-rose-500/10' }
+}
+
+function schoolHfFit(arch) {
+  const n = schoolNode.value
+  const vramGb = n?.gpu?.vram_total_mb ? (Number(n.gpu.vram_total_mb) / 1024) : 0
+  const tagName = `${n?.name || '學校電腦'} ${vramGb > 0 ? Math.round(vramGb) + 'GB' : ''}`.trim()
+  const a = String(arch || '').toUpperCase()
+  if (a.includes('1.5')) {
+    return { label: `${tagName}: 可直跑`, cls: 'border-emerald-500/40 text-emerald-300' }
+  }
+  if (a.includes('SDXL') && vramGb >= 6) {
+    return { label: `${tagName}: 省顯存可跑`, cls: 'border-amber-500/40 text-amber-300' }
+  }
+  return { label: `${tagName}: 顯存不足`, cls: 'border-rose-500/40 text-rose-300' }
+}
 
 async function loadPoolNodes() {
   try {
