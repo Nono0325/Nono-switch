@@ -44,6 +44,7 @@ from services.femme_bot_service import FemmeBotService
 from services.iphone_kiosk_service import IPhoneKioskService
 from services.kiosk_music_service import KioskMusicService
 from services.remote_tunnel_service import RemoteTunnelService
+from services.cluster_batch_service import ClusterBatchService
 from services.compute_queue import XavierComputeQueue
 from services.workload_tracker import ClusterWorkloadTracker
 from services.telemetry_history import TelemetryHistoryService
@@ -139,6 +140,7 @@ class RackListener:
         self.nas_files = NasFileService(self.db)
         self.remote_tunnel = RemoteTunnelService(self.db, self.registry, repo_root=REPO_ROOT)
         self.compute_pool = ElasticComputePoolService(self.db, self)
+        self.cluster_batch = ClusterBatchService(self.db, self.compute_pool, listener=self)
         self.consent = ConsentLedger(self.db, audit_service=self.audit_2fa)
         self.cap_registry = CapabilityRegistry()
         self.ldp = TwoLayerLDPEngine()
@@ -294,6 +296,7 @@ class RackListener:
         if self._running:
             return
         self._running = True
+        self.cluster_batch.start()
         logger.info("啟動機架監聽核心 (RackListener v2.0)...")
 
         for dev in self.config.get("devices", []):
@@ -555,6 +558,10 @@ class RackListener:
 
     async def stop(self):
         self._running = False
+        try:
+            await self.cluster_batch.stop()
+        except Exception:
+            pass
         try:
             await self.remote_tunnel.stop_all()
         except Exception:

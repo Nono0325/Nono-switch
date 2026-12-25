@@ -21,6 +21,7 @@
 
     <div v-if="aiTab === 'models'" class="space-y-5">
       <ElasticComputePoolCard @toast="(m, t) => $emit('toast', m, t)" />
+      <ClusterBatchCard @toast="(m, t) => $emit('toast', m, t)" />
       <ModelHubPanel @toast="(m, t) => $emit('toast', m, t)" @pulled="loadMarketplace" />
     </div>
 
@@ -129,6 +130,7 @@ import { ref, reactive, computed, onMounted, onBeforeUnmount } from 'vue'
 import { apiFetch } from '../api'
 import { useI18n } from '../i18n'
 import ElasticComputePoolCard from '../components/ElasticComputePoolCard.vue'
+import ClusterBatchCard from '../components/ClusterBatchCard.vue'
 import ModelHubPanel from '../components/ModelHubPanel.vue'
 import PrivacySchedulerCard from '../components/PrivacySchedulerCard.vue'
 import LocalModelSelect from '../components/LocalModelSelect.vue'

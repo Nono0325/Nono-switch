@@ -147,6 +147,14 @@
             </td>
             <td class="py-3 pl-3 text-right whitespace-nowrap space-x-1.5">
               <button
+                v-if="n.connected"
+                type="button"
+                @click="openRemoteControl(n)"
+                class="px-2.5 py-1.5 text-[11px] font-medium text-[#111827] bg-[#F8F9FA] border border-[#111827] rounded hover:bg-[#F3F4F6] transition duration-150"
+              >
+                遠端畫面與指令
+              </button>
+              <button
                 type="button"
                 @click="downloadPackage(n)"
                 class="px-2.5 py-1.5 text-[11px] font-medium text-white bg-[#111827] rounded hover:bg-[#1F2937] transition duration-150"
@@ -172,6 +180,45 @@
         </tbody>
       </table>
     </div>
+
+    <!-- 瀏覽器免裝軟體遠端畫面預覽與指令控制面板 -->
+    <div v-if="remoteNode" class="border border-[#111827] rounded-lg bg-[#F8F9FA] p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E5E7EB]">
+        <div class="text-xs font-semibold text-[#111827]">
+          遠端控制：{{ remoteNode.name }} <span class="font-mono text-[#6B7280]">({{ remoteNode.node_id }})</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" @click="refreshScreen" :disabled="screenBusy"
+            class="px-2.5 py-1 text-[11px] font-medium text-[#111827] bg-white border border-[#E5E7EB] rounded hover:bg-[#F3F4F6]">
+            {{ screenBusy ? '擷取中...' : '刷新桌面畫面' }}
+          </button>
+          <button type="button" @click="closeRemoteControl"
+            class="px-2.5 py-1 text-[11px] font-medium text-[#6B7280] bg-white border border-[#E5E7EB] rounded hover:bg-[#F3F4F6]">
+            關閉
+          </button>
+        </div>
+      </div>
+
+      <div class="bg-white border border-[#E5E7EB] rounded overflow-hidden min-h-[180px] flex items-center justify-center">
+        <img v-if="screenBlobUrl" :src="screenBlobUrl" alt="Remote Desktop Preview" class="w-full max-h-[380px] object-contain bg-black" />
+        <div v-else class="text-xs text-[#6B7280] py-10">{{ screenError || '點擊「刷新桌面畫面」即時預覽遠端螢幕（全程走 WSS 加密通道）' }}</div>
+      </div>
+
+      <form @submit.prevent="runRemoteExec" class="flex gap-2">
+        <input
+          v-model="remoteCmd"
+          type="text"
+          placeholder="輸入 PowerShell / Shell 指令（例如：nvidia-smi 或 ollama list）"
+          class="flex-1 px-3 py-1.5 text-xs font-mono bg-white border border-[#E5E7EB] rounded text-[#111827]"
+        />
+        <button type="submit" :disabled="execBusy || !remoteCmd.trim()"
+          class="px-3.5 py-1.5 text-xs font-medium text-white bg-[#111827] rounded hover:bg-[#1F2937] disabled:opacity-40">
+          {{ execBusy ? '執行中...' : '執行指令' }}
+        </button>
+      </form>
+
+      <pre v-if="execOutput" class="p-3 bg-white border border-[#E5E7EB] rounded text-[11px] font-mono text-[#111827] max-h-48 overflow-auto whitespace-pre-wrap">{{ execOutput }}</pre>
+    </div>
   </section>
 </template>
 
@@ -184,6 +231,13 @@ const emit = defineEmits(['toast'])
 const nodes = ref([])
 const creating = ref(false)
 const showCfFields = ref(false)
+const remoteNode = ref(null)
+const screenBlobUrl = ref('')
+const screenBusy = ref(false)
+const screenError = ref('')
+const remoteCmd = ref('')
+const execBusy = ref(false)
+const execOutput = ref('')
 const form = ref({
   name: '',
   public_url: typeof window !== 'undefined' ? window.location.origin : '',
@@ -298,6 +352,59 @@ async function deleteNode(node) {
     await loadNodes()
   } catch (e) {
     emit('toast', `刪除失敗：${e.message || e}`, 'error')
+  }
+}
+
+function closeRemoteControl() {
+  if (screenBlobUrl.value) {
+    URL.revokeObjectURL(screenBlobUrl.value)
+    screenBlobUrl.value = ''
+  }
+  remoteNode.value = null
+  screenError.value = ''
+  execOutput.value = ''
+}
+
+async function openRemoteControl(node) {
+  closeRemoteControl()
+  remoteNode.value = node
+  await refreshScreen()
+}
+
+async function refreshScreen() {
+  if (!remoteNode.value) return
+  screenBusy.value = true
+  screenError.value = ''
+  try {
+    const tok = getAuthToken()
+    const resp = await fetch(`/api/tunnel/nodes/${encodeURIComponent(remoteNode.value.node_id)}/screen.jpg?t=${Date.now()}`, {
+      headers: tok ? { Authorization: `Bearer ${tok}` } : {},
+    })
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+    const blob = await resp.blob()
+    if (screenBlobUrl.value) URL.revokeObjectURL(screenBlobUrl.value)
+    screenBlobUrl.value = URL.createObjectURL(blob)
+  } catch (e) {
+    screenError.value = `無法擷取畫面：${e.message || e}`
+  } finally {
+    screenBusy.value = false
+  }
+}
+
+async function runRemoteExec() {
+  if (!remoteNode.value || !remoteCmd.value.trim()) return
+  execBusy.value = true
+  try {
+    const res = await apiFetch(`/api/tunnel/nodes/${encodeURIComponent(remoteNode.value.node_id)}/exec`, {
+      method: 'POST',
+      body: { command: remoteCmd.value.trim(), timeout: 25 },
+    })
+    const out = [res.stdout, res.stderr ? `[stderr]\n${res.stderr}` : ''].filter(Boolean).join('\n')
+    execOutput.value = `$ ${remoteCmd.value.trim()} (exit ${res.returncode})\n${out || '(無輸出)'}`
+  } catch (e) {
+    execOutput.value = `執行失敗：${e.message || e}`
+  } finally {
+    execBusy.value = false
   }
 }
 

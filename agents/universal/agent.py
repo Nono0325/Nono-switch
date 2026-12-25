@@ -950,6 +950,82 @@ if HAS_FASTAPI:
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    @app.get("/api/remote/screen.jpg")
+    def api_remote_screen(request: Request):
+        from fastapi.responses import Response as _Resp
+        _require_token(request)
+        try:
+            jpg = capture_screen_jpeg()
+            return _Resp(content=jpg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        except Exception as e:
+            raise HTTPException(status_code=500, detail=str(e))
+
+    @app.post("/api/remote/exec")
+    async def api_remote_exec(request: Request):
+        _require_token(request)
+        body = await request.json()
+        try:
+            return run_remote_command(str(body.get("command") or ""), timeout=int(body.get("timeout") or 20))
+        except Exception as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+
+def capture_screen_jpeg() -> bytes:
+    """擷取本機桌面即時縮圖 (JPEG)，支援 Pillow 或 Windows 內建 .NET System.Drawing（零額外依賴）"""
+    try:
+        import io as _io
+        from PIL import ImageGrab
+        img = ImageGrab.grab()
+        img.thumbnail((1280, 720))
+        buf = _io.BytesIO()
+        img.convert("RGB").save(buf, format="JPEG", quality=62)
+        return buf.getvalue()
+    except Exception:
+        pass
+    if sys.platform == "win32":
+        ps_code = (
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing;"
+            "$b=[System.Windows.Forms.SystemInformation]::VirtualScreen;"
+            "$bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height);"
+            "$g=[System.Drawing.Graphics]::FromImage($bmp);"
+            "$g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size);"
+            "$w=[Math]::Min(1280,$b.Width);$h=[int]($b.Height*($w/$b.Width));"
+            "$s=New-Object System.Drawing.Bitmap($bmp,$w,$h);"
+            "$ms=New-Object System.IO.MemoryStream;"
+            "$s.Save($ms,[System.Drawing.Imaging.ImageFormat]::Jpeg);"
+            "[Console]::Write([Convert]::ToBase64String($ms.ToArray()));"
+            "$g.Dispose();$bmp.Dispose();$s.Dispose();$ms.Dispose()"
+        )
+        res = subprocess.run(
+            ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps_code],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10, creationflags=_SUBPROC_FLAGS,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            return base64.b64decode(res.stdout.strip())
+    raise RuntimeError("目前環境不支援螢幕擷取（請確認已登入桌面或安裝 Pillow）")
+
+
+def run_remote_command(cmd: str, timeout: int = 20) -> dict:
+    """執行由主控管理員授權送出的遠端指令並回傳標準輸出"""
+    c = (cmd or "").strip()
+    if not c:
+        raise ValueError("指令不得為空")
+    if len(c) > 800:
+        raise ValueError("指令長度超過上限")
+    t = max(2, min(60, int(timeout or 20)))
+    if sys.platform == "win32":
+        args = ["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", c]
+    else:
+        args = ["/bin/sh", "-c", c]
+    res = subprocess.run(
+        args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=t, creationflags=_SUBPROC_FLAGS,
+    )
+    return {
+        "returncode": int(res.returncode),
+        "stdout": (res.stdout or "")[:12000],
+        "stderr": (res.stderr or "")[:4000],
+    }
+
 
 class ThreadedHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
@@ -981,6 +1057,20 @@ class UniversalHTTPHandler(http.server.BaseHTTPRequestHandler):
             self.send_json(scan_storage_devices())
         elif path == "/api/compute/status":
             self.send_json(get_compute_status())
+        elif path == "/api/remote/screen.jpg":
+            if not verify_agent_token(self.headers.get("X-Rack-Agent-Token", "")):
+                self.send_json({"detail": "Unauthorized Agent Token"}, 401)
+                return
+            try:
+                jpg = capture_screen_jpeg()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(len(jpg)))
+                self.end_headers()
+                self.wfile.write(jpg)
+            except Exception as e:
+                self.send_json({"detail": str(e)}, 500)
         else:
             self.send_json({"error": "Not Found"}, 404)
 
@@ -1028,6 +1118,14 @@ class UniversalHTTPHandler(http.server.BaseHTTPRequestHandler):
                     payload.get("download_url", ""),
                     payload.get("sha256", ""),
                     agent_token=hdr_tok,
+                ))
+            except Exception as e:
+                self.send_json({"detail": str(e)}, 400)
+        elif path == "/api/remote/exec":
+            try:
+                self.send_json(run_remote_command(
+                    str(payload.get("command") or ""),
+                    timeout=int(payload.get("timeout") or 20),
                 ))
             except Exception as e:
                 self.send_json({"detail": str(e)}, 400)

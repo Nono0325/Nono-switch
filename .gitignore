@@ -72,3 +72,6 @@ Thumbs.db
 .idea/
 *.log
 *.bak
+
+# Local generated remote tunnel client zips (contain per-node secrets)
+rack-remote-node-*.zip

@@ -1415,6 +1415,57 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
 
+    @app.get("/api/tunnel/nodes/{node_id}/screen.jpg")
+    async def proxy_remote_tunnel_screen(node_id: str):
+        nodes = listener.remote_tunnel._load_nodes()
+        cfg = nodes.get(node_id)
+        if not cfg:
+            raise HTTPException(status_code=404, detail="找不到指定的遠端節點")
+        sess = listener.remote_tunnel._sessions.get(node_id)
+        if not sess or sess.closed:
+            raise HTTPException(status_code=503, detail="遠端節點目前離線")
+        token = listener.db.security.decrypt_secret(cfg.get("token_enc") or "")
+        port = int(cfg["agent_proxy_port"])
+        try:
+            async with httpx.AsyncClient(trust_env=False, timeout=15.0) as client:
+                r = await client.get(
+                    f"http://127.0.0.1:{port}/api/remote/screen.jpg",
+                    headers={"X-Rack-Agent-Token": token},
+                )
+                if r.status_code >= 400:
+                    raise HTTPException(status_code=502, detail=r.text[:200])
+                return Response(content=r.content, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"遠端畫面擷取失敗：{e}")
+
+    @app.post("/api/tunnel/nodes/{node_id}/exec")
+    async def proxy_remote_tunnel_exec(node_id: str, payload: dict = None):
+        nodes = listener.remote_tunnel._load_nodes()
+        cfg = nodes.get(node_id)
+        if not cfg:
+            raise HTTPException(status_code=404, detail="找不到指定的遠端節點")
+        sess = listener.remote_tunnel._sessions.get(node_id)
+        if not sess or sess.closed:
+            raise HTTPException(status_code=503, detail="遠端節點目前離線")
+        token = listener.db.security.decrypt_secret(cfg.get("token_enc") or "")
+        port = int(cfg["agent_proxy_port"])
+        try:
+            async with httpx.AsyncClient(trust_env=False, timeout=40.0) as client:
+                r = await client.post(
+                    f"http://127.0.0.1:{port}/api/remote/exec",
+                    json=payload or {},
+                    headers={"X-Rack-Agent-Token": token},
+                )
+                if r.status_code >= 400:
+                    raise HTTPException(status_code=502, detail=r.text[:200])
+                return r.json()
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"遠端指令執行失敗：{e}")
+
     @app.websocket("/api/tunnel/ws")
     async def remote_tunnel_websocket(websocket: WebSocket):
         direct_host = (websocket.client.host if websocket.client else "") or ""
@@ -1485,6 +1536,42 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
 </body>
 </html>"""
         return HTMLResponse(content=doc, headers={"Cache-Control": "public, max-age=300"})
+
+    @app.get("/showcase", response_class=HTMLResponse)
+    @app.get("/showcase/", response_class=HTMLResponse)
+    def public_product_showcase():
+        body = """
+        <h2>核心能力總覽</h2>
+        <ul>
+          <li><strong>跨平台異質算力池</strong>：整合 Raspberry Pi 4、Jetson AGX Xavier、桌機 RTX GPU 與異地電腦（內建免 VPN WSS 反向加密通道），單一 <code>/api/ollama-pool</code> 智慧調度與批次佇列。</li>
+          <li><strong>企業級本機資安</strong>：AES-GCM 加密 Vault、RBAC 最小權限角色、Layer 1 自動封鎖防火牆、2FA 與雙 SD 熱備援鏡像。</li>
+          <li><strong>極簡編輯風全端工作台</strong>：硬體遙測、OKX 量化風控與期現套利雷達、NAS 私有雲與 Restic/R2 3-2-1 備份、iOS 12 舊機床頭終端與智慧音箱中控。</li>
+        </ul>
+        <h2>Open-Core 社群版 vs Pro 專業版</h2>
+        <table style="width:100%;border-collapse:collapse;font-size:13px;margin:12px 0 18px 0;">
+          <thead>
+            <tr style="border-bottom:1px solid #111827;text-align:left;">
+              <th style="padding:8px 6px;">功能項目</th>
+              <th style="padding:8px 6px;">Community 開源版（免費）</th>
+              <th style="padding:8px 6px;">Pro 專業版（離線買斷授權）</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr style="border-bottom:1px solid #E5E7EB;"><td style="padding:8px 6px;">單機櫃監控與彈性 Ollama 算力池</td><td style="padding:8px 6px;">支援（上限 8 節點）</td><td style="padding:8px 6px;">無節點與多機櫃上限</td></tr>
+            <tr style="border-bottom:1px solid #E5E7EB;"><td style="padding:8px 6px;">外網免 VPN 反向加密通道與遠端畫面</td><td style="padding:8px 6px;">單節點基礎支援</td><td style="padding:8px 6px;">多異地節點＋跨節點批次排程</td></tr>
+            <tr style="border-bottom:1px solid #E5E7EB;"><td style="padding:8px 6px;">全機櫃一鍵批量 OTA 升級與自動回滾</td><td style="padding:8px 6px;">單台手動更新</td><td style="padding:8px 6px;">支援 Canary 灰階＋自動回滾</td></tr>
+            <tr style="border-bottom:1px solid #E5E7EB;"><td style="padding:8px 6px;">主動推播告警與合規稽核報表</td><td style="padding:8px 6px;">站內紀錄</td><td style="padding:8px 6px;">完整外部推播＋定期備援演練</td></tr>
+          </tbody>
+        </table>
+        <h2>一鍵部署（MIT Open Source）</h2>
+        <p style="font-family:ui-monospace,Consolas,monospace;font-size:12px;background:#F8F9FA;border:1px solid #E5E7EB;border-radius:6px;padding:10px 12px;overflow-x:auto;">curl -fsSL https://raw.githubusercontent.com/Nono0325/Nono-switch/main/install.sh | bash</p>
+        <p>開源專案位置：<a href="https://github.com/Nono0325/Nono-switch" target="_blank" rel="noopener">github.com/Nono0325/Nono-switch</a>。所有 Pro 授權金鑰採 100% 離線非對稱簽章驗證，無雲端追蹤、無訂閱綁架。</p>
+        """
+        return _render_editorial_legal_page(
+            "Rack Master · Modular Edge AI & Rack OS",
+            "把樹莓派、Jetson 與閒置電腦整合成極簡、安全、可自架的邊緣 AI 算力與機櫃作業系統。",
+            body,
+        )
 
     @app.get("/about", response_class=HTMLResponse)
     @app.get("/about/", response_class=HTMLResponse)

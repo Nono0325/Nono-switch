@@ -166,6 +166,25 @@ def create_compute_pool_router(listener) -> APIRouter:
             headers={"Content-Disposition": 'attachment; filename="rack_master_ab_telemetry.csv"'},
         )
 
+    @router.get("/api/compute-pool/jobs")
+    def list_cluster_batch_jobs(limit: int = 30):
+        return {"jobs": listener.cluster_batch.list_jobs(limit=limit)}
+
+    @router.post("/api/compute-pool/jobs")
+    async def submit_cluster_batch_job(payload: dict):
+        try:
+            job = listener.cluster_batch.submit_job(payload or {})
+            return {"status": "queued", "job": job}
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @router.delete("/api/compute-pool/jobs/{job_id}")
+    def delete_cluster_batch_job(job_id: str):
+        ok = listener.cluster_batch.delete_job(job_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail="找不到指定的批次任務")
+        return {"status": "deleted", "job_id": job_id}
+
     # ------------------------------------------------------------------
     # 2. 統一彈性 Ollama 代理 (/api/ollama-pool/*) — 區網限定免 Token
     #    Open WebUI / OpenClaw / Rack Master 指向此處即可自動享用 RTX 4070 加速，
