@@ -133,6 +133,69 @@ def create_remote_tunnel_router(listener, is_trusted_proxy_fn) -> APIRouter:
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"遠端鎖屏失敗：{e}")
 
+    @router.get("/api/tunnel/nodes/{node_id}/discord-bot/status")
+    async def get_remote_discord_bot_status(node_id: str):
+        _, port, token = _require_online_node(node_id)
+        ps_cmd = (
+            "$pr=Get-CimInstance Win32_Process -EA 0|?{$_.Name -like 'python*' -and $_.CommandLine -like '*Discord-Boot*'}|select -First 1;"
+            "$d=$null;try{$d=Invoke-RestMethod -Uri 'http://127.0.0.1:5000/api/status' -TimeoutSec 2}catch{};"
+            "$lg=@(Get-Content 'C:\\NonoCode\\Discord-Boot\\logs\\bot.log' -Tail 18 -Encoding UTF8 -EA 0);"
+            "$o=[ordered]@{running=[bool]$pr;pid=if($pr){[int]$pr.ProcessId}else{0};"
+            "mem_mb=if($pr){[Math]::Round($pr.WorkingSetSize/1MB,1)}else{0};"
+            "started_at=if($pr -and $pr.CreationDate){$pr.CreationDate.ToString('yyyy-MM-dd HH:mm:ss')}else{''};"
+            "dashboard=$d;recent_logs=$lg};"
+            "$o|ConvertTo-Json -Depth 5 -Compress"
+        )
+        try:
+            async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
+                r = await client.post(
+                    f"http://127.0.0.1:{port}/api/remote/exec",
+                    json={"command": ps_cmd, "timeout": 15},
+                    headers={"X-Rack-Agent-Token": token},
+                )
+                if r.status_code >= 400:
+                    raise HTTPException(status_code=502, detail=r.text[:200])
+                raw = (r.json().get("stdout") or "").strip()
+                import json as _json
+                data = _json.loads(raw) if raw else {}
+                return {"status": "ok", "node_id": node_id, **data}
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"讀取 Discord 機器人狀態失敗：{e}")
+
+    @router.post("/api/tunnel/nodes/{node_id}/discord-bot/action")
+    async def control_remote_discord_bot(node_id: str, payload: dict = None):
+        _, port, token = _require_online_node(node_id)
+        act = str((payload or {}).get("action") or "").strip().lower()
+        if act not in ("start", "restart", "stop"):
+            raise HTTPException(status_code=400, detail="僅支援 start / restart / stop")
+        stop_part = "Get-CimInstance Win32_Process -EA 0|?{$_.Name -like 'python*' -and $_.CommandLine -like '*Discord-Boot*'}|%{Stop-Process -Id $_.ProcessId -Force -EA 0};"
+        start_part = (
+            "$d='C:\\NonoCode\\Discord-Boot';$p='C:\\NonoCode\\Discord-Boot\\.venv\\Scripts\\pythonw.exe';$m='C:\\NonoCode\\Discord-Boot\\main.py';"
+            "Start-Process $p -ArgumentList ('\"'+$m+'\"') -WorkingDirectory $d -WindowStyle Hidden;"
+        )
+        if act == "stop":
+            ps_cmd = stop_part + "Write-Output 'STOPPED'"
+        elif act == "start":
+            ps_cmd = start_part + "Write-Output 'STARTED'"
+        else:
+            ps_cmd = stop_part + "Start-Sleep 1;" + start_part + "Write-Output 'RESTARTED'"
+        try:
+            async with httpx.AsyncClient(trust_env=False, timeout=20.0) as client:
+                r = await client.post(
+                    f"http://127.0.0.1:{port}/api/remote/exec",
+                    json={"command": ps_cmd, "timeout": 15},
+                    headers={"X-Rack-Agent-Token": token},
+                )
+                if r.status_code >= 400:
+                    raise HTTPException(status_code=502, detail=r.text[:200])
+                return {"status": "ok", "action": act, "node_id": node_id}
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"控制 Discord 機器人失敗：{e}")
+
     @router.websocket("/api/tunnel/ws")
     async def remote_tunnel_websocket(websocket: WebSocket):
         direct_host = (websocket.client.host if websocket.client else "") or ""

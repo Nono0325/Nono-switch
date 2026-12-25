@@ -231,11 +231,50 @@
 
       <pre v-if="execOutput" class="p-3 bg-white border border-[#E5E7EB] rounded text-[11px] font-mono text-[#111827] max-h-48 overflow-auto whitespace-pre-wrap">{{ execOutput }}</pre>
     </div>
+
+    <!-- 學校電腦 Discord 音樂機器人即時動態監控 -->
+    <div v-if="schoolNodeOnline" class="border border-[#E5E7EB] rounded-lg bg-[#F8F9FA] p-4 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#E5E7EB]">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full" :class="dcBot.running ? 'bg-[#10B981]' : 'bg-[#9CA3AF]'"></span>
+          <span class="text-xs font-semibold text-[#111827]">學校電腦 · Discord 音樂機器人即時動態</span>
+          <span class="text-[11px] font-mono tabular-nums text-[#6B7280]">
+            {{ dcBot.running ? `運行中 · PID ${dcBot.pid} · ${dcBot.mem_mb} MB` : '已停止' }}
+          </span>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button type="button" @click="loadDiscordBot" :disabled="dcBotLoading"
+            class="px-2.5 py-1 text-[11px] font-medium text-[#111827] bg-white border border-[#E5E7EB] rounded hover:bg-[#F3F4F6]">
+            {{ dcBotLoading ? '讀取中...' : '刷新動態' }}
+          </button>
+          <button v-if="!dcBot.running" type="button" @click="ctrlDiscordBot('start')" :disabled="dcBotBusy"
+            class="px-2.5 py-1 text-[11px] font-medium text-white bg-[#111827] rounded hover:bg-[#1F2937]">
+            啟動
+          </button>
+          <button v-if="dcBot.running" type="button" @click="ctrlDiscordBot('restart')" :disabled="dcBotBusy"
+            class="px-2.5 py-1 text-[11px] font-medium text-white bg-[#111827] rounded hover:bg-[#1F2937]">
+            重新啟動
+          </button>
+          <button v-if="dcBot.running" type="button" @click="ctrlDiscordBot('stop')" :disabled="dcBotBusy"
+            class="px-2.5 py-1 text-[11px] font-medium text-[#991B1B] bg-white border border-[#E5E7EB] rounded hover:bg-[#FEF2F2]">
+            停止
+          </button>
+        </div>
+      </div>
+
+      <div v-if="dcBot.started_at || dcBot.dashboard" class="flex flex-wrap items-center gap-4 text-[11px] font-mono tabular-nums text-[#6B7280]">
+        <span v-if="dcBot.started_at">啟動時間：{{ dcBot.started_at }}</span>
+        <span v-if="dcBot.dashboard?.bot_name">機器人：{{ dcBot.dashboard.bot_name }}</span>
+        <span v-if="dcBot.dashboard?.guilds != null">已連線伺服器：{{ dcBot.dashboard.guilds }}</span>
+      </div>
+
+      <pre class="p-3 bg-white border border-[#E5E7EB] rounded text-[11px] font-mono tabular-nums text-[#374151] max-h-48 overflow-auto whitespace-pre-wrap leading-relaxed">{{ (dcBot.recent_logs && dcBot.recent_logs.length) ? dcBot.recent_logs.join('\n') : '尚無最新日誌，請點「刷新動態」。' }}</pre>
+    </div>
   </section>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { apiFetch, getAuthToken } from '../api'
 
 const emit = defineEmits(['toast'])
@@ -250,6 +289,13 @@ const screenError = ref('')
 const remoteCmd = ref('')
 const execBusy = ref(false)
 const execOutput = ref('')
+const dcBotLoading = ref(false)
+const dcBotBusy = ref(false)
+const dcBot = ref({ running: false, pid: 0, mem_mb: 0, started_at: '', dashboard: null, recent_logs: [] })
+
+const schoolNodeOnline = computed(() => {
+  return (nodes.value || []).find(n => n.connected && (n.node_id === 'school_pc' || String(n.name || '').includes('學校'))) || null
+})
 const form = ref({
   name: '',
   public_url: typeof window !== 'undefined' ? window.location.origin : '',
@@ -430,5 +476,47 @@ async function runRemoteExec() {
   }
 }
 
-onMounted(loadNodes)
+async function loadDiscordBot() {
+  const sn = schoolNodeOnline.value
+  if (!sn) return
+  dcBotLoading.value = true
+  try {
+    const res = await apiFetch(`/api/tunnel/nodes/${encodeURIComponent(sn.node_id)}/discord-bot/status`, { noCache: true })
+    dcBot.value = {
+      running: !!res.running,
+      pid: res.pid || 0,
+      mem_mb: res.mem_mb || 0,
+      started_at: res.started_at || '',
+      dashboard: res.dashboard || null,
+      recent_logs: Array.isArray(res.recent_logs) ? res.recent_logs : (res.recent_logs ? [String(res.recent_logs)] : []),
+    }
+  } catch (e) {
+    emit('toast', `讀取 Discord 機器人失敗：${e.message || e}`, 'error')
+  } finally {
+    dcBotLoading.value = false
+  }
+}
+
+async function ctrlDiscordBot(action) {
+  const sn = schoolNodeOnline.value
+  if (!sn) return
+  dcBotBusy.value = true
+  try {
+    await apiFetch(`/api/tunnel/nodes/${encodeURIComponent(sn.node_id)}/discord-bot/action`, {
+      method: 'POST',
+      body: { action },
+    })
+    emit('toast', `已送出 Discord 機器人指令：${action}`, 'success')
+    setTimeout(loadDiscordBot, 3500)
+  } catch (e) {
+    emit('toast', `操作失敗：${e.message || e}`, 'error')
+  } finally {
+    dcBotBusy.value = false
+  }
+}
+
+onMounted(async () => {
+  await loadNodes()
+  if (schoolNodeOnline.value) loadDiscordBot()
+})
 </script>
