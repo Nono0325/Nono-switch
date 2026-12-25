@@ -1049,31 +1049,80 @@ class KioskMusicService:
                 pass
         return tok, acct
 
+    @staticmethod
+    def _is_pure_music_item(sn: Dict[str, Any], dur_s: int) -> bool:
+        """僅保留 YouTube 官方音樂分類 (categoryId == '10')，並剔除開箱/Vlog/評測等非音樂影片"""
+        cat_id = str(sn.get("categoryId") or "").strip()
+        title = str(sn.get("title") or "").strip()
+        channel = str(sn.get("channelTitle") or "").strip()
+        t_low = title.lower()
+        c_low = channel.lower()
+
+        # 必須為 YouTube 官方音樂分類 (10)，或是明確標註 - Topic / VEVO / Official MV 的音樂頻道
+        is_music_cat = (cat_id == "10")
+        is_topic_or_vevo = c_low.endswith(" - topic") or "vevo" in c_low
+        if not is_music_cat and not is_topic_or_vevo:
+            return False
+
+        # 排除明顯的非音樂開箱 / 旅遊 / 評測 / Vlog 關鍵字（除非明確標註 MV / 翻唱 / 歌詞）
+        non_music_kw = ("開箱", "快閃", "對決", "評測", "實測", "vlog", "日常", "挑戰", "拆解", "攻略", "podcast", "記者會", "訪談")
+        music_override = ("mv", "music video", "official audio", "cover", "翻唱", "歌詞", "lyrics", "主題曲", "片尾曲", "插曲")
+        if any(k in t_low for k in non_music_kw) and not any(m in t_low for m in music_override):
+            return False
+
+        # 排除過短片段 (< 35 秒) 或超過 15 分鐘的非音樂長片（除非是合輯/精選/Live）
+        if dur_s > 0:
+            if dur_s < 35:
+                return False
+            long_ok = ("mix", "playlist", "專輯", "合輯", "精選", "串燒", "medley", "concert", "live", "音樂會", "演唱會", "bgm", "lofi", "lo-fi")
+            if dur_s > 900 and not any(k in t_low for k in long_ok):
+                return False
+
+        return True
+
     def _yt_v3_liked(self, tok: str, limit: int = 40) -> Dict[str, Any]:
         lim = max(10, min(50, int(limit or 40)))
-        data = self._yt_v3_get("videos", {"part": "snippet,contentDetails", "myRating": "like", "maxResults": lim}, tok)
         tracks: List[Dict[str, Any]] = []
         seen = set()
-        for it in (data.get("items") or []):
-            vid = str(it.get("id") or "").strip()
-            if not VIDEO_ID_RE.match(vid) or vid in seen:
-                continue
-            seen.add(vid)
-            sn = it.get("snippet") or {}
-            dur_s = self._parse_iso8601_duration((it.get("contentDetails") or {}).get("duration", ""))
-            artist = str(sn.get("channelTitle") or "YouTube Music").replace(" - Topic", "").strip()[:48]
-            tracks.append({
-                "id": vid,
-                "title": str(sn.get("title") or vid)[:90],
-                "artist": artist or "YouTube Music",
-                "duration": dur_s,
-                "duration_str": format_duration(dur_s),
-                "thumb": self._yt_v3_thumb(sn, vid),
-                "cached": os.path.exists(self._cache_path(vid)),
-            })
+        page_token = ""
+        filtered_out = 0
+
+        # 自動翻頁最多 4 頁 (200 部按讚影片)，確保剔除非音樂影片後仍能補滿純音樂清單
+        for _ in range(4):
+            params = {"part": "snippet,contentDetails", "myRating": "like", "maxResults": 50}
+            if page_token:
+                params["pageToken"] = page_token
+            data = self._yt_v3_get("videos", params, tok)
+            items = data.get("items") or []
+            for it in items:
+                vid = str(it.get("id") or "").strip()
+                if not VIDEO_ID_RE.match(vid) or vid in seen:
+                    continue
+                seen.add(vid)
+                sn = it.get("snippet") or {}
+                dur_s = self._parse_iso8601_duration((it.get("contentDetails") or {}).get("duration", ""))
+                if not self._is_pure_music_item(sn, dur_s):
+                    filtered_out += 1
+                    continue
+                artist = str(sn.get("channelTitle") or "YouTube Music").replace(" - Topic", "").strip()[:48]
+                tracks.append({
+                    "id": vid,
+                    "title": str(sn.get("title") or vid)[:90],
+                    "artist": artist or "YouTube Music",
+                    "duration": dur_s,
+                    "duration_str": format_duration(dur_s),
+                    "thumb": self._yt_v3_thumb(sn, vid),
+                    "cached": os.path.exists(self._cache_path(vid)),
+                })
+                if len(tracks) >= lim:
+                    break
+            page_token = str(data.get("nextPageToken") or "").strip()
+            if len(tracks) >= lim or not page_token:
+                break
+
         if tracks:
             self._save_ytm_cache({"liked_tracks": tracks, "liked_title": "我喜歡的音樂"})
-        return {"title": "我喜歡的音樂", "tracks": tracks}
+        return {"title": "我喜歡的音樂", "tracks": tracks, "filtered_non_music": filtered_out}
 
     def _yt_v3_playlists(self, tok: str, limit: int = 25) -> Dict[str, Any]:
         lim = max(5, min(50, int(limit or 25)))
