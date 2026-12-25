@@ -474,17 +474,64 @@ class RemoteTunnelService:
 
         ps1_autostart = (
             "$ErrorActionPreference = 'Stop'\r\n"
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\r\n"
             "$dir = Split-Path -Parent $MyInvocation.MyCommand.Definition\r\n"
             "$py = (Get-Command python -ErrorAction Stop).Source\r\n"
             "$pyw = Join-Path (Split-Path $py) 'pythonw.exe'\r\n"
             "if (-not (Test-Path $pyw)) { $pyw = $py }\r\n"
             "$agent = Join-Path $dir 'agent.py'\r\n"
             "$cfg = Join-Path $dir 'tunnel_config.json'\r\n"
+            "$argsStr = \"`\"$agent`\" --tunnel-config `\"$cfg`\"\"\r\n"
+            "Write-Host '[1/4] 檢查並安裝輕量依賴套件 psutil...' -ForegroundColor Cyan\r\n"
             "& $py -m pip install -q psutil\r\n"
+            "Write-Host '[2/4] 清理舊背景進程...' -ForegroundColor Cyan\r\n"
+            "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*agent.py*tunnel_config.json*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }\r\n"
+            "Write-Host '[3/4] 註冊雙重開機自動隱藏啟動 (Registry Run + Startup 捷徑)...' -ForegroundColor Cyan\r\n"
             "$reg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run'\r\n"
-            "Set-ItemProperty -Path $reg -Name 'RackMasterRemoteNode' -Value \"`\"$pyw`\" `\"$agent`\" --tunnel-config `\"$cfg`\"\"\r\n"
-            "Start-Process -FilePath $pyw -ArgumentList \"`\"$agent`\" --tunnel-config `\"$cfg`\"\" -WorkingDirectory $dir\r\n"
-            "Write-Host '[完成] 已註冊免管理員權限開機自啟，並已在背景啟動加密通道。' -ForegroundColor Green\r\n"
+            "Set-ItemProperty -Path $reg -Name 'RackMasterRemoteNode' -Value \"`\"$pyw`\" $argsStr\"\r\n"
+            "$appReg = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run'\r\n"
+            "if (Test-Path $appReg) { Set-ItemProperty -Path $appReg -Name 'RackMasterRemoteNode' -Value ([byte[]](2,0,0,0,0,0,0,0,0,0,0,0)) }\r\n"
+            "$startupDir = [Environment]::GetFolderPath('Startup')\r\n"
+            "$lnkPath = Join-Path $startupDir 'RackMasterRemoteNode.lnk'\r\n"
+            "$ws = New-Object -ComObject WScript.Shell\r\n"
+            "$sc = $ws.CreateShortcut($lnkPath)\r\n"
+            "$sc.TargetPath = $pyw\r\n"
+            "$sc.Arguments = $argsStr\r\n"
+            "$sc.WorkingDirectory = $dir\r\n"
+            "$sc.WindowStyle = 7\r\n"
+            "$sc.Save()\r\n"
+            "Write-Host '[4/4] 立即啟動背景加密通道並驗證本機服務...' -ForegroundColor Cyan\r\n"
+            "Start-Process -FilePath $pyw -ArgumentList $argsStr -WorkingDirectory $dir -WindowStyle Hidden\r\n"
+            "Start-Sleep -Seconds 3\r\n"
+            "try {\r\n"
+            "  $v = Invoke-RestMethod -Uri 'http://127.0.0.1:9100/api/version' -TimeoutSec 5\r\n"
+            "  Write-Host \"[成功] 背景常駐已上線！(Agent v$($v.agent_version), id=$($v.id))\" -ForegroundColor Green\r\n"
+            "  Write-Host \"  - 已寫入登錄檔開機自啟 (HKCU\\...\\Run)\" -ForegroundColor Green\r\n"
+            "  Write-Host \"  - 已建立啟動資料夾捷徑 ($lnkPath)\" -ForegroundColor Green\r\n"
+            "} catch {\r\n"
+            "  Write-Host '[警告] 已註冊開機自啟，但本機 9100 尚未回應，請確認 Python 路徑與防毒軟體。' -ForegroundColor Yellow\r\n"
+            "}\r\n"
+        )
+
+        bat_autostart = (
+            "@echo off\r\n"
+            "chcp 65001 >nul\r\n"
+            "title Rack Master 安裝開機背景自動啟動\r\n"
+            "powershell -NoProfile -ExecutionPolicy Bypass -File \"%~dp0背景常駐開機自啟.ps1\"\r\n"
+            "echo.\r\n"
+            "pause\r\n"
+        )
+
+        bat_uninstall = (
+            "@echo off\r\n"
+            "chcp 65001 >nul\r\n"
+            "title Rack Master 移除開機背景自啟\r\n"
+            "powershell -NoProfile -ExecutionPolicy Bypass -Command \""
+            "Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'RackMasterRemoteNode' -ErrorAction SilentlyContinue; "
+            "Remove-Item (Join-Path ([Environment]::GetFolderPath('Startup')) 'RackMasterRemoteNode.lnk') -Force -ErrorAction SilentlyContinue; "
+            "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*agent.py*tunnel_config.json*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }; "
+            "Write-Host '[完成] 已停止背景通道並移除所有開機自啟項目。' -ForegroundColor Green\"\r\n"
+            "pause\r\n"
         )
 
         sh_script = (
@@ -504,9 +551,10 @@ class RemoteTunnelService:
             f"通道目標：{ws_url}\n"
             f"算力池自動併入：{'開啟' if cfg.get('auto_join_compute', True) else '關閉'}\n\n"
             "Windows 使用方式（免系統管理員權限）：\n"
-            "1. 將此壓縮檔解壓縮到任意資料夾。\n"
-            "2. 直接點兩下「啟動遠端節點.bat」即可建立加密通道並上線。\n"
-            "3. 若希望之後開機自動背景常駐，請對「背景常駐開機自啟.ps1」按右鍵 -> 使用 PowerShell 執行。\n\n"
+            "1. 將此壓縮檔解壓縮到固定資料夾（例如 C:\\RackNode）。\n"
+            "2. 直接點兩下「安裝開機背景自啟.bat」（會自動繞過 PowerShell 限制、註冊雙重開機自啟並立刻在背景上線，看到 [成功] 即可關窗）。\n"
+            "3. 若只想臨時前景測試，可點兩下「啟動遠端節點.bat」。\n"
+            "4. 若未來不想再開機自啟，點兩下「移除開機自啟.bat」即可清除。\n\n"
             "Linux / macOS 使用方式：\n"
             "  chmod +x start-remote.sh && ./start-remote.sh\n\n"
             "安全提示：tunnel_config.json 內含此節點專屬加密金鑰，請勿外流。\n"
@@ -518,6 +566,8 @@ class RemoteTunnelService:
             zf.writestr("agent.py", agent_bytes)
             zf.writestr("tunnel_config.json", json.dumps(tunnel_cfg, ensure_ascii=False, indent=2))
             zf.writestr("requirements.txt", "psutil>=5.9.0\n")
+            zf.writestr("安裝開機背景自啟.bat", bat_autostart.encode("utf-8"))
+            zf.writestr("移除開機自啟.bat", bat_uninstall.encode("utf-8"))
             zf.writestr("啟動遠端節點.bat", bat_script.encode("utf-8"))
             zf.writestr("背景常駐開機自啟.ps1", ps1_autostart.encode("utf-8-sig"))
             zf.writestr("start-remote.sh", sh_script.encode("utf-8"))
