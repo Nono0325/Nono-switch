@@ -287,14 +287,22 @@ async function startCalibration() {
   }
 
   try {
-    statusMsg.value = '正在請求麥克風權限（已關閉回音消除以取得真實喇叭頻響）...'
-    micStream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: false,
-        noiseSuppression: false,
-        autoGainControl: false,
-      },
-    })
+    statusMsg.value = '正在請求麥克風權限（請在瀏覽器彈出的視窗點選「允許」）...'
+    try {
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        },
+      })
+    } catch (innerErr) {
+      if (innerErr?.name === 'OverconstrainedError' || innerErr?.name === 'TypeError') {
+        micStream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      } else {
+        throw innerErr
+      }
+    }
   } catch (e) {
     errorState.value = true
     statusMsg.value = `無法開啟麥克風（${e?.message || '權限被拒絕'}）：請點網址列左側圖示將「麥克風」改為允許；若要用手機收音，電腦請改點「僅播粉紅噪音（供手機收音）」。`
