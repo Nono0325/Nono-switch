@@ -577,6 +577,7 @@
           <button id="subQueue" class="subtab active" onclick="switchMusicSub('queue')">搜尋與佇列</button>
           <button id="subYtm" class="subtab" onclick="switchMusicSub('ytm')">個人推薦</button>
           <button id="subFavs" class="subtab" onclick="switchMusicSub('favs')">收藏 (<span id="favCount" class="tnum">0</span>)</button>
+          <a id="btnOpenStandaloneMusic" class="subtab" href="/music" target="_blank" onclick="try{var t=localStorage.getItem('rm_kiosk_jwt_v1');if(t)this.href='/music#ktoken='+encodeURIComponent(t);}catch(e){}" style="text-decoration:none;text-align:center;">獨立背景版</a>
         </div>
 
         <div id="musicQueueWrap">

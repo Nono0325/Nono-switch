@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <!-- 刻意不啟用 apple-mobile-web-app-capable=yes，確保 iOS 12 透過 Safari 執行以支援鎖屏與背景持續播放 -->
+  <meta name="apple-mobile-web-app-title" content="Rack 音樂" />
+  <meta name="format-detection" content="telephone=no" />
+  <title>Rack 音樂 · 背景播放器</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: #F8F9FA; color: #111827;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang TC", "Helvetica Neue", sans-serif;
+      line-height: 1.5;
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+    .tnum { font-variant-numeric: tabular-nums; font-family: ui-monospace, Menlo, monospace; }
+    .app {
+      display: -webkit-flex; display: flex;
+      -webkit-flex-direction: column; flex-direction: column;
+      height: 100%; width: 100%;
+      padding-top: constant(safe-area-inset-top);
+      padding-top: env(safe-area-inset-top);
+      padding-bottom: constant(safe-area-inset-bottom);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+
+    /* 頂部列 */
+    .topbar {
+      display: -webkit-flex; display: flex;
+      -webkit-align-items: center; align-items: center;
+      -webkit-justify-content: space-between; justify-content: space-between;
+      padding: 10px 14px;
+      background: #FFFFFF;
+      border-bottom: 1px solid #E5E7EB;
+      -webkit-flex-shrink: 0; flex-shrink: 0;
+    }
+    .brand-wrap { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
+    .brand { font-size: 13px; font-weight: 700; letter-spacing: 0.04em; color: #111827; }
+    .pill {
+      font-size: 10px; font-weight: 500; padding: 2px 7px; border-radius: 999px;
+      margin-left: 8px; border: 1px solid #D1FAE5; background: #ECFDF5; color: #065F46;
+    }
+    .top-actions { display: -webkit-flex; display: flex; -webkit-align-items: center; align-items: center; }
+    .btn-sm {
+      border: 1px solid #E5E7EB; background: #FFFFFF; color: #111827;
+      border-radius: 6px; padding: 4px 9px; font-size: 11px; font-weight: 500;
+      margin-left: 6px; text-decoration: none; cursor: pointer;
+    }
+    .btn-sm.primary { background: #111827; border-color: #111827; color: #FFFFFF; }
+
+    /* 主內容區 */
+    .main {
+      -webkit-flex: 1; flex: 1;
+      overflow-y: auto; -webkit-overflow-scrolling: touch;
+      padding: 14px 14px 20px 14px;
+    }
+
+    /* 播放器主卡片 */
+    .player-card {
+      background: #FFFFFF;
+      border: 1px solid #E5E7EB;
+      border-radius: 8px;
+      padding: 14px;
+      margin-bottom: 12px;
+    }
+    .now-row {
+      display: -webkit-flex; display: flex;
+      -webkit-align-items: center; align-items: center;
+      margin-bottom: 12px;
+    }
+    .cover {
+      width: 60px; height: 60px; border-radius: 6px;
+      background: #F3F4F6; border: 1px solid #E5E7EB;
+      object-fit: cover; -webkit-flex-shrink: 0; flex-shrink: 0;
+      margin-right: 12px;
+    }
+    .now-meta { -webkit-flex: 1; flex: 1; min-width: 0; }
+    .now-title {
+      font-size: 14px; font-weight: 600; color: #111827;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .now-artist {
+      font-size: 12px; color: #6B7280; margin-top: 2px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .now-state { font-size: 11px; color: #6B7280; margin-top: 3px; }
+
+    /* 影片框（僅 MV 模式展開） */
+    .video-wrap {
+      display: none;
+      margin-bottom: 10px;
+      background: #000000;
+      border-radius: 6px;
+      overflow: hidden;
+      border: 1px solid #E5E7EB;
+    }
+    .video-wrap.show { display: block; }
+    .video-wrap video { width: 100%; max-height: 210px; display: block; background: #000; }
+
+    /* 進度條 */
+    .prog-row {
+      display: -webkit-flex; display: flex;
+      -webkit-align-items: center; align-items: center;
+      margin-bottom: 12px;
+    }
+    .time-txt { font-size: 11px; color: #6B7280; width: 38px; text-align: center; }
+    .prog-bar {
+      -webkit-flex: 1; flex: 1;
+      height: 6px; background: #E5E7EB; border-radius: 3px;
+      margin: 0 8px; position: relative; cursor: pointer;
+    }
+    .prog-fill {
+      height: 100%; width: 0%; background: #111827; border-radius: 3px;
+    }
+
+    /* 播放控制按鈕 */
+    .ctrl-row {
+      display: -webkit-flex; display: flex;
+      -webkit-align-items: center; align-items: center;
+      -webkit-justify-content: space-between; justify-content: space-between;
+    }
+    .ctrl-btn {
+      border: 1px solid #E5E7EB; background: #FFFFFF; color: #111827;
+      border-radius: 6px; height: 38px; padding: 0 12px;
+      font-size: 12px; font-weight: 500; cursor: pointer;
+      display: -webkit-inline-flex; display: inline-flex;
+      -webkit-align-items: center; align-items: center;
+      -webkit-justify-content: center; justify-content: center;
+    }
+    .ctrl-btn.play-main {
+      background: #111827; border-color: #111827; color: #FFFFFF;
+      min-width: 84px; font-weight: 600;
+    }
+    .ctrl-btn.active { background: #111827; border-color: #111827; color: #FFFFFF; }
+
+    /* 分頁列 */
+    .sub-tabs {
+      display: -webkit-flex; display: flex;
+      margin-bottom: 10px;
+      overflow-x: auto; -webkit-overflow-scrolling: touch;
+    }
+    .sub-btn {
+      border: 1px solid #E5E7EB; background: #FFFFFF; color: #374151;
+      border-radius: 6px; padding: 6px 11px; font-size: 12px; font-weight: 500;
+      margin-right: 6px; white-space: nowrap; cursor: pointer;
+    }
+    .sub-btn.active { background: #111827; border-color: #111827; color: #FFFFFF; }
+
+    /* 搜尋列 */
+    .search-form {
+      display: -webkit-flex; display: flex;
+      margin-bottom: 10px;
+    }
+    .search-input {
+      -webkit-flex: 1; flex: 1;
+      height: 36px; padding: 0 10px; font-size: 13px;
+      border: 1px solid #E5E7EB; border-radius: 6px;
+      background: #FFFFFF; color: #111827; outline: none;
+      margin-right: 6px;
+    }
+    .search-submit {
+      height: 36px; padding: 0 14px; font-size: 12px; font-weight: 600;
+      border: 1px solid #111827; border-radius: 6px;
+      background: #111827; color: #FFFFFF; cursor: pointer;
+    }
+
+    /* 歌曲清單 */
+    .list-box {
+      background: #FFFFFF;
+      border: 1px solid #E5E7EB;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .track-row {
+      display: -webkit-flex; display: flex;
+      -webkit-align-items: center; align-items: center;
+      padding: 10px 12px;
+      border-bottom: 1px solid #E5E7EB;
+      cursor: pointer;
+    }
+    .track-row:last-child { border-bottom: none; }
+    .track-row.playing { background: #F3F4F6; }
+    .tr-thumb {
+      width: 42px; height: 42px; border-radius: 4px;
+      background: #F3F4F6; border: 1px solid #E5E7EB;
+      object-fit: cover; margin-right: 10px; -webkit-flex-shrink: 0; flex-shrink: 0;
+    }
+    .tr-info { -webkit-flex: 1; flex: 1; min-width: 0; }
+    .tr-title {
+      font-size: 13px; font-weight: 500; color: #111827;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .tr-sub {
+      font-size: 11px; color: #6B7280; margin-top: 2px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .tr-act {
+      font-size: 11px; color: #6B7280; padding: 4px 8px;
+      border: 1px solid #E5E7EB; border-radius: 4px; margin-left: 8px;
+      background: #FFFFFF; -webkit-flex-shrink: 0; flex-shrink: 0;
+    }
+    .empty-box { padding: 24px 14px; text-align: center; font-size: 12px; color: #6B7280; }
+
+    /* 登入遮罩 */
+    .login-box {
+      display: none; background: #FFFFFF; border: 1px solid #E5E7EB;
+      border-radius: 8px; padding: 14px; margin-bottom: 12px;
+    }
+    .login-box.show { display: block; }
+    .login-input {
+      width: 100%; height: 36px; padding: 0 10px; margin-bottom: 8px;
+      border: 1px solid #E5E7EB; border-radius: 6px; font-size: 13px;
+    }
+
+    /* Toast */
+    .toast {
+      display: none; position: fixed; left: 50%; bottom: 20px;
+      -webkit-transform: translateX(-50%); transform: translateX(-50%);
+      background: #111827; color: #FFFFFF; padding: 8px 14px;
+      border-radius: 6px; font-size: 12px; z-index: 99; max-width: 90%;
+    }
+
+    /* ===== 深色極簡模式 ===== */
+    body.dark { background: #0B0C0E; color: #F9FAFB; }
+    body.dark .topbar, body.dark .player-card, body.dark .list-box, body.dark .login-box {
+      background: #111316; border-color: #262930;
+    }
+    body.dark .brand, body.dark .now-title, body.dark .tr-title { color: #F9FAFB; }
+    body.dark .now-artist, body.dark .now-state, body.dark .time-txt, body.dark .tr-sub, body.dark .empty-box { color: #9CA3AF; }
+    body.dark .btn-sm, body.dark .ctrl-btn, body.dark .sub-btn, body.dark .tr-act {
+      background: #181B20; border-color: #262930; color: #F9FAFB;
+    }
+    body.dark .btn-sm.primary, body.dark .ctrl-btn.play-main, body.dark .ctrl-btn.active, body.dark .sub-btn.active, body.dark .search-submit {
+      background: #F9FAFB; border-color: #F9FAFB; color: #111827;
+    }
+    body.dark .search-input, body.dark .login-input {
+      background: #181B20; border-color: #262930; color: #F9FAFB;
+    }
+    body.dark .cover, body.dark .tr-thumb { background: #181B20; border-color: #262930; }
+    body.dark .track-row { border-color: #262930; }
+    body.dark .track-row.playing { background: #181B20; }
+    body.dark .prog-bar { background: #262930; }
+    body.dark .prog-fill { background: #F9FAFB; }
+    body.dark .pill { background: #064E3B; border-color: #065F46; color: #A7F3D0; }
+    body.dark .toast { background: #F9FAFB; color: #111827; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div class="brand-wrap">
+        <span class="brand">RACK 音樂</span>
+        <span class="pill">背景連播</span>
+      </div>
+      <div class="top-actions">
+        <button id="btnTheme" class="btn-sm" onclick="toggleTheme()">深色</button>
+        <a class="btn-sm" href="/kiosk">回機櫃</a>
+      </div>
+    </div>
+
+    <div class="main">
+      <!-- 未登入提示 -->
+      <div id="loginBox" class="login-box">
+        <div style="font-size:13px;font-weight:600;margin-bottom:8px;">登入機櫃以載入個人歌單</div>
+        <input id="loginUser" class="login-input" type="text" placeholder="帳號（例如 Nono）" />
+        <input id="loginPass" class="login-input" type="password" placeholder="密碼" />
+        <button class="search-submit" style="width:100%;" onclick="doLogin()">登入並記住此裝置</button>
+      </div>
+
+      <!-- 獨立播放器主控卡 -->
+      <div class="player-card">
+        <div class="now-row">
+          <img id="nowCover" class="cover" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" alt="" />
+          <div class="now-meta">
+            <div id="nowTitle" class="now-title">尚未選擇曲目</div>
+            <div id="nowArtist" class="now-artist">從下方點選歌曲，鎖屏與背景可持續連播</div>
+            <div id="nowState" class="now-state tnum">待命 · 純音訊省電模式</div>
+          </div>
+        </div>
+
+        <div id="videoWrap" class="video-wrap">
+          <video id="mvPlayer" playsinline webkit-playsinline controls></video>
+        </div>
+
+        <div class="prog-row">
+          <span id="curTime" class="time-txt tnum">0:00</span>
+          <div id="progBar" class="prog-bar" onclick="seekAudio(event)">
+            <div id="progFill" class="prog-fill"></div>
+          </div>
+          <span id="durTime" class="time-txt tnum">0:00</span>
+        </div>
+
+        <div class="ctrl-row">
+          <button class="ctrl-btn" onclick="prevTrack()">上一首</button>
+          <button id="btnPlayPause" class="ctrl-btn play-main" onclick="togglePlay()">播放</button>
+          <button class="ctrl-btn" onclick="nextTrack()">下一首</button>
+          <button id="btnLoop" class="ctrl-btn" onclick="toggleLoop()">單曲</button>
+          <button id="btnMode" class="ctrl-btn" onclick="toggleMediaMode()">MV</button>
+        </div>
+      </div>
+
+      <!-- 導覽分頁 -->
+      <div class="sub-tabs">
+        <button id="tabHome" class="sub-btn active" onclick="switchTab('home')">首頁推薦</button>
+        <button id="tabLiked" class="sub-btn" onclick="switchTab('liked')">喜歡</button>
+        <button id="tabPlaylists" class="sub-btn" onclick="switchTab('playlists')">歌單</button>
+        <button id="tabSearch" class="sub-btn" onclick="switchTab('search')">搜尋</button>
+        <button id="tabQueue" class="sub-btn" onclick="switchTab('queue')">待播 (<span id="queueCnt" class="tnum">0</span>)</button>
+      </div>
+
+      <!-- 搜尋表單 -->
+      <form id="searchForm" class="search-form" style="display:none;" onsubmit="runSearch(event)">
+        <input id="searchInput" class="search-input" type="search" placeholder="輸入歌名或歌手..." />
+        <button class="search-submit" type="submit">搜尋</button>
+      </form>
+
+      <!-- 歌曲／歌單列表 -->
+      <div id="listBox" class="list-box">
+        <div class="empty-box">載入音樂清單中...</div>
+      </div>
+    </div>
+
+    <!-- 單一常駐 audio 元件（iOS 12 鎖屏背景連播核心：永不重建 DOM，只切換 src） -->
+    <audio id="bgAudio" preload="auto" playsinline webkit-playsinline></audio>
+    <div id="toast" class="toast"></div>
+  </div>
+
+  <script>
+    (function () {
+      var TOKEN_KEY = "rm_kiosk_jwt_v1";
+      var THEME_KEY = "rm_kiosk_theme_v1";
+      var isDark = false;
+      var activeTab = "home";
+      var tracks = [];
+      var playlists = [];
+      var queue = [];
+      var curIdx = -1;
+      var curTrack = null;
+      var loopOne = false;
+      var mediaMode = "audio"; // "audio" | "video"
+      var prefetched = {};
+      var prefetchInFlight = {};
+      var playSeq = 0;
+      var audioEl = document.getElementById("bgAudio");
+      var videoEl = document.getElementById("mvPlayer");
+
+      function $(id) { return document.getElementById(id); }
+
+      function esc(s) {
+        return String(s || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      }
+
+      function toast(msg) {
+        var el = $("toast");
+        el.innerHTML = esc(msg);
+        el.style.display = "block";
+        setTimeout(function () { el.style.display = "none"; }, 2200);
+      }
+
+      function applyTheme(dark) {
+        isDark = !!dark;
+        document.body.className = isDark ? "dark" : "";
+        $("btnTheme").innerHTML = isDark ? "淺色" : "深色";
+        try { localStorage.setItem(THEME_KEY, isDark ? "dark" : "light"); } catch (e) {}
+      }
+      window.toggleTheme = function () { applyTheme(!isDark); };
+      try { if (localStorage.getItem(THEME_KEY) === "dark") applyTheme(true); } catch (e) {}
+
+      function getToken() {
+        try { return localStorage.getItem(TOKEN_KEY) || ""; } catch (e) { return ""; }
+      }
+      function setToken(t) {
+        try { if (t) localStorage.setItem(TOKEN_KEY, t); else localStorage.removeItem(TOKEN_KEY); } catch (e) {}
+      }
+
+      // 接收從 /kiosk 傳來的 #ktoken=...
+      (function consumeHash() {
+        var h = window.location.hash || "";
+        if (h.indexOf("ktoken=") !== -1) {
+          var part = h.split("ktoken=")[1].split("&")[0];
+          if (part && part.length > 20) {
+            setToken(decodeURIComponent(part));
+            try { window.history.replaceState(null, "", window.location.pathname); } catch (e) {}
+          }
+        }
+      })();
+
+      function api(method, url, body, cb) {
+        var xhr = new XMLHttpRequest();
+        xhr.open(method, url, true);
+        xhr.setRequestHeader("Content-Type", "application/json");
+        var tok = getToken();
+        if (tok) xhr.setRequestHeader("Authorization", "Bearer " + tok);
+        xhr.onreadystatechange = function () {
+          if (xhr.readyState !== 4) return;
+          var data = null;
+          try { data = JSON.parse(xhr.responseText); } catch (e) {}
+          if (xhr.status === 401) {
+            $("loginBox").className = "login-box show";
+          }
+          if (cb) cb(xhr.status, data);
+        };
+        xhr.send(body ? JSON.stringify(body) : null);
+      }
+
+      window.doLogin = function () {
+        var u = ($("loginUser").value || "").trim();
+        var p = $("loginPass").value || "";
+        if (!u || !p) { toast("請輸入帳號與密碼"); return; }
+        api("POST", "/api/auth/login", { username: u, password: p }, function (st, d) {
+          if (st === 200 && d && d.access_token) {
+            setToken(d.access_token);
+            $("loginBox").className = "login-box";
+            toast("登入成功");
+            loadTab("home");
+          } else {
+            toast("登入失敗，請確認帳密");
+          }
+        });
+      };
+
+      function fmtTime(sec) {
+        if (!sec || !isFinite(sec) || sec < 0) return "0:00";
+        var m = Math.floor(sec / 60);
+        var s = Math.floor(sec % 60);
+        return m + ":" + (s < 10 ? "0" : "") + s;
+      }
+
+      function updateMediaSession(track) {
+        document.title = (track.title || "Rack 音樂") + (track.artist ? (" - " + track.artist) : "");
+        try {
+          if ("mediaSession" in navigator && window.MediaMetadata) {
+            navigator.mediaSession.metadata = new window.MediaMetadata({
+              title: track.title || "未知曲目",
+              artist: track.artist || "Rack 音樂",
+              album: "Rack Master",
+              artwork: track.thumbnail ? [{ src: track.thumbnail, sizes: "256x256", type: "image/jpeg" }] : []
+            });
+            navigator.mediaSession.setActionHandler("play", function () { togglePlay(true); });
+            navigator.mediaSession.setActionHandler("pause", function () { togglePlay(false); });
+            navigator.mediaSession.setActionHandler("previoustrack", function () { prevTrack(); });
+            navigator.mediaSession.setActionHandler("nexttrack", function () { nextTrack(); });
+          }
+        } catch (e) {}
+      }
+
+      function prefetchNext() {
+        if (!queue.length) return;
+        var ni = curIdx + 1;
+        if (ni >= queue.length) ni = 0;
+        var nt = queue[ni];
+        if (!nt || !nt.id) return;
+        if (prefetched[nt.id] || prefetchInFlight[nt.id]) return;
+        prefetchInFlight[nt.id] = true;
+        api("POST", "/api/kiosk/music/prepare", { video_id: nt.id }, function (st, d) {
+          prefetchInFlight[nt.id] = false;
+          if (st === 200 && d && d.stream_url) {
+            prefetched[nt.id] = d.stream_url;
+          }
+        });
+      }
+
+      function playStreamUrl(track, url, isVideo) {
+        if (isVideo) {
+          try { audioEl.pause(); } catch (e) {}
+          $("videoWrap").className = "video-wrap show";
+          videoEl.src = url;
+          videoEl.load();
+          var vp = videoEl.play();
+          if (vp && vp.catch) vp.catch(function () { toast("請點影片畫面開始播放"); });
+          $("nowState").innerHTML = "MV 播放中（切背景請切回純音訊）";
+        } else {
+          try { videoEl.pause(); } catch (e) {}
+          $("videoWrap").className = "video-wrap";
+          // 關鍵：直接在同一個 audioEl 更新 src，維持 iOS 12 背景音訊工作階段不斷開
+          audioEl.src = url;
+          audioEl.load();
+          var ap = audioEl.play();
+          if (ap && ap.catch) ap.catch(function () { toast("請再點一下「播放」鍵"); });
+          $("nowState").innerHTML = "背景連播就緒 · 鎖屏可持續播放";
+          prefetchNext();
+        }
+        $("btnPlayPause").innerHTML = "暫停";
+      }
+
+      function playTrackAt(idx) {
+        if (idx < 0 || idx >= queue.length) return;
+        curIdx = idx;
+        curTrack = queue[idx];
+        playSeq++;
+        var seq = playSeq;
+
+        $("nowTitle").innerHTML = esc(curTrack.title || "未命名");
+        $("nowArtist").innerHTML = esc(curTrack.artist || "");
+        if (curTrack.thumbnail) $("nowCover").src = curTrack.thumbnail;
+        updateMediaSession(curTrack);
+        renderList();
+
+        if (mediaMode === "video") {
+          $("nowState").innerHTML = "正在準備 MV 串流...";
+          api("POST", "/api/kiosk/music/prepare-video", { video_id: curTrack.id }, function (st, d) {
+            if (seq !== playSeq) return;
+            if (st === 200 && d && d.video_url) {
+              playStreamUrl(curTrack, d.video_url, true);
+            } else {
+              toast("MV 載入失敗，自動切換純音訊");
+              mediaMode = "audio";
+              $("btnMode").className = "ctrl-btn";
+              playTrackAt(idx);
+            }
+          });
+          return;
+        }
+
+        // 若下一首已預載完成，立即同步切換（鎖屏時不斷線！）
+        if (prefetched[curTrack.id]) {
+          playStreamUrl(curTrack, prefetched[curTrack.id], false);
+          return;
+        }
+
+        $("nowState").innerHTML = "正在緩衝音訊...";
+        api("POST", "/api/kiosk/music/prepare", { video_id: curTrack.id }, function (st, d) {
+          if (seq !== playSeq) return;
+          if (st === 200 && d && d.stream_url) {
+            prefetched[curTrack.id] = d.stream_url;
+            playStreamUrl(curTrack, d.stream_url, false);
+          } else {
+            $("nowState").innerHTML = "載入失敗，自動跳下一首";
+            setTimeout(function () { if (seq === playSeq) nextTrack(); }, 1000);
+          }
+        });
+      }
+
+      window.playFromList = function (idx) {
+        queue = tracks.slice(0);
+        $("queueCnt").innerHTML = String(queue.length);
+        playTrackAt(idx);
+      };
+
+      window.playFromQueue = function (idx) {
+        playTrackAt(idx);
+      };
+
+      window.togglePlay = function (forcePlay) {
+        var el = (mediaMode === "video") ? videoEl : audioEl;
+        if (!curTrack && tracks.length) {
+          window.playFromList(0);
+          return;
+        }
+        if (forcePlay === true || el.paused) {
+          var p = el.play();
+          if (p && p.catch) p.catch(function () {});
+          $("btnPlayPause").innerHTML = "暫停";
+        } else {
+          el.pause();
+          $("btnPlayPause").innerHTML = "播放";
+        }
+      };
+
+      window.nextTrack = function () {
+        if (!queue.length) return;
+        var ni = curIdx + 1;
+        if (ni >= queue.length) ni = 0;
+        playTrackAt(ni);
+      };
+
+      window.prevTrack = function () {
+        if (!queue.length) return;
+        var pi = curIdx - 1;
+        if (pi < 0) pi = queue.length - 1;
+        playTrackAt(pi);
+      };
+
+      window.toggleLoop = function () {
+        loopOne = !loopOne;
+        $("btnLoop").className = loopOne ? "ctrl-btn active" : "ctrl-btn";
+        toast(loopOne ? "已開啟單曲循環" : "已切回清單連播");
+      };
+
+      window.toggleMediaMode = function () {
+        mediaMode = (mediaMode === "audio") ? "video" : "audio";
+        $("btnMode").className = (mediaMode === "video") ? "ctrl-btn active" : "ctrl-btn";
+        if (curTrack) playTrackAt(curIdx);
+      };
+
+      window.seekAudio = function (ev) {
+        var el = (mediaMode === "video") ? videoEl : audioEl;
+        if (!el.duration || !isFinite(el.duration)) return;
+        var rect = $("progBar").getBoundingClientRect();
+        var ratio = (ev.clientX - rect.left) / rect.width;
+        if (ratio < 0) ratio = 0;
+        if (ratio > 1) ratio = 1;
+        el.currentTime = el.duration * ratio;
+      };
+
+      function bindPlayerEvents(el) {
+        el.addEventListener("timeupdate", function () {
+          if ((mediaMode === "video" && el !== videoEl) || (mediaMode === "audio" && el !== audioEl)) return;
+          $("curTime").innerHTML = fmtTime(el.currentTime);
+          $("durTime").innerHTML = fmtTime(el.duration);
+          var pct = (el.duration && isFinite(el.duration)) ? Math.min(100, (el.currentTime / el.duration) * 100) : 0;
+          $("progFill").style.width = pct + "%";
+        });
+        el.addEventListener("play", function () { $("btnPlayPause").innerHTML = "暫停"; });
+        el.addEventListener("pause", function () { $("btnPlayPause").innerHTML = "播放"; });
+        el.addEventListener("ended", function () {
+          if ((mediaMode === "video" && el !== videoEl) || (mediaMode === "audio" && el !== audioEl)) return;
+          if (loopOne) {
+            el.currentTime = 0;
+            var p = el.play();
+            if (p && p.catch) p.catch(function () {});
+          } else {
+            window.nextTrack();
+          }
+        });
+      }
+      bindPlayerEvents(audioEl);
+      bindPlayerEvents(videoEl);
+
+      function renderList() {
+        var box = $("listBox");
+        if (activeTab === "playlists") {
+          if (!playlists.length) {
+            box.innerHTML = '<div class="empty-box">尚無歌單，請確認電腦端已登入 Google 帳號</div>';
+            return;
+          }
+          var ph = "";
+          for (var i = 0; i < playlists.length; i++) {
+            var pl = playlists[i];
+            ph += '<div class="track-row" onclick="openPlaylist(\'' + esc(pl.id) + '\')">'
+              + '<img class="tr-thumb" src="' + esc(pl.thumbnail || "") + '" alt="" />'
+              + '<div class="tr-info"><div class="tr-title">' + esc(pl.title) + '</div>'
+              + '<div class="tr-sub">' + esc(pl.count || "") + '</div></div>'
+              + '<span class="tr-act">開啟</span></div>';
+          }
+          box.innerHTML = ph;
+          return;
+        }
+
+        var list = (activeTab === "queue") ? queue : tracks;
+        if (!list.length) {
+          box.innerHTML = '<div class="empty-box">目前無曲目，可切換分頁或使用搜尋點歌</div>';
+          return;
+        }
+        var html = "";
+        for (var j = 0; j < list.length; j++) {
+          var t = list[j];
+          var isCur = curTrack && curTrack.id === t.id;
+          var fn = (activeTab === "queue") ? ("playFromQueue(" + j + ")") : ("playFromList(" + j + ")");
+          html += '<div class="track-row' + (isCur ? ' playing' : '') + '" onclick="' + fn + '">'
+            + '<img class="tr-thumb" src="' + esc(t.thumbnail || "") + '" alt="" />'
+            + '<div class="tr-info"><div class="tr-title">' + esc(t.title || "未命名") + '</div>'
+            + '<div class="tr-sub">' + esc(t.artist || "") + '</div></div>'
+            + '<span class="tr-act">' + (isCur ? '播放中' : '播放') + '</span></div>';
+        }
+        box.innerHTML = html;
+      }
+
+      window.openPlaylist = function (pid) {
+        $("listBox").innerHTML = '<div class="empty-box">載入歌單曲目中...</div>';
+        api("GET", "/api/kiosk/music/ytm/playlist/" + encodeURIComponent(pid), null, function (st, d) {
+          if (st === 200 && d && d.tracks && d.tracks.length) {
+            tracks = d.tracks;
+            activeTab = "home";
+            renderList();
+          } else {
+            $("listBox").innerHTML = '<div class="empty-box">歌單讀取失敗或為空</div>';
+          }
+        });
+      };
+
+      function loadTab(tab) {
+        activeTab = tab;
+        var ids = ["Home", "Liked", "Playlists", "Search", "Queue"];
+        var keys = ["home", "liked", "playlists", "search", "queue"];
+        for (var i = 0; i < ids.length; i++) {
+          $("tab" + ids[i]).className = (keys[i] === tab) ? "sub-btn active" : "sub-btn";
+        }
+        $("searchForm").style.display = (tab === "search") ? "flex" : "none";
+
+        if (tab === "queue") { renderList(); return; }
+        if (tab === "search") { renderList(); return; }
+
+        $("listBox").innerHTML = '<div class="empty-box">載入中...</div>';
+        var url = "/api/kiosk/music/ytm/home";
+        if (tab === "liked") url = "/api/kiosk/music/ytm/liked";
+        if (tab === "playlists") url = "/api/kiosk/music/ytm/playlists";
+
+        api("GET", url, null, function (st, d) {
+          if (st === 200 && d) {
+            if (tab === "playlists") {
+              playlists = d.playlists || [];
+            } else {
+              tracks = d.tracks || [];
+              if (!queue.length && tracks.length) {
+                queue = tracks.slice(0);
+                $("queueCnt").innerHTML = String(queue.length);
+              }
+            }
+            renderList();
+          } else {
+            $("listBox").innerHTML = '<div class="empty-box">載入失敗（HTTP ' + st + '），請先確認登入狀態</div>';
+          }
+        });
+      }
+      window.switchTab = loadTab;
+
+      window.runSearch = function (ev) {
+        if (ev && ev.preventDefault) ev.preventDefault();
+        var q = ($("searchInput").value || "").trim();
+        if (!q) return;
+        $("listBox").innerHTML = '<div class="empty-box">搜尋中...</div>';
+        api("POST", "/api/kiosk/music/search", { query: q, limit: 12 }, function (st, d) {
+          if (st === 200 && d && d.results) {
+            tracks = d.results;
+            renderList();
+          } else {
+            $("listBox").innerHTML = '<div class="empty-box">搜尋失敗，請重試</div>';
+          }
+        });
+      };
+
+      loadTab("home");
+    })();
+  </script>
+</body>
+</html>

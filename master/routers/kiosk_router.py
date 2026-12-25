@@ -18,6 +18,11 @@ def create_kiosk_router(listener) -> APIRouter:
         "kiosk",
         "kiosk.html",
     )
+    music_html_path = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "kiosk",
+        "music.html",
+    )
 
     @router.get("/kiosk")
     @router.get("/kiosk/")
@@ -27,6 +32,18 @@ def create_kiosk_router(listener) -> APIRouter:
             raise HTTPException(status_code=404, detail="Kiosk 頁面檔案不存在")
         return FileResponse(
             kiosk_html_path,
+            media_type="text/html; charset=utf-8",
+            headers={"Cache-Control": "no-cache"},
+        )
+
+    @router.get("/music")
+    @router.get("/music/")
+    def serve_ios12_standalone_music_page():
+        """提供 iPhone 6 (iOS 12.5.7) 獨立背景播放音樂頁面（Safari 背景連播相容）"""
+        if not os.path.exists(music_html_path):
+            raise HTTPException(status_code=404, detail="獨立音樂頁面檔案不存在")
+        return FileResponse(
+            music_html_path,
             media_type="text/html; charset=utf-8",
             headers={"Cache-Control": "no-cache"},
         )
