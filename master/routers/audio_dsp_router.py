@@ -35,6 +35,7 @@ import os
 import sys
 import json
 import math
+import ctypes
 import urllib.request
 import webbrowser
 import tkinter as tk
@@ -171,14 +172,30 @@ def write_eqapo_filters(enabled: bool, effects: dict, bands: list) -> tuple:
         return False, f"套用失敗：{e}"
 
 
+def get_foreground_window_title() -> str:
+    try:
+        hwnd = ctypes.windll.user32.GetForegroundWindow()
+        length = ctypes.windll.user32.GetWindowTextLengthW(hwnd)
+        if length <= 0:
+            return ""
+        buf = ctypes.create_unicode_buffer(length + 1)
+        ctypes.windll.user32.GetWindowTextW(hwnd, buf, length + 1)
+        return buf.value or ""
+    except Exception:
+        return ""
+
+
 class RackDspGui:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title("Rack Audio DSP Studio")
-        self.root.geometry("820x560")
-        self.root.minsize(760, 520)
+        self.root.geometry("860x570")
+        self.root.minsize(780, 520)
 
         self.dark = True
+        self.auto_profile = False
+        self._last_auto_mode = ""
+        self._saved_custom_bands = None
         self.enabled = tk.BooleanVar(value=True)
         self.preset_key = tk.StringVar(value="music")
         self.effects = {k: tk.IntVar(value=v) for k, v in PRESETS["music"][1].items()}
@@ -188,6 +205,7 @@ class RackDspGui:
         self._build_ui()
         self._apply_theme()
         self.apply_dsp()
+        self.root.after(2500, self._poll_foreground_profile)
 
     def _load_config_and_state(self):
         try:
@@ -242,9 +260,11 @@ class RackDspGui:
 
         right = tk.Frame(hdr)
         right.pack(side="right")
-        self.btn_theme = tk.Button(right, text="淺色", command=self.toggle_theme, padx=9, pady=4, relief="solid", bd=1)
+        self.btn_theme = tk.Button(right, text="淺色", command=self.toggle_theme, padx=8, pady=4, relief="solid", bd=1)
         self.btn_theme.pack(side="left", padx=3)
-        self.btn_autostart = tk.Button(right, text="開機自啟", command=self.toggle_autostart, padx=9, pady=4, relief="solid", bd=1)
+        self.btn_autoprofile = tk.Button(right, text="自動切檔: 關", command=self.toggle_auto_profile, padx=8, pady=4, relief="solid", bd=1)
+        self.btn_autoprofile.pack(side="left", padx=3)
+        self.btn_autostart = tk.Button(right, text="開機自啟", command=self.toggle_autostart, padx=8, pady=4, relief="solid", bd=1)
         self.btn_autostart.pack(side="left", padx=3)
         self.btn_sync = tk.Button(right, text="從機櫃同步", command=self.sync_from_rack, padx=9, pady=4, relief="solid", bd=1)
         self.btn_sync.pack(side="left", padx=3)
@@ -343,6 +363,14 @@ class RackDspGui:
             activeforeground=fg,
             highlightbackground=bd,
         )
+        self.btn_autoprofile.configure(
+            text=("自動切檔: 開" if self.auto_profile else "自動切檔: 關"),
+            bg=(ac_bg if self.auto_profile else sf),
+            fg=(ac_fg if self.auto_profile else fg),
+            activebackground=sf2,
+            activeforeground=fg,
+            highlightbackground=bd,
+        )
         self.btn_power.configure(
             text=("DSP 已啟用" if self.enabled.get() else "原音直通"),
             bg=(ac_bg if self.enabled.get() else sf),
@@ -408,6 +436,39 @@ class RackDspGui:
         ok, msg = set_autostart_enabled(target)
         self._apply_theme()
         self.status_lbl.configure(text=("● " if ok else "○ ") + msg)
+
+    def toggle_auto_profile(self):
+        self.auto_profile = not self.auto_profile
+        if self.auto_profile and self.preset_key.get() == "custom":
+            self._saved_custom_bands = [int(v.get()) for v in self.bands]
+        self._last_auto_mode = ""
+        self._apply_theme()
+        self.status_lbl.configure(text=("● 已啟用前景程式自動切檔（遊戲／電影／校正曲線）" if self.auto_profile else "○ 已關閉前景程式自動切檔"))
+
+    def _poll_foreground_profile(self):
+        try:
+            if self.auto_profile and self.enabled.get():
+                title = get_foreground_window_title().lower()
+                game_kw = ("valorant", "league of legends", "apex", "counter-strike", "cs2", "genshin", "minecraft", "cyberpunk", "elden ring", "steam", "pubg", "overwatch")
+                movie_kw = ("netflix", "disney+", "vlc", "potplayer", "mpv", "plex", "jellyfin")
+                mode = "default"
+                if any(k in title for k in game_kw):
+                    mode = "gaming"
+                elif any(k in title for k in movie_kw):
+                    mode = "movies"
+                if mode != self._last_auto_mode:
+                    self._last_auto_mode = mode
+                    if mode in ("gaming", "movies"):
+                        self.select_preset(mode)
+                    elif self._saved_custom_bands and len(self._saved_custom_bands) == len(self.bands):
+                        self.preset_key.set("custom")
+                        for i, val in enumerate(self._saved_custom_bands):
+                            self.bands[i].set(val)
+                        self._apply_theme()
+                        self.apply_dsp()
+        except Exception:
+            pass
+        self.root.after(2500, self._poll_foreground_profile)
 
     def sync_from_rack(self):
         if not self.rack_url:
