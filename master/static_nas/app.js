@@ -359,7 +359,9 @@
   function isVideoEntry(e) { return e && !e.is_dir && VID_EXTS.includes(getExt(e.name)); }
 
   function thumbUrl(shareId, e, w = 240) {
-    return `/nas-api/fs/thumb?share_id=${encodeURIComponent(shareId)}&path=${encodeURIComponent(e.path)}&w=${w}&mt=${e.mtime || 0}&sz=${e.size_bytes || 0}`;
+    const mt = Math.floor(Number(e.mtime) || 0);
+    const sz = Math.floor(Number(e.size_bytes) || 0);
+    return `/nas-api/fs/thumb?share_id=${encodeURIComponent(shareId)}&path=${encodeURIComponent(e.path)}&w=${w}&mt=${mt}&sz=${sz}`;
   }
   function videoCompatUrl(shareId, relPath) {
     return `/nas-api/fs/video-compat?share_id=${encodeURIComponent(shareId)}&path=${encodeURIComponent(relPath)}`;

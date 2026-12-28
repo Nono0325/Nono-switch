@@ -619,8 +619,8 @@ def create_nas_portal_app(listener) -> FastAPI:
         share_id: str = Query("__home__"),
         path: str = Query(...),
         w: int = Query(240),
-        mt: int = Query(0),
-        sz: int = Query(0),
+        mt: str = Query("0"),
+        sz: str = Query("0"),
     ):
         u = _require_nas_user(request)
         try:

@@ -2407,9 +2407,11 @@ class NasPortalService:
         return cmd
 
     async def get_or_build_thumbnail(
-        self, share_id: str, rel_path: str, user: Dict[str, Any], width: int = 240, mtime: int = 0, size: int = 0
+        self, share_id: str, rel_path: str, user: Dict[str, Any], width: int = 240, mtime: Any = 0, size: Any = 0
     ) -> Optional[str]:
         """產生並永久快取 ~6-12KB 超輕量 JPEG 縮圖（全面支援 Pi 4 本機與遠端節點之圖片／全格式影片）"""
+        if share_id == "__home__":
+            await self.ensure_disk_cache_warm()
         node_id, root_path, sub_prefix, _ = self._resolve_share_target(user, share_id, need_write=False)
         eff_rel = self._combine_rel(sub_prefix, rel_path)
         ext = os.path.splitext(eff_rel)[1].lower().lstrip(".")
