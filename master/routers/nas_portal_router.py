@@ -246,6 +246,23 @@ def create_nas_admin_router(listener, extract_ip_fn: Callable[[Request], str]) -
     def nas_admin_audit(limit: int = Query(80)):
         return {"logs": listener.nas_portal.list_audit_logs(limit=limit)}
 
+    # --- Telegram 自動備份至 NAS (Admin :8080) ---
+    @router.get("/api/nas-admin/telegram-backup/status")
+    def nas_admin_tg_status():
+        return listener.tg_nas_backup.get_status()
+
+    @router.post("/api/nas-admin/telegram-backup/config")
+    async def nas_admin_tg_config(request: Request):
+        _require_admin(request)
+        body = await request.json()
+        return listener.tg_nas_backup.update_config(body or {})
+
+    @router.post("/api/nas-admin/telegram-backup/test")
+    async def nas_admin_tg_test(request: Request):
+        _require_admin(request)
+        body = await request.json()
+        return await listener.tg_nas_backup.test_bot(str((body or {}).get("bot_token") or ""))
+
     return router
 
 
@@ -696,6 +713,27 @@ def create_nas_portal_app(listener) -> FastAPI:
             raise HTTPException(status_code=403, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=410 if ("過期" in str(e) or "上限" in str(e)) else 400, detail=str(e))
+
+    # --- Telegram 自動備份至 NAS (Standalone Portal :8090) ---
+    @nas_app.get("/nas-api/telegram-backup/status")
+    def nas_portal_tg_status(request: Request):
+        _require_nas_user(request)
+        return listener.tg_nas_backup.get_status()
+
+    @nas_app.post("/nas-api/telegram-backup/config")
+    async def nas_portal_tg_config(request: Request):
+        u = _require_nas_user(request)
+        body = await request.json()
+        p = dict(body or {})
+        if not p.get("nas_username"):
+            p["nas_username"] = u.get("username", "")
+        return listener.tg_nas_backup.update_config(p)
+
+    @nas_app.post("/nas-api/telegram-backup/test")
+    async def nas_portal_tg_test(request: Request):
+        _require_nas_user(request)
+        body = await request.json()
+        return await listener.tg_nas_backup.test_bot(str((body or {}).get("bot_token") or ""))
 
     # --- 獨立 NAS 前端靜態檔託管 ---
     static_nas_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static_nas")

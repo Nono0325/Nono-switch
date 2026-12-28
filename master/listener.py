@@ -149,6 +149,8 @@ class RackListener:
         self.sketch_pipeline = SemanticSketchPipeline(self.consent, self.ldp, self.soft_gate, self.drl_scheduler)
         self.creative_studio = CreativeStudioService(self.db, listener=self)
         self.nas_portal = NasPortalService(self.db, listener=self)
+        from services.telegram_nas_backup import TelegramNasBackupService
+        self.tg_nas_backup = TelegramNasBackupService(self)
         self.model_hub = ModelHubService(self.db, self)
         self.local_models = LocalModelRegistry(self.db, compute_pool=self.compute_pool, listener=self)
         # 注入全機櫃本地模型自動搜尋路由至全站 AI 服務

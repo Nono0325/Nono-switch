@@ -17,9 +17,13 @@
     captcha: null,
     authMsg: null, // { type: 'err'|'ok'|'info', text }
     // Workspace state
-    view: 'files', // files | favorites | links | trash | security
+    view: 'files', // files | favorites | links | trash | security | tgbackup
     shareId: '__home__',
     path: '',
+    tgStatus: null,
+    previewList: [],
+    previewIdx: -1,
+    videoEndMode: localStorage.getItem('rm_nas_video_end_mode') || 'auto_next', // auto_next | loop_one | stop
     entries: [],
     perm: 'rw',
     layout: localStorage.getItem('nas_layout') || 'list',
@@ -111,7 +115,14 @@
     clearTimeout(toast._t);
     toast._t = setTimeout(() => { el.innerHTML = ''; }, 3600);
   }
+  let _previewKeyHandler = null;
   function closeModal() {
+    if (_previewKeyHandler) {
+      window.removeEventListener('keydown', _previewKeyHandler);
+      _previewKeyHandler = null;
+    }
+    state.previewList = [];
+    state.previewIdx = -1;
     document.getElementById('modal-root').innerHTML = '';
   }
 
@@ -188,6 +199,8 @@
       } else if (state.view === 'security') {
         const res = await api('/nas-api/me/sessions');
         state.sessions = res.sessions || [];
+      } else if (state.view === 'tgbackup') {
+        state.tgStatus = await api('/nas-api/telegram-backup/status');
       } else if (state.view === 'favorites') {
         const me = await api('/nas-api/me');
         state.favorites = me.favorites || [];
@@ -338,17 +351,87 @@
     await uploadEntries(mapped);
   }
 
-  function openPreview(entry) {
-    const ext = (entry.name.split('.').pop() || '').toLowerCase();
-    const url = fileUrl(state.shareId, entry.path, true);
-    const dlUrl = fileUrl(state.shareId, entry.path, false);
-    let bodyHtml = `<div class="muted" style="padding:24px 0">此格式暫不支援直接預覽，請點擊下方按鈕下載檔案。</div>`;
-    if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg'].includes(ext)) {
+  const IMG_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'];
+  const VID_EXTS = ['mp4', 'webm', 'mov', 'm4v', 'mkv'];
+  function getExt(name) { return ((name || '').split('.').pop() || '').toLowerCase(); }
+  function isImageEntry(e) { return e && !e.is_dir && IMG_EXTS.includes(getExt(e.name)); }
+  function isVideoEntry(e) { return e && !e.is_dir && VID_EXTS.includes(getExt(e.name)); }
+
+  function renderGridThumb(e) {
+    if (isImageEntry(e)) {
+      const u = fileUrl(state.shareId, e.path, true);
+      return `<div class="grid-thumb-box" data-act="open" data-path="${esc(e.path)}" data-isdir="0"><img class="grid-thumb-media" loading="lazy" src="${u}" alt="${esc(e.name)}" /></div>`;
+    }
+    if (isVideoEntry(e)) {
+      const u = fileUrl(state.shareId, e.path, true);
+      return `<div class="grid-thumb-box" data-act="open" data-path="${esc(e.path)}" data-isdir="0"><video class="grid-thumb-media" preload="metadata" muted playsinline src="${u}#t=0.5"></video><span class="grid-vid-badge">▶ 影片</span></div>`;
+    }
+    return `<div class="grid-icon" data-act="open" data-path="${esc(e.path)}" data-isdir="${e.is_dir ? '1' : '0'}">${fileIcon(e)}</div>`;
+  }
+
+  function renderListThumb(e) {
+    if (isImageEntry(e)) {
+      const u = fileUrl(state.shareId, e.path, true);
+      return `<span class="list-thumb-box"><img class="list-thumb-media" loading="lazy" src="${u}" alt="" /></span>`;
+    }
+    if (isVideoEntry(e)) {
+      const u = fileUrl(state.shareId, e.path, true);
+      return `<span class="list-thumb-box"><video class="list-thumb-media" preload="metadata" muted playsinline src="${u}#t=0.5"></video><span class="list-vid-dot">▶</span></span>`;
+    }
+    return `<span>${fileIcon(e)}</span>`;
+  }
+
+  function videoEndModeLabel() {
+    if (state.videoEndMode === 'loop_one') return '播完：單支重播';
+    if (state.videoEndMode === 'stop') return '播完：停止';
+    return '播完：自動播下一個';
+  }
+
+  function openPreview(entry, customList = null) {
+    const list = customList || state.entries.filter(x => !x.is_dir && (!state.search || x.name.toLowerCase().includes(state.search.toLowerCase())));
+    let idx = list.findIndex(x => x.path === entry.path);
+    if (idx < 0) { list.unshift(entry); idx = 0; }
+    state.previewList = list;
+    state.previewIdx = idx;
+    renderPreviewModal();
+  }
+
+  function stepPreview(delta, preferVideo = false) {
+    const list = state.previewList || [];
+    if (list.length <= 1) return;
+    if (preferVideo) {
+      for (let step = 1; step <= list.length; step++) {
+        const cand = (state.previewIdx + delta * step + list.length) % list.length;
+        if (isVideoEntry(list[cand])) {
+          state.previewIdx = cand;
+          renderPreviewModal();
+          return;
+        }
+      }
+    }
+    state.previewIdx = (state.previewIdx + delta + list.length) % list.length;
+    renderPreviewModal();
+  }
+
+  function renderPreviewModal() {
+    const list = state.previewList || [];
+    const entry = list[state.previewIdx];
+    if (!entry) return;
+    const shareId = entry.share_id || state.shareId;
+    const ext = getExt(entry.name);
+    const url = fileUrl(shareId, entry.path, true);
+    const dlUrl = fileUrl(shareId, entry.path, false);
+    const isVid = VID_EXTS.includes(ext);
+    const hasMulti = list.length > 1;
+
+    let bodyHtml = `<div class="muted" style="padding:24px 0">此格式暫不支援直接預覽，請點擊上方按鈕下載檔案。</div>`;
+    if (IMG_EXTS.includes(ext) || ext === 'svg') {
       bodyHtml = `<img class="preview-media" src="${url}" alt="${esc(entry.name)}" />`;
-    } else if (['mp4', 'webm', 'mov'].includes(ext)) {
-      bodyHtml = `<video class="preview-media" controls autoplay src="${url}"></video>`;
+    } else if (isVid) {
+      const loopAttr = state.videoEndMode === 'loop_one' ? 'loop' : '';
+      bodyHtml = `<video id="nas-preview-video" class="preview-media" controls autoplay playsinline ${loopAttr} src="${url}"></video>`;
     } else if (['mp3', 'wav', 'ogg', 'm4a', 'flac'].includes(ext)) {
-      bodyHtml = `<audio controls style="width:100%;margin:20px 0" src="${url}"></audio>`;
+      bodyHtml = `<audio id="nas-preview-audio" controls autoplay style="width:100%;margin:20px 0" src="${url}"></audio>`;
     } else if (ext === 'pdf') {
       bodyHtml = `<iframe src="${url}" style="width:100%;height:65vh;border:none;border-radius:10px;background:#fff"></iframe>`;
     } else if (['txt', 'md', 'json', 'py', 'js', 'ts', 'vue', 'html', 'css', 'yaml', 'yml', 'csv', 'log'].includes(ext)) {
@@ -358,19 +441,60 @@
         if (pre) pre.textContent = t.slice(0, 120000);
       });
     }
+
     document.getElementById('modal-root').innerHTML = `
       <div class="modal-backdrop" onclick="if(event.target===this)window._nasCloseModal()">
-        <div class="modal-box">
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:14px">
-            <div style="font-weight:700;font-size:15px;overflow:hidden;text-overflow:ellipsis">${fileIcon(entry)} ${esc(entry.name)}</div>
-            <div style="display:flex;gap:8px">
-              <a class="btn btn-primary btn-sm" href="${dlUrl}" download>⬇️ 下載</a>
+        <div class="modal-box" style="max-width:900px">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:12px">
+            <div style="min-width:0;flex:1">
+              <div style="font-weight:700;font-size:14.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(entry.name)}</div>
+              <div class="muted mono" style="font-size:11.5px;margin-top:2px">${state.previewIdx + 1} / ${list.length}${entry.size_bytes ? ' · ' + fmtBytes(entry.size_bytes) : ''}</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              ${isVid ? `<button class="btn btn-sm" id="nas-btn-endmode" onclick="window._nasCycleVideoEndMode()">${videoEndModeLabel()}</button>` : ''}
+              ${hasMulti ? `<button class="btn btn-sm" onclick="window._nasStepPreview(-1)">← 上一個</button><button class="btn btn-sm" onclick="window._nasStepPreview(1)">下一個 →</button>` : ''}
+              <a class="btn btn-primary btn-sm" href="${dlUrl}" download>下載</a>
               <button class="btn btn-sm" onclick="window._nasCloseModal()">關閉</button>
             </div>
           </div>
-          ${bodyHtml}
+          <div id="nas-preview-stage" class="preview-stage">
+            ${hasMulti ? `<button class="preview-nav-btn preview-nav-prev" onclick="window._nasStepPreview(-1)" title="上一個 (←)">‹</button>` : ''}
+            ${bodyHtml}
+            ${hasMulti ? `<button class="preview-nav-btn preview-nav-next" onclick="window._nasStepPreview(1)" title="下一個 (→)">›</button>` : ''}
+          </div>
         </div>
       </div>`;
+
+    const vid = document.getElementById('nas-preview-video');
+    if (vid) {
+      vid.onended = () => {
+        if (state.videoEndMode === 'loop_one') {
+          vid.currentTime = 0;
+          vid.play().catch(() => {});
+        } else if (state.videoEndMode === 'auto_next' && list.length > 1) {
+          stepPreview(1, true);
+        }
+      };
+    }
+
+    // Touch swipe for mobile/iPad
+    const stage = document.getElementById('nas-preview-stage');
+    if (stage && hasMulti) {
+      let sx = 0;
+      stage.addEventListener('touchstart', ev => { sx = ev.touches?.[0]?.clientX || 0; }, { passive: true });
+      stage.addEventListener('touchend', ev => {
+        const dx = (ev.changedTouches?.[0]?.clientX || 0) - sx;
+        if (Math.abs(dx) > 55) stepPreview(dx < 0 ? 1 : -1);
+      }, { passive: true });
+    }
+
+    if (_previewKeyHandler) window.removeEventListener('keydown', _previewKeyHandler);
+    _previewKeyHandler = (ev) => {
+      if (ev.key === 'Escape') closeModal();
+      else if (ev.key === 'ArrowLeft' && hasMulti) stepPreview(-1);
+      else if (ev.key === 'ArrowRight' && hasMulti) stepPreview(1);
+    };
+    window.addEventListener('keydown', _previewKeyHandler);
   }
 
   function shareLinkBaseUrl() {
@@ -836,13 +960,13 @@
         : (state.layout === 'grid' && !isTrash
           ? `<div class="file-grid">${filteredEntries.map(e => `
               <div class="grid-card">
-                <div class="grid-icon" data-act="open" data-path="${esc(e.path)}" data-isdir="${e.is_dir ? '1' : '0'}">${fileIcon(e)}</div>
+                ${renderGridThumb(e)}
                 <div style="font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${esc(e.name)}">${esc(e.name)}</div>
-                <div class="muted" style="font-size:11px">${e.is_dir ? '資料夾' : fmtBytes(e.size_bytes)}</div>
+                <div class="muted mono" style="font-size:11px">${e.is_dir ? '資料夾' : fmtBytes(e.size_bytes)}</div>
                 <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:auto">
-                  ${!e.is_dir ? `<a class="btn btn-sm" href="${fileUrl(state.shareId, e.path)}" download>⬇</a>` : ''}
-                  <button class="btn btn-sm" data-act="share" data-path="${esc(e.path)}" title="${e.is_dir ? '分享資料夾' : '分享檔案'}">🔗</button>
-                  ${state.perm === 'rw' ? `<button class="btn btn-sm btn-danger" data-act="delete" data-path="${esc(e.path)}" data-perm="0">🗑</button>` : ''}
+                  ${!e.is_dir ? `<a class="btn btn-sm" href="${fileUrl(state.shareId, e.path)}" download>下載</a>` : ''}
+                  <button class="btn btn-sm" data-act="share" data-path="${esc(e.path)}" title="${e.is_dir ? '分享資料夾' : '分享檔案'}">分享</button>
+                  ${state.perm === 'rw' ? `<button class="btn btn-sm btn-danger" data-act="delete" data-path="${esc(e.path)}" data-perm="0">刪除</button>` : ''}
                 </div>
               </div>`).join('')}</div>`
           : `<table class="file-table">
@@ -850,7 +974,7 @@
               <tbody>${filteredEntries.map(e => {
                 const isFav = favSet.has(`${state.shareId}::${e.path}`);
                 return `<tr>
-                  <td><button class="file-name-btn" ${isTrash ? '' : `data-act="open" data-path="${esc(e.path)}" data-isdir="${e.is_dir ? '1' : '0'}"`}>${fileIcon(e)} ${esc(e.name)}</button></td>
+                  <td><button class="file-name-btn" ${isTrash ? '' : `data-act="open" data-path="${esc(e.path)}" data-isdir="${e.is_dir ? '1' : '0'}"`}>${renderListThumb(e)} <span>${esc(e.name)}</span></button></td>
                   <td class="mono muted">${e.is_dir ? '—' : fmtBytes(e.size_bytes)}</td>
                   <td class="mono muted">${fmtTime(e.mtime)}</td>
                   <td><div class="actions-cell">
@@ -967,6 +1091,69 @@
             </tr>`).join('')}
           </tbody></table>
         </div>`;
+    } else if (state.view === 'tgbackup') {
+      const tg = state.tgStatus || { enabled: false, running: false, bot_token: '', bot_username: '', allowed_chat_ids: '', share_id: '__home__', subfolder: 'Telegram_Backup', total_backed_up: 0, recent_logs: [] };
+      mainHtml = `
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px">
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+              <h3>Telegram 影音與檔案自動備份</h3>
+              <span class="badge ${tg.running ? 'badge-rw' : ''}">${tg.running ? '運行中' : '已停止'}</span>
+            </div>
+            <div class="muted" style="margin-bottom:14px">凡是傳送或轉發給機器人的照片（最高畫質）、影片與檔案，皆會自動依年月歸檔至 NAS（支援 20 MB 內檔案）。</div>
+            ${tg.last_error ? `<div class="alert alert-err">${esc(tg.last_error)}</div>` : ''}
+            <div class="field">
+              <label>Telegram Bot Token（向 @BotFather 申請）</label>
+              <div style="display:flex;gap:8px">
+                <input id="tg-token" class="input mono" type="text" placeholder="123456789:ABC..." value="${esc(tg.bot_token || '')}" />
+                <button class="btn btn-sm" type="button" onclick="window._nasTgTest()">測試連線</button>
+              </div>
+              ${tg.bot_username ? `<div class="muted" style="margin-top:4px">已連結機器人：<b>@${esc(tg.bot_username)}</b></div>` : ''}
+            </div>
+            <div class="field">
+              <label>允許備份的 Chat ID 白名單（留空表示不限；可傳 /id 給機器人查詢）</label>
+              <input id="tg-chats" class="input mono" type="text" placeholder="例如 123456789（多組以逗號分隔）" value="${esc(tg.allowed_chat_ids || '')}" />
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+              <div class="field">
+                <label>目標儲存空間</label>
+                <select id="tg-share" class="input">
+                  ${state.shares.map(s => `<option value="${esc(s.id)}" ${tg.share_id === s.id ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}
+                </select>
+              </div>
+              <div class="field">
+                <label>備份資料夾名稱</label>
+                <input id="tg-sub" class="input mono" type="text" value="${esc(tg.subfolder || 'Telegram_Backup')}" />
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:12px;flex-wrap:wrap">
+              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:13px">
+                <input id="tg-enabled" type="checkbox" ${tg.enabled ? 'checked' : ''} />
+                <span>啟用背景自動備份</span>
+              </label>
+              <div style="display:flex;gap:8px">
+                <button class="btn btn-sm" type="button" onclick="window._nasOpenTgFolder('${esc(tg.share_id || '__home__')}','${esc(tg.subfolder || 'Telegram_Backup')}')">開啟備份資料夾</button>
+                <button class="btn btn-primary btn-sm" type="button" onclick="window._nasTgSave()">儲存並套用</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+              <h3>最近自動備份紀錄（累計 ${tg.total_backed_up || 0} 筆）</h3>
+              <button class="btn btn-sm" onclick="window._nasRefresh()">重新整理</button>
+            </div>
+            ${!(tg.recent_logs || []).length ? '<div class="muted" style="padding:28px 0;text-align:center">尚無備份紀錄。儲存並啟用後，直接把照片、影片或檔案傳給機器人即可自動存入 NAS。</div>' : `
+              <table class="file-table"><thead><tr><th>檔名</th><th>大小</th><th>時間</th><th style="text-align:right">檢視</th></tr></thead><tbody>
+                ${(tg.recent_logs || []).map((r, i) => `<tr>
+                  <td style="max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(r.path)}">${esc(r.name)}</td>
+                  <td class="mono muted">${fmtBytes(r.size_bytes)}</td>
+                  <td class="mono muted">${fmtTime(r.ts)}</td>
+                  <td style="text-align:right"><button class="btn btn-sm" onclick="window._nasPreviewTgItem(${i})">預覽</button></td>
+                </tr>`).join('')}
+              </tbody></table>`}
+          </div>
+        </div>`;
     }
 
     document.getElementById('app').innerHTML = `
@@ -991,6 +1178,7 @@
 
           <div>
             <div class="nav-section">快捷與安全</div>
+            <button class="nav-item ${state.view === 'tgbackup' ? 'active' : ''}" onclick="window._nasSetView('tgbackup')"><span>Telegram 自動備份</span></button>
             <button class="nav-item ${state.view === 'favorites' ? 'active' : ''}" onclick="window._nasSetView('favorites')"><span>⭐ 星號收藏</span><span class="badge">${state.favorites.length}</span></button>
             <button class="nav-item ${state.view === 'links' ? 'active' : ''}" onclick="window._nasSetView('links')"><span>🔗 分享連結</span></button>
             <button class="nav-item ${state.view === 'trash' ? 'active' : ''}" onclick="window._nasSetView('trash')"><span>🗑️ 資源回收桶</span></button>
@@ -1100,6 +1288,53 @@
 
   // Global handlers
   window._nasCloseModal = closeModal;
+  window._nasStepPreview = (delta) => stepPreview(delta, false);
+  window._nasCycleVideoEndMode = () => {
+    const order = ['auto_next', 'loop_one', 'stop'];
+    const next = order[(order.indexOf(state.videoEndMode) + 1) % order.length];
+    state.videoEndMode = next;
+    localStorage.setItem('rm_nas_video_end_mode', next);
+    const btn = document.getElementById('nas-btn-endmode');
+    if (btn) btn.textContent = videoEndModeLabel();
+    const vid = document.getElementById('nas-preview-video');
+    if (vid) vid.loop = (next === 'loop_one');
+    toast(videoEndModeLabel());
+  };
+  window._nasTgTest = async () => {
+    const tok = document.getElementById('tg-token')?.value || '';
+    try {
+      const r = await api('/nas-api/telegram-backup/test', { method: 'POST', body: { bot_token: tok } });
+      if (r.ok) { toast(`連線成功：@${r.username}`); loadCurrentView(); }
+      else toast(r.error || '測試失敗', true);
+    } catch (e) { toast(e.message, true); }
+  };
+  window._nasTgSave = async () => {
+    const payload = {
+      bot_token: document.getElementById('tg-token')?.value || '',
+      allowed_chat_ids: document.getElementById('tg-chats')?.value || '',
+      share_id: document.getElementById('tg-share')?.value || '__home__',
+      subfolder: document.getElementById('tg-sub')?.value || 'Telegram_Backup',
+      enabled: Boolean(document.getElementById('tg-enabled')?.checked),
+    };
+    try {
+      state.tgStatus = await api('/nas-api/telegram-backup/config', { method: 'POST', body: payload });
+      toast(payload.enabled ? 'Telegram 自動備份已儲存並啟動' : 'Telegram 備份設定已儲存');
+      render();
+    } catch (e) { toast(e.message, true); }
+  };
+  window._nasOpenTgFolder = (sid, sub) => {
+    state.shareId = sid || '__home__';
+    state.path = sub || 'Telegram_Backup';
+    state.view = 'files';
+    loadCurrentView();
+  };
+  window._nasPreviewTgItem = (idx) => {
+    const logs = (state.tgStatus && state.tgStatus.recent_logs) || [];
+    const item = logs[idx];
+    if (!item) return;
+    const mapped = logs.map(r => ({ name: r.name, path: r.path, share_id: r.share_id, size_bytes: r.size_bytes, is_dir: false }));
+    openPreview(mapped[idx], mapped);
+  };
   window._nasCancelUpload = () => { state.uploadCancelled = true; };
   window._nasToast = toast;
   window._nasSetTab = (t) => { state.authTab = t; state.authMsg = null; if (t === 'register') loadCaptcha(); else render(); };
