@@ -2349,6 +2349,151 @@ class NasPortalService:
             rows = conn.execute("SELECT share_id, rel_path, created_at FROM nas_favorites WHERE user_id = ? ORDER BY created_at DESC", (user_id,)).fetchall()
         return [{"share_id": r["share_id"], "rel_path": r["rel_path"], "name": os.path.basename(r["rel_path"]), "created_at": r["created_at"]} for r in rows]
 
+    async def fs_scan_duplicates(self, user: Dict[str, Any], share_id: str, rel_path: str = "", max_files: int = 1500) -> Dict[str, Any]:
+        """掃描指定空間／目錄中的重複檔案（大小預篩 + SHA-256 內容比對，僅回報清單供使用者確認刪除）"""
+        if share_id == "__home__":
+            await self.ensure_disk_cache_warm()
+        node_id, root_path, sub_prefix, _ = self._resolve_share_target(user, share_id, need_write=False)
+        eff_rel = self._combine_rel(sub_prefix, rel_path)
+        size_map: Dict[int, List[Dict[str, Any]]] = {}
+        scanned = 0
+
+        if node_id == "local_master":
+            rp, target = self._local_safe_path(root_path, eff_rel)
+            if not os.path.isdir(target):
+                raise FileNotFoundError("指定的目錄不存在")
+            base_prefix_abs = os.path.realpath(os.path.join(rp, sub_prefix)) if sub_prefix else rp
+
+            def _walk_and_hash():
+                nonlocal scanned
+                for dirpath, dirnames, filenames in os.walk(target):
+                    dirnames[:] = [d for d in dirnames if d != ".rack_trash" and not d.startswith(".")]
+                    for fn in filenames:
+                        if fn.startswith("."):
+                            continue
+                        full = os.path.join(dirpath, fn)
+                        try:
+                            st = os.stat(full)
+                        except OSError:
+                            continue
+                        if not os.path.isfile(full) or st.st_size <= 0:
+                            continue
+                        rel_from_share = os.path.relpath(full, base_prefix_abs).replace("\\", "/")
+                        size_map.setdefault(st.st_size, []).append({
+                            "name": fn,
+                            "path": rel_from_share,
+                            "abs": full,
+                            "size_bytes": st.st_size,
+                            "mtime": int(st.st_mtime),
+                        })
+                        scanned += 1
+                        if scanned >= max_files:
+                            break
+                    if scanned >= max_files:
+                        break
+
+                groups = []
+                for sz, items in size_map.items():
+                    if len(items) < 2:
+                        continue
+                    hmap: Dict[str, List[Dict[str, Any]]] = {}
+                    for it in items:
+                        h = hashlib.sha256()
+                        try:
+                            with open(it["abs"], "rb") as f:
+                                # 大檔取前 1MB + 後 1MB + 大小，小檔全量雜湊
+                                if sz <= 4 * 1024 * 1024:
+                                    while True:
+                                        buf = f.read(262144)
+                                        if not buf:
+                                            break
+                                        h.update(buf)
+                                else:
+                                    h.update(f.read(1024 * 1024))
+                                    f.seek(max(0, sz - 1024 * 1024))
+                                    h.update(f.read(1024 * 1024))
+                                    h.update(str(sz).encode("ascii"))
+                            digest = h.hexdigest()[:16]
+                            hmap.setdefault(digest, []).append({
+                                "name": it["name"],
+                                "path": it["path"],
+                                "size_bytes": sz,
+                                "mtime": it["mtime"],
+                            })
+                        except OSError:
+                            continue
+                    for digest, flist in hmap.items():
+                        if len(flist) >= 2:
+                            flist.sort(key=lambda x: (x["mtime"], x["path"]))
+                            for idx, fobj in enumerate(flist):
+                                fobj["keep_recommended"] = (idx == 0)
+                            groups.append({"hash": digest, "size_bytes": sz, "files": flist})
+                groups.sort(key=lambda g: g["size_bytes"] * (len(g["files"]) - 1), reverse=True)
+                return groups
+
+            groups = await asyncio.get_running_loop().run_in_executor(None, _walk_and_hash)
+        else:
+            # 遠端節點：透過 fs_list BFS 收集檔案並對同大小檔案做首尾雜湊比對
+            queue_dirs = [rel_path.strip("/")]
+            while queue_dirs and scanned < max_files:
+                cur_d = queue_dirs.pop(0)
+                try:
+                    res = await self.fs_list(user, share_id, cur_d, include_trash=False)
+                except Exception:
+                    continue
+                for e in (res.get("entries") or []):
+                    if e.get("is_dir"):
+                        if e.get("name") != ".rack_trash" and not str(e.get("name") or "").startswith("."):
+                            queue_dirs.append(e.get("path") or "")
+                    else:
+                        sz = int(e.get("size_bytes") or 0)
+                        if sz > 0:
+                            size_map.setdefault(sz, []).append({
+                                "name": e.get("name") or "",
+                                "path": e.get("path") or "",
+                                "size_bytes": sz,
+                                "mtime": int(e.get("mtime") or 0),
+                            })
+                            scanned += 1
+                            if scanned >= max_files:
+                                break
+            groups = []
+            for sz, items in size_map.items():
+                if len(items) < 2:
+                    continue
+                hmap: Dict[str, List[Dict[str, Any]]] = {}
+                for it in items:
+                    try:
+                        chunk, _, _, _, _ = await self.fs_read_bytes(share_id, it["path"], user=user, start=0, end=min(sz - 1, 524287))
+                        h = hashlib.sha256(chunk)
+                        if sz > 524288:
+                            tail, _, _, _, _ = await self.fs_read_bytes(share_id, it["path"], user=user, start=max(0, sz - 262144), end=sz - 1)
+                            h.update(tail)
+                        h.update(str(sz).encode("ascii"))
+                        digest = h.hexdigest()[:16]
+                        hmap.setdefault(digest, []).append(it)
+                    except Exception:
+                        continue
+                for digest, flist in hmap.items():
+                    if len(flist) >= 2:
+                        flist.sort(key=lambda x: (x["mtime"], x["path"]))
+                        for idx, fobj in enumerate(flist):
+                            fobj["keep_recommended"] = (idx == 0)
+                        groups.append({"hash": digest, "size_bytes": sz, "files": flist})
+            groups.sort(key=lambda g: g["size_bytes"] * (len(g["files"]) - 1), reverse=True)
+
+        dup_files = sum(len(g["files"]) - 1 for g in groups)
+        reclaimable = sum(g["size_bytes"] * (len(g["files"]) - 1) for g in groups)
+        return {
+            "ok": True,
+            "share_id": share_id,
+            "scanned_files": scanned,
+            "duplicate_groups": len(groups),
+            "duplicate_files": dup_files,
+            "reclaimable_bytes": reclaimable,
+            "groups": groups[:80],
+        }
+
     async def get_admin_overview(self) -> Dict[str, Any]:
         disks_info = await self.scan_cluster_disks(include_smart=False)
         users = self.list_users_admin()

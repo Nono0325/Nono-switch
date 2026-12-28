@@ -1002,6 +1002,7 @@
               <label class="btn btn-primary btn-sm" style="cursor:pointer">⬆️ 上傳檔案<input id="file-upload-inp" type="file" multiple class="hidden" /></label>
               <label class="btn btn-sm" style="cursor:pointer">📁 上傳資料夾<input id="folder-upload-inp" type="file" webkitdirectory directory multiple class="hidden" /></label>
             ` : ''}
+            ${!isTrash ? `<button class="btn btn-sm" onclick="window._nasScanDuplicates()">掃描重複檔案</button>` : ''}
             ${!isTrash ? `<button class="btn btn-sm" onclick="window._nasShareCurrentFolder()">🔗 分享此資料夾</button>` : ''}
             ${!isTrash ? `<button class="btn btn-sm" onclick="window._nasToggleLayout()">${state.layout === 'grid' ? '☰ 清單' : '⊞ 網格'}</button>` : ''}
             <button class="btn btn-sm" onclick="window._nasRefresh()">↻ 重新整理</button>
@@ -1334,6 +1335,74 @@
     if (!item) return;
     const mapped = logs.map(r => ({ name: r.name, path: r.path, share_id: r.share_id, size_bytes: r.size_bytes, is_dir: false }));
     openPreview(mapped[idx], mapped);
+  };
+
+  window._nasScanDuplicates = async () => {
+    toast('正在掃描重複檔案（比對大小與 SHA-256 內容）...');
+    try {
+      const res = await api(`/nas-api/fs/duplicates?share_id=${encodeURIComponent(state.shareId)}&path=${encodeURIComponent(state.path)}`);
+      if (!res.duplicate_groups) {
+        toast(`未發現重複檔案（共掃描 ${res.scanned_files || 0} 個檔案）`);
+        return;
+      }
+      state._lastDupRes = res;
+      const groupsHtml = (res.groups || []).map((g, gi) => `
+        <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:10px;background:var(--panel-2)">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;font-size:12px">
+            <b>第 ${gi + 1} 組重複（共 ${g.files.length} 份完全相同）</b>
+            <span class="mono muted">單檔 ${fmtBytes(g.size_bytes)} · SHA ${esc(g.hash)}</span>
+          </div>
+          ${g.files.map((f, fi) => `
+            <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 4px;border-top:1px solid var(--border);cursor:pointer;font-size:12.5px">
+              <span style="display:flex;align-items:center;gap:8px;min-width:0;flex:1">
+                <input type="checkbox" class="nas-dup-chk" value="${esc(f.path)}" ${f.keep_recommended ? '' : 'checked'} />
+                <span class="mono" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(f.path)}">${esc(f.path)}</span>
+              </span>
+              <span style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+                <span class="badge ${f.keep_recommended ? 'badge-rw' : ''}">${f.keep_recommended ? '建議保留' : '重複副本'}</span>
+                <button type="button" class="btn btn-sm" onclick="event.preventDefault();window._nasPreviewDupPath('${esc(f.path)}','${esc(f.name)}',${f.size_bytes})">預覽</button>
+              </span>
+            </label>`).join('')}
+        </div>`).join('');
+
+      document.getElementById('modal-root').innerHTML = `
+        <div class="modal-backdrop" onclick="if(event.target===this)window._nasCloseModal()">
+          <div class="modal-box" style="max-width:760px">
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:12px">
+              <div>
+                <h3 style="margin:0 0 4px">發現 ${res.duplicate_groups} 組重複檔案，是否要刪除？</h3>
+                <div class="muted mono">已掃描 ${res.scanned_files} 個檔案 · 共 ${res.duplicate_files} 個多餘副本 · 預計可釋放 ${fmtBytes(res.reclaimable_bytes)}</div>
+              </div>
+              <button class="btn btn-sm" onclick="window._nasCloseModal()">關閉</button>
+            </div>
+            <div style="max-height:52vh;overflow:auto;margin-bottom:14px">${groupsHtml}</div>
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+              <span class="muted">預設已勾選多餘副本並保留最舊原檔；刪除會先移至資源回收桶，安全可還原。</span>
+              <div style="display:flex;gap:8px">
+                <button class="btn btn-sm" onclick="window._nasCloseModal()">取消（全部保留）</button>
+                <button class="btn btn-danger btn-sm" onclick="window._nasConfirmDeleteDups()">刪除已勾選檔案</button>
+              </div>
+            </div>
+          </div>
+        </div>`;
+    } catch (e) { toast(e.message, true); }
+  };
+
+  window._nasPreviewDupPath = (relPath, name, sizeBytes) => {
+    openPreview({ name, path: relPath, share_id: state.shareId, size_bytes: sizeBytes, is_dir: false }, [{ name, path: relPath, share_id: state.shareId, size_bytes: sizeBytes, is_dir: false }]);
+  };
+
+  window._nasConfirmDeleteDups = async () => {
+    const chks = Array.from(document.querySelectorAll('.nas-dup-chk:checked'));
+    const paths = chks.map(c => c.value).filter(Boolean);
+    if (!paths.length) { toast('未勾選任何要刪除的檔案'); return; }
+    if (!confirm(`確定要將這 ${paths.length} 個重複檔案移至資源回收桶嗎？`)) return;
+    try {
+      const r = await api('/nas-api/fs/duplicates/delete', { method: 'POST', body: { share_id: state.shareId, paths, permanent: false } });
+      closeModal();
+      toast(`已將 ${r.deleted} 個重複檔案移至資源回收桶`);
+      loadMeAndFiles();
+    } catch (e) { toast(e.message, true); }
   };
   window._nasCancelUpload = () => { state.uploadCancelled = true; };
   window._nasToast = toast;

@@ -566,6 +566,38 @@ def create_nas_portal_app(listener) -> FastAPI:
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    @nas_app.get("/nas-api/fs/duplicates")
+    async def fs_scan_duplicates(request: Request, share_id: str = Query("__home__"), path: str = Query("")):
+        u = _require_nas_user(request)
+        try:
+            return await listener.nas_portal.fs_scan_duplicates(u, share_id, path)
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+    @nas_app.post("/nas-api/fs/duplicates/delete")
+    async def fs_delete_duplicates(request: Request):
+        u = _require_nas_user(request)
+        body = await request.json()
+        share_id = str((body or {}).get("share_id") or "__home__")
+        paths = (body or {}).get("paths") or []
+        permanent = bool((body or {}).get("permanent", False))
+        if not isinstance(paths, list) or not paths:
+            raise HTTPException(status_code=400, detail="請選擇至少一個要刪除的重複檔案")
+        deleted = 0
+        errors = []
+        ip = _extract_ip(request)
+        for p in paths[:200]:
+            try:
+                await listener.nas_portal.fs_delete(u, share_id, str(p), permanent=permanent, ip=ip)
+                deleted += 1
+            except Exception as e:
+                errors.append(f"{p}: {e}")
+        return {"ok": True, "deleted": deleted, "errors": errors}
+
     @nas_app.post("/nas-api/fs/trash/restore")
     async def fs_trash_restore(request: Request):
         u = _require_nas_user(request)
