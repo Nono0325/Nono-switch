@@ -351,36 +351,111 @@
     await uploadEntries(mapped);
   }
 
-  const IMG_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'];
-  const VID_EXTS = ['mp4', 'webm', 'mov', 'm4v', 'mkv'];
+  const IMG_EXTS = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'jfif', 'avif'];
+  const VID_EXTS = ['mp4', 'webm', 'mov', 'm4v', 'mkv', 'avi', 'flv', 'wmv', 'ts', '3gp', 'mpg', 'mpeg', 'ogv'];
+  const TRANSCODE_FIRST_VID_EXTS = ['mkv', 'avi', 'flv', 'wmv', 'ts', '3gp', 'mpg', 'mpeg'];
   function getExt(name) { return ((name || '').split('.').pop() || '').toLowerCase(); }
   function isImageEntry(e) { return e && !e.is_dir && IMG_EXTS.includes(getExt(e.name)); }
   function isVideoEntry(e) { return e && !e.is_dir && VID_EXTS.includes(getExt(e.name)); }
 
-  function thumbUrl(shareId, relPath, w = 360) {
-    return `/nas-api/fs/thumb?share_id=${encodeURIComponent(shareId)}&path=${encodeURIComponent(relPath)}&w=${w}`;
+  function thumbUrl(shareId, e, w = 240) {
+    return `/nas-api/fs/thumb?share_id=${encodeURIComponent(shareId)}&path=${encodeURIComponent(e.path)}&w=${w}&mt=${e.mtime || 0}&sz=${e.size_bytes || 0}`;
+  }
+  function videoCompatUrl(shareId, relPath) {
+    return `/nas-api/fs/video-compat?share_id=${encodeURIComponent(shareId)}&path=${encodeURIComponent(relPath)}`;
+  }
+
+  // 瀏覽器端嚴格限流縮圖載入器（可視範圍才載入 + 同時最多 3 張 + 切目錄秒取消，絕不卡死網頁）
+  let _thumbObserver = null;
+  let _thumbQueue = [];
+  let _thumbActive = 0;
+  let _thumbGen = 0;
+  const _thumbCacheOk = new Set();
+
+  function resetThumbLoader() {
+    _thumbGen++;
+    _thumbQueue = [];
+    if (_thumbObserver) { _thumbObserver.disconnect(); _thumbObserver = null; }
+  }
+
+  function pumpThumbQueue() {
+    const gen = _thumbGen;
+    while (_thumbActive < 3 && _thumbQueue.length > 0) {
+      const img = _thumbQueue.shift();
+      if (!img || !img.isConnected) continue;
+      const src = img.dataset.thumbSrc;
+      if (!src) continue;
+      _thumbActive++;
+      const done = () => {
+        _thumbActive = Math.max(0, _thumbActive - 1);
+        if (gen === _thumbGen) pumpThumbQueue();
+      };
+      img.onload = () => { _thumbCacheOk.add(src); img.style.opacity = '1'; done(); };
+      img.onerror = () => {
+        if (!img.dataset.retried) {
+          img.dataset.retried = '1';
+          setTimeout(() => {
+            if (gen === _thumbGen && img.isConnected) {
+              _thumbQueue.push(img);
+              pumpThumbQueue();
+            }
+          }, 900);
+        } else {
+          img.style.display = 'none';
+        }
+        done();
+      };
+      img.src = src;
+    }
+  }
+
+  function attachThumbObserver() {
+    resetThumbLoader();
+    const imgs = Array.from(document.querySelectorAll('img[data-thumb-src]'));
+    if (!imgs.length) return;
+    if ('IntersectionObserver' in window) {
+      _thumbObserver = new IntersectionObserver((entries) => {
+        for (const ent of entries) {
+          if (ent.isIntersecting) {
+            const img = ent.target;
+            _thumbObserver.unobserve(img);
+            if (_thumbCacheOk.has(img.dataset.thumbSrc)) {
+              img.src = img.dataset.thumbSrc;
+              img.style.opacity = '1';
+            } else {
+              _thumbQueue.push(img);
+            }
+          }
+        }
+        pumpThumbQueue();
+      }, { rootMargin: '220px 0px' });
+      imgs.forEach(img => _thumbObserver.observe(img));
+    } else {
+      imgs.forEach(img => _thumbQueue.push(img));
+      pumpThumbQueue();
+    }
   }
 
   function renderGridThumb(e) {
     if (isImageEntry(e)) {
-      const u = thumbUrl(state.shareId, e.path, 360);
-      return `<div class="grid-thumb-box" data-act="open" data-path="${esc(e.path)}" data-isdir="0"><img class="grid-thumb-media" loading="lazy" decoding="async" src="${u}" alt="${esc(e.name)}" /></div>`;
+      const u = thumbUrl(state.shareId, e, 240);
+      return `<div class="grid-thumb-box" data-act="open" data-path="${esc(e.path)}" data-isdir="0"><img class="grid-thumb-media" style="opacity:0;transition:opacity .15s" decoding="async" data-thumb-src="${u}" alt="${esc(e.name)}" /></div>`;
     }
     if (isVideoEntry(e)) {
-      const u = thumbUrl(state.shareId, e.path, 360);
-      return `<div class="grid-thumb-box" data-act="open" data-path="${esc(e.path)}" data-isdir="0"><img class="grid-thumb-media" loading="lazy" decoding="async" src="${u}" alt="${esc(e.name)}" onerror="this.style.display='none'" /><span class="grid-vid-badge">▶ 影片</span></div>`;
+      const u = thumbUrl(state.shareId, e, 240);
+      return `<div class="grid-thumb-box" data-act="open" data-path="${esc(e.path)}" data-isdir="0"><img class="grid-thumb-media" style="opacity:0;transition:opacity .15s" decoding="async" data-thumb-src="${u}" alt="${esc(e.name)}" /><span class="grid-vid-badge">▶ 影片</span></div>`;
     }
     return `<div class="grid-icon" data-act="open" data-path="${esc(e.path)}" data-isdir="${e.is_dir ? '1' : '0'}">${fileIcon(e)}</div>`;
   }
 
   function renderListThumb(e) {
     if (isImageEntry(e)) {
-      const u = thumbUrl(state.shareId, e.path, 120);
-      return `<span class="list-thumb-box"><img class="list-thumb-media" loading="lazy" decoding="async" src="${u}" alt="" /></span>`;
+      const u = thumbUrl(state.shareId, e, 120);
+      return `<span class="list-thumb-box"><img class="list-thumb-media" style="opacity:0;transition:opacity .15s" decoding="async" data-thumb-src="${u}" alt="" /></span>`;
     }
     if (isVideoEntry(e)) {
-      const u = thumbUrl(state.shareId, e.path, 120);
-      return `<span class="list-thumb-box"><img class="list-thumb-media" loading="lazy" decoding="async" src="${u}" alt="" onerror="this.style.display='none'" /><span class="list-vid-dot">▶</span></span>`;
+      const u = thumbUrl(state.shareId, e, 120);
+      return `<span class="list-thumb-box"><img class="list-thumb-media" style="opacity:0;transition:opacity .15s" decoding="async" data-thumb-src="${u}" alt="" /><span class="list-vid-dot">▶</span></span>`;
     }
     return `<span>${fileIcon(e)}</span>`;
   }
@@ -427,13 +502,15 @@
     const dlUrl = fileUrl(shareId, entry.path, false);
     const isVid = VID_EXTS.includes(ext);
     const hasMulti = list.length > 1;
+    const forceCompat = TRANSCODE_FIRST_VID_EXTS.includes(ext) || Boolean(state._forceCompatVid);
+    const vidSrc = forceCompat ? videoCompatUrl(shareId, entry.path) : url;
 
     let bodyHtml = `<div class="muted" style="padding:24px 0">此格式暫不支援直接預覽，請點擊上方按鈕下載檔案。</div>`;
     if (IMG_EXTS.includes(ext) || ext === 'svg') {
       bodyHtml = `<img class="preview-media" src="${url}" alt="${esc(entry.name)}" />`;
     } else if (isVid) {
       const loopAttr = state.videoEndMode === 'loop_one' ? 'loop' : '';
-      bodyHtml = `<video id="nas-preview-video" class="preview-media" controls autoplay playsinline ${loopAttr} src="${url}"></video>`;
+      bodyHtml = `<video id="nas-preview-video" class="preview-media" controls autoplay playsinline ${loopAttr} src="${vidSrc}"></video>`;
     } else if (['mp3', 'wav', 'ogg', 'm4a', 'flac'].includes(ext)) {
       bodyHtml = `<audio id="nas-preview-audio" controls autoplay style="width:100%;margin:20px 0" src="${url}"></audio>`;
     } else if (ext === 'pdf') {
@@ -455,6 +532,7 @@
               <div class="muted mono" style="font-size:11.5px;margin-top:2px">${state.previewIdx + 1} / ${list.length}${entry.size_bytes ? ' · ' + fmtBytes(entry.size_bytes) : ''}</div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+              ${isVid ? `<button class="btn btn-sm" onclick="window._nasToggleCompatVid()">${forceCompat ? '轉碼相容中' : '相容轉碼'}</button>` : ''}
               ${isVid ? `<button class="btn btn-sm" id="nas-btn-endmode" onclick="window._nasCycleVideoEndMode()">${videoEndModeLabel()}</button>` : ''}
               ${hasMulti ? `<button class="btn btn-sm" onclick="window._nasStepPreview(-1)">← 上一個</button><button class="btn btn-sm" onclick="window._nasStepPreview(1)">下一個 →</button>` : ''}
               <a class="btn btn-primary btn-sm" href="${dlUrl}" download>下載</a>
@@ -471,6 +549,15 @@
 
     const vid = document.getElementById('nas-preview-video');
     if (vid) {
+      vid.onerror = () => {
+        if (!vid.dataset.compatTried && !forceCompat) {
+          vid.dataset.compatTried = '1';
+          toast('偵測到非原生編碼，自動切換相容轉碼串流...');
+          vid.src = videoCompatUrl(shareId, entry.path);
+          vid.load();
+          vid.play().catch(() => {});
+        }
+      };
       vid.onended = () => {
         if (state.videoEndMode === 'loop_one') {
           vid.currentTime = 0;
@@ -1297,12 +1384,14 @@
   function render() {
     if (state.publicToken) return renderPublicShare();
     if (!state.user) return renderAuth();
-    return renderApp();
+    renderApp();
+    attachThumbObserver();
   }
 
   // Global handlers
   window._nasCloseModal = closeModal;
-  window._nasStepPreview = (delta) => stepPreview(delta, false);
+  window._nasStepPreview = (delta) => { state._forceCompatVid = false; stepPreview(delta, false); };
+  window._nasToggleCompatVid = () => { state._forceCompatVid = !state._forceCompatVid; renderPreviewModal(); };
   window._nasCycleVideoEndMode = () => {
     const order = ['auto_next', 'loop_one', 'stop'];
     const next = order[(order.indexOf(state.videoEndMode) + 1) % order.length];

@@ -14,7 +14,7 @@ from urllib.parse import quote
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 NAS_COOKIE_NAME = "rm_nas_session"
 NAS_REFRESH_COOKIE = "rm_nas_refresh"
@@ -312,7 +312,7 @@ def create_nas_portal_app(listener) -> FastAPI:
             )
         if _is_https(request):
             response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-        if path == "/" or path.startswith("/nas-api/") or path.endswith((".html", ".js", ".css")):
+        if (path == "/" or path.startswith("/nas-api/") or path.endswith((".html", ".js", ".css"))) and not path.startswith(("/nas-api/fs/thumb", "/nas-api/fs/download", "/nas-api/fs/video-compat")):
             response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         return response
 
@@ -614,26 +614,67 @@ def create_nas_portal_app(listener) -> FastAPI:
             raise HTTPException(status_code=400, detail=str(e))
 
     @nas_app.get("/nas-api/fs/thumb")
-    async def fs_thumb(request: Request, share_id: str = Query("__home__"), path: str = Query(...), w: int = Query(360)):
+    async def fs_thumb(
+        request: Request,
+        share_id: str = Query("__home__"),
+        path: str = Query(...),
+        w: int = Query(240),
+        mt: int = Query(0),
+        sz: int = Query(0),
+    ):
         u = _require_nas_user(request)
         try:
-            thumb_path = await listener.nas_portal.get_or_build_thumbnail(share_id, path, user=u, width=w)
+            thumb_path = await listener.nas_portal.get_or_build_thumbnail(share_id, path, user=u, width=w, mtime=mt, size=sz)
             if thumb_path and os.path.isfile(thumb_path):
                 return FileResponse(
                     thumb_path,
                     media_type="image/jpeg",
                     headers={"Cache-Control": "private, max-age=604800, immutable"},
                 )
-            # 若為遠端節點或非媒體格式，退回原檔 inline 串流
-            chunk, _, _, _, fn = await listener.nas_portal.fs_read_bytes(share_id, path, user=u, start=0, end=2 * 1024 * 1024)
-            mt, _ = mimetypes.guess_type(fn)
-            return Response(content=chunk, media_type=mt or "application/octet-stream", headers={"Cache-Control": "private, max-age=3600"})
+            raise HTTPException(status_code=404, detail="無法產生縮圖")
         except PermissionError as e:
             raise HTTPException(status_code=403, detail=str(e))
         except FileNotFoundError as e:
             raise HTTPException(status_code=404, detail=str(e))
         except ValueError as e:
             raise HTTPException(status_code=400, detail=str(e))
+
+    @nas_app.get("/nas-api/fs/video-compat")
+    async def fs_video_compat(request: Request, share_id: str = Query("__home__"), path: str = Query(...)):
+        """最大相容性即時轉碼串流（H.264 Baseline + AAC），讓 MKV/AVI/MOV/WMV/HEVC 任何瀏覽器皆可順播"""
+        u = _require_nas_user(request)
+        try:
+            cmd = listener.nas_portal.build_compat_video_ffmpeg_cmd(share_id, path, user=u)
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
+        import asyncio as _aio
+        proc = await _aio.create_subprocess_exec(*cmd, stdout=_aio.subprocess.PIPE, stderr=_aio.subprocess.DEVNULL)
+
+        async def _stream():
+            try:
+                while True:
+                    if await request.is_disconnected():
+                        break
+                    chunk = await proc.stdout.read(65536)
+                    if not chunk:
+                        break
+                    yield chunk
+            finally:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+                try:
+                    await proc.wait()
+                except Exception:
+                    pass
+
+        return StreamingResponse(_stream(), media_type="video/mp4", headers={"Cache-Control": "no-store"})
 
     @nas_app.get("/nas-api/fs/download")
     async def fs_download(request: Request, share_id: str = Query("__home__"), path: str = Query(...), inline: bool = Query(False)):

@@ -2057,17 +2057,17 @@ class NasPortalService:
 
         node = self._resolve_node_agent(node_id)
         hdrs = {"X-Rack-Agent-Token": node.get("agent_token") or ""} if node.get("agent_token") else {}
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            r = await client.get(
-                f"http://{node['ip']}:{node.get('port') or 9100}/api/storage/fs/download",
-                params={"root": root_path, "path": eff_rel, "start": start, "end": -1 if end is None else end},
-                headers=hdrs,
-            )
-            if r.status_code != 200:
-                raise FileNotFoundError("遠端檔案讀取失敗")
-            total = int(r.headers.get("X-Total-Size") or len(r.content))
-            e_out = (start + len(r.content) - 1) if len(r.content) > 0 else start
-            return r.content, start, e_out, total, filename
+        client = self._get_remote_http_client()
+        r = await client.get(
+            f"http://{node['ip']}:{node.get('port') or 9100}/api/storage/fs/download",
+            params={"root": root_path, "path": eff_rel, "start": start, "end": -1 if end is None else end},
+            headers=hdrs,
+        )
+        if r.status_code != 200:
+            raise FileNotFoundError("遠端檔案讀取失敗")
+        total = int(r.headers.get("X-Total-Size") or len(r.content))
+        e_out = (start + len(r.content) - 1) if len(r.content) > 0 else start
+        return r.content, start, e_out, total, filename
 
     # ------------------------------------------------------------------
     # 10. 分享連結中心（支援檔案與資料夾分享：密碼保護 + 到期日 + 下載上限 + ZIP 打包）與星號收藏
@@ -2353,6 +2353,17 @@ class NasPortalService:
             rows = conn.execute("SELECT share_id, rel_path, created_at FROM nas_favorites WHERE user_id = ? ORDER BY created_at DESC", (user_id,)).fetchall()
         return [{"share_id": r["share_id"], "rel_path": r["rel_path"], "name": os.path.basename(r["rel_path"]), "created_at": r["created_at"]} for r in rows]
 
+    def _get_remote_http_client(self) -> httpx.AsyncClient:
+        cli = getattr(self, "_remote_http_client", None)
+        if cli is None or cli.is_closed:
+            cli = httpx.AsyncClient(
+                timeout=45.0,
+                trust_env=False,
+                limits=httpx.Limits(max_keepalive_connections=6, max_connections=12),
+            )
+            self._remote_http_client = cli
+        return cli
+
     def resolve_local_file_path(self, share_id: str, rel_path: str, user: Dict[str, Any]) -> Optional[str]:
         """若目標檔案位於本機 master，回傳其安全實體絕對路徑以供零複製 FileResponse / 縮圖生成"""
         node_id, root_path, sub_prefix, _ = self._resolve_share_target(user, share_id, need_write=False)
@@ -2364,64 +2375,135 @@ class NasPortalService:
             raise FileNotFoundError("找不到檔案")
         return target
 
-    async def get_or_build_thumbnail(self, share_id: str, rel_path: str, user: Dict[str, Any], width: int = 360) -> Optional[str]:
-        """產生並快取 ~15-25KB JPEG 縮圖（圖片用 Pillow、影片用 FFmpeg 抽首幀），大幅降低目錄流量"""
-        local_path = self.resolve_local_file_path(share_id, rel_path, user)
-        if not local_path:
+    def build_compat_video_ffmpeg_cmd(self, share_id: str, rel_path: str, user: Dict[str, Any]) -> List[str]:
+        """產生最大瀏覽器相容性（H.264 Baseline + AAC 分段 MP4）之即時轉碼 FFmpeg 指令（支援本機與遠端節點）"""
+        node_id, root_path, sub_prefix, _ = self._resolve_share_target(user, share_id, need_write=False)
+        eff_rel = self._combine_rel(sub_prefix, rel_path)
+        cmd = ["ffmpeg", "-loglevel", "error"]
+        if node_id == "local_master":
+            _, target = self._local_safe_path(root_path, eff_rel)
+            if not os.path.isfile(target):
+                raise FileNotFoundError("找不到檔案")
+            cmd += ["-i", target]
+        else:
+            node = self._resolve_node_agent(node_id)
+            if not node:
+                raise FileNotFoundError("遠端節點離線")
+            from urllib.parse import urlencode
+            qs = urlencode({"root": root_path, "path": eff_rel, "start": 0, "end": -1})
+            url = f"http://{node['ip']}:{node.get('port') or 9100}/api/storage/fs/download?{qs}"
+            tok = node.get("agent_token") or ""
+            if tok:
+                cmd += ["-headers", f"X-Rack-Agent-Token: {tok}\r\n"]
+            cmd += ["-i", url]
+        cmd += [
+            "-vf", "scale='min(1280,iw)':-2",
+            "-c:v", "libx264", "-profile:v", "baseline", "-level", "3.1",
+            "-pix_fmt", "yuv420p", "-preset", "ultrafast", "-tune", "zerolatency", "-crf", "27",
+            "-c:a", "aac", "-b:a", "128k", "-ac", "2",
+            "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+            "-f", "mp4", "pipe:1",
+        ]
+        return cmd
+
+    async def get_or_build_thumbnail(
+        self, share_id: str, rel_path: str, user: Dict[str, Any], width: int = 240, mtime: int = 0, size: int = 0
+    ) -> Optional[str]:
+        """產生並永久快取 ~6-12KB 超輕量 JPEG 縮圖（全面支援 Pi 4 本機與遠端節點之圖片／全格式影片）"""
+        node_id, root_path, sub_prefix, _ = self._resolve_share_target(user, share_id, need_write=False)
+        eff_rel = self._combine_rel(sub_prefix, rel_path)
+        ext = os.path.splitext(eff_rel)[1].lower().lstrip(".")
+        img_exts = ("jpg", "jpeg", "png", "webp", "bmp", "gif", "jfif", "avif")
+        vid_exts = ("mp4", "mov", "webm", "m4v", "mkv", "avi", "flv", "wmv", "ts", "3gp", "mpg", "mpeg", "ogv")
+        if ext not in img_exts and ext not in vid_exts:
             return None
-        w = max(120, min(640, int(width or 360)))
-        st = os.stat(local_path)
-        ext = os.path.splitext(local_path)[1].lower().lstrip(".")
+
+        w = max(100, min(400, int(width or 240)))
         thumb_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "nas_thumbs")
         os.makedirs(thumb_dir, exist_ok=True)
-        key = hashlib.sha1(f"{local_path}|{st.st_mtime_ns}|{st.st_size}|{w}".encode("utf-8")).hexdigest()
+
+        local_path = None
+        if node_id == "local_master":
+            _, local_path = self._local_safe_path(root_path, eff_rel)
+            if not os.path.isfile(local_path):
+                raise FileNotFoundError("找不到檔案")
+            st = os.stat(local_path)
+            cache_sig = f"local|{local_path}|{st.st_mtime_ns}|{st.st_size}|{w}"
+        else:
+            cache_sig = f"remote|{node_id}|{root_path}|{eff_rel}|{mtime}|{size}|{w}"
+
+        key = hashlib.sha1(cache_sig.encode("utf-8")).hexdigest()
         out_jpg = os.path.join(thumb_dir, f"{key}.jpg")
-        if os.path.isfile(out_jpg) and os.path.getsize(out_jpg) > 200:
+        if os.path.isfile(out_jpg) and os.path.getsize(out_jpg) > 150:
             return out_jpg
 
         if not hasattr(self, "_thumb_sem"):
             self._thumb_sem = asyncio.Semaphore(2)
 
-        def _make_thumb() -> Optional[str]:
-            if ext in ("jpg", "jpeg", "png", "webp", "bmp", "gif"):
-                try:
-                    from PIL import Image, ImageOps
-                    with Image.open(local_path) as im:
-                        im = ImageOps.exif_transpose(im)
-                        if im.mode not in ("RGB", "L"):
-                            im = im.convert("RGB")
-                        elif im.mode == "L":
-                            im = im.convert("RGB")
-                        im.thumbnail((w, w), Image.Resampling.LANCZOS)
-                        tmp = out_jpg + ".tmp"
-                        im.save(tmp, format="JPEG", quality=74, optimize=True)
+        def _compress_img_bytes(raw_bytes: bytes) -> Optional[str]:
+            try:
+                import io as _io
+                from PIL import Image, ImageOps
+                with Image.open(_io.BytesIO(raw_bytes)) as im:
+                    im = ImageOps.exif_transpose(im)
+                    if im.mode != "RGB":
+                        im = im.convert("RGB")
+                    im.thumbnail((w, w), Image.Resampling.BILINEAR)
+                    tmp = out_jpg + ".tmp"
+                    im.save(tmp, format="JPEG", quality=58, optimize=True)
+                    os.replace(tmp, out_jpg)
+                    return out_jpg
+            except Exception:
+                return None
+
+        def _extract_video_thumb(input_src: str, extra_headers: str = "") -> Optional[str]:
+            try:
+                import subprocess as _sp
+                tmp = out_jpg + ".tmp.jpg"
+                for ss in ("00:00:01", "00:00:00"):
+                    cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+                    if extra_headers:
+                        cmd += ["-headers", extra_headers]
+                    cmd += ["-ss", ss, "-i", input_src, "-frames:v", "1", "-vf", f"scale={w}:-2", "-q:v", "8", tmp]
+                    r = _sp.run(cmd, capture_output=True, timeout=10)
+                    if r.returncode == 0 and os.path.isfile(tmp) and os.path.getsize(tmp) > 150:
                         os.replace(tmp, out_jpg)
                         return out_jpg
-                except Exception:
-                    return None
-            if ext in ("mp4", "mov", "webm", "m4v", "mkv"):
-                try:
-                    import subprocess as _sp
-                    tmp = out_jpg + ".tmp.jpg"
-                    for ss in ("00:00:01", "00:00:00"):
-                        r = _sp.run(
-                            ["ffmpeg", "-y", "-loglevel", "error", "-ss", ss, "-i", local_path,
-                             "-frames:v", "1", "-vf", f"scale={w}:-2", "-q:v", "5", tmp],
-                            capture_output=True, timeout=8,
-                        )
-                        if r.returncode == 0 and os.path.isfile(tmp) and os.path.getsize(tmp) > 200:
-                            os.replace(tmp, out_jpg)
-                            return out_jpg
-                    if os.path.exists(tmp):
-                        os.remove(tmp)
-                except Exception:
-                    return None
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+            except Exception:
+                return None
             return None
 
         async with self._thumb_sem:
-            if os.path.isfile(out_jpg) and os.path.getsize(out_jpg) > 200:
+            if os.path.isfile(out_jpg) and os.path.getsize(out_jpg) > 150:
                 return out_jpg
-            return await asyncio.get_running_loop().run_in_executor(None, _make_thumb)
+            loop = asyncio.get_running_loop()
+            if local_path:
+                if ext in img_exts:
+                    def _local_img():
+                        with open(local_path, "rb") as f:
+                            return _compress_img_bytes(f.read())
+                    return await loop.run_in_executor(None, _local_img)
+                return await loop.run_in_executor(None, _extract_video_thumb, local_path, "")
+
+            # Remote node thumbnail generation (cached permanently on Pi 4!)
+            node = self._resolve_node_agent(node_id)
+            if not node:
+                return None
+            if ext in img_exts:
+                try:
+                    chunk, _, _, _, _ = await self.fs_read_bytes(share_id, rel_path, user=user, start=0, end=8 * 1024 * 1024)
+                    return await loop.run_in_executor(None, _compress_img_bytes, chunk)
+                except Exception:
+                    return None
+            else:
+                from urllib.parse import urlencode
+                qs = urlencode({"root": root_path, "path": eff_rel, "start": 0, "end": -1})
+                url = f"http://{node['ip']}:{node.get('port') or 9100}/api/storage/fs/download?{qs}"
+                tok = node.get("agent_token") or ""
+                hdr_str = f"X-Rack-Agent-Token: {tok}\r\n" if tok else ""
+                return await loop.run_in_executor(None, _extract_video_thumb, url, hdr_str)
 
     async def fs_scan_duplicates(self, user: Dict[str, Any], share_id: str, rel_path: str = "", max_files: int = 1500) -> Dict[str, Any]:
         """掃描指定空間／目錄中的重複檔案（大小預篩 + SHA-256 內容比對，僅回報清單供使用者確認刪除）"""
