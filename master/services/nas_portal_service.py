@@ -1387,7 +1387,7 @@ class NasPortalService:
         uname = user["username"]
         now = time.time()
         cached = self._home_usage_cache.get(uname)
-        if not force and cached and (now - cached[1]) < 15.0:
+        if not force and cached and (now - cached[1]) < 120.0:
             return cached[0]
         h = self._resolve_home_disk_info(user)
         used = 0
@@ -1396,13 +1396,17 @@ class NasPortalService:
         try:
             if h["node_id"] == "local_master":
                 base = self._user_home_dir(uname) if not h["sub_path"] else os.path.join(h["root_path"], h["sub_path"])
-                if os.path.isdir(base):
-                    for r, _, files in os.walk(base):
-                        for fn in files:
-                            try:
-                                used += os.path.getsize(os.path.join(r, fn))
-                            except Exception:
-                                pass
+                def _calc_dir_size(p: str) -> int:
+                    tot = 0
+                    if os.path.isdir(p):
+                        for r, _, files in os.walk(p):
+                            for fn in files:
+                                try:
+                                    tot += os.path.getsize(os.path.join(r, fn))
+                                except Exception:
+                                    pass
+                    return tot
+                used = await asyncio.get_running_loop().run_in_executor(None, _calc_dir_size, base)
             else:
                 node = self._resolve_node_agent(h["node_id"])
                 if node:
@@ -2348,6 +2352,76 @@ class NasPortalService:
         with self.db._connect() as conn:
             rows = conn.execute("SELECT share_id, rel_path, created_at FROM nas_favorites WHERE user_id = ? ORDER BY created_at DESC", (user_id,)).fetchall()
         return [{"share_id": r["share_id"], "rel_path": r["rel_path"], "name": os.path.basename(r["rel_path"]), "created_at": r["created_at"]} for r in rows]
+
+    def resolve_local_file_path(self, share_id: str, rel_path: str, user: Dict[str, Any]) -> Optional[str]:
+        """若目標檔案位於本機 master，回傳其安全實體絕對路徑以供零複製 FileResponse / 縮圖生成"""
+        node_id, root_path, sub_prefix, _ = self._resolve_share_target(user, share_id, need_write=False)
+        if node_id != "local_master":
+            return None
+        eff_rel = self._combine_rel(sub_prefix, rel_path)
+        _, target = self._local_safe_path(root_path, eff_rel)
+        if not os.path.isfile(target):
+            raise FileNotFoundError("找不到檔案")
+        return target
+
+    async def get_or_build_thumbnail(self, share_id: str, rel_path: str, user: Dict[str, Any], width: int = 360) -> Optional[str]:
+        """產生並快取 ~15-25KB JPEG 縮圖（圖片用 Pillow、影片用 FFmpeg 抽首幀），大幅降低目錄流量"""
+        local_path = self.resolve_local_file_path(share_id, rel_path, user)
+        if not local_path:
+            return None
+        w = max(120, min(640, int(width or 360)))
+        st = os.stat(local_path)
+        ext = os.path.splitext(local_path)[1].lower().lstrip(".")
+        thumb_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "nas_thumbs")
+        os.makedirs(thumb_dir, exist_ok=True)
+        key = hashlib.sha1(f"{local_path}|{st.st_mtime_ns}|{st.st_size}|{w}".encode("utf-8")).hexdigest()
+        out_jpg = os.path.join(thumb_dir, f"{key}.jpg")
+        if os.path.isfile(out_jpg) and os.path.getsize(out_jpg) > 200:
+            return out_jpg
+
+        if not hasattr(self, "_thumb_sem"):
+            self._thumb_sem = asyncio.Semaphore(2)
+
+        def _make_thumb() -> Optional[str]:
+            if ext in ("jpg", "jpeg", "png", "webp", "bmp", "gif"):
+                try:
+                    from PIL import Image, ImageOps
+                    with Image.open(local_path) as im:
+                        im = ImageOps.exif_transpose(im)
+                        if im.mode not in ("RGB", "L"):
+                            im = im.convert("RGB")
+                        elif im.mode == "L":
+                            im = im.convert("RGB")
+                        im.thumbnail((w, w), Image.Resampling.LANCZOS)
+                        tmp = out_jpg + ".tmp"
+                        im.save(tmp, format="JPEG", quality=74, optimize=True)
+                        os.replace(tmp, out_jpg)
+                        return out_jpg
+                except Exception:
+                    return None
+            if ext in ("mp4", "mov", "webm", "m4v", "mkv"):
+                try:
+                    import subprocess as _sp
+                    tmp = out_jpg + ".tmp.jpg"
+                    for ss in ("00:00:01", "00:00:00"):
+                        r = _sp.run(
+                            ["ffmpeg", "-y", "-loglevel", "error", "-ss", ss, "-i", local_path,
+                             "-frames:v", "1", "-vf", f"scale={w}:-2", "-q:v", "5", tmp],
+                            capture_output=True, timeout=8,
+                        )
+                        if r.returncode == 0 and os.path.isfile(tmp) and os.path.getsize(tmp) > 200:
+                            os.replace(tmp, out_jpg)
+                            return out_jpg
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
+                except Exception:
+                    return None
+            return None
+
+        async with self._thumb_sem:
+            if os.path.isfile(out_jpg) and os.path.getsize(out_jpg) > 200:
+                return out_jpg
+            return await asyncio.get_running_loop().run_in_executor(None, _make_thumb)
 
     async def fs_scan_duplicates(self, user: Dict[str, Any], share_id: str, rel_path: str = "", max_files: int = 1500) -> Dict[str, Any]:
         """掃描指定空間／目錄中的重複檔案（大小預篩 + SHA-256 內容比對，僅回報清單供使用者確認刪除）"""

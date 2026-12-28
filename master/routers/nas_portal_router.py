@@ -12,8 +12,9 @@ from collections import defaultdict, deque
 from typing import Callable, Optional
 from urllib.parse import quote
 from fastapi import FastAPI, APIRouter, HTTPException, Query, Request, Response
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 NAS_COOKIE_NAME = "rm_nas_session"
 NAS_REFRESH_COOKIE = "rm_nas_refresh"
@@ -271,6 +272,7 @@ def create_nas_admin_router(listener, extract_ip_fn: Callable[[Request], str]) -
 # ==============================================================================
 def create_nas_portal_app(listener) -> FastAPI:
     nas_app = FastAPI(title="Rack Cloud NAS Portal", version="7.0.0", docs_url=None, redoc_url=None, openapi_url=None)
+    nas_app.add_middleware(GZipMiddleware, minimum_size=800)
 
     # OWASP 防禦性安全閘道：同源隔離（移除萬用字元 CORS + credentials 誤配）、滑動視窗限流與完整安全標頭
     rate_buckets = defaultdict(deque)
@@ -611,9 +613,55 @@ def create_nas_portal_app(listener) -> FastAPI:
         except Exception as e:
             raise HTTPException(status_code=400, detail=str(e))
 
+    @nas_app.get("/nas-api/fs/thumb")
+    async def fs_thumb(request: Request, share_id: str = Query("__home__"), path: str = Query(...), w: int = Query(360)):
+        u = _require_nas_user(request)
+        try:
+            thumb_path = await listener.nas_portal.get_or_build_thumbnail(share_id, path, user=u, width=w)
+            if thumb_path and os.path.isfile(thumb_path):
+                return FileResponse(
+                    thumb_path,
+                    media_type="image/jpeg",
+                    headers={"Cache-Control": "private, max-age=604800, immutable"},
+                )
+            # 若為遠端節點或非媒體格式，退回原檔 inline 串流
+            chunk, _, _, _, fn = await listener.nas_portal.fs_read_bytes(share_id, path, user=u, start=0, end=2 * 1024 * 1024)
+            mt, _ = mimetypes.guess_type(fn)
+            return Response(content=chunk, media_type=mt or "application/octet-stream", headers={"Cache-Control": "private, max-age=3600"})
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
     @nas_app.get("/nas-api/fs/download")
     async def fs_download(request: Request, share_id: str = Query("__home__"), path: str = Query(...), inline: bool = Query(False)):
         u = _require_nas_user(request)
+        # 本機檔案優先走零複製 FileResponse（原生支援 HTTP Range 206 秒拉影片進度條與 ETag 快取）
+        try:
+            local_fp = listener.nas_portal.resolve_local_file_path(share_id, path, user=u)
+            if local_fp:
+                fn = os.path.basename(local_fp)
+                mt, _ = mimetypes.guess_type(fn)
+                safe_mt = mt or "application/octet-stream"
+                disp = "inline" if inline else "attachment"
+                hdrs = {
+                    "Content-Disposition": f"{disp}; filename*=UTF-8''{quote(fn)}",
+                    "Cache-Control": "private, max-age=300",
+                }
+                if safe_mt.lower() in UNSAFE_INLINE_MIMES:
+                    if inline:
+                        safe_mt = "text/plain; charset=utf-8"
+                    hdrs["Content-Security-Policy"] = "sandbox; default-src 'none'"
+                return FileResponse(local_fp, media_type=safe_mt, headers=hdrs)
+        except PermissionError as e:
+            raise HTTPException(status_code=403, detail=str(e))
+        except FileNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+
         range_hdr = request.headers.get("range") or ""
         start, end = 0, None
         partial = False

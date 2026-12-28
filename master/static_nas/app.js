@@ -357,26 +357,30 @@
   function isImageEntry(e) { return e && !e.is_dir && IMG_EXTS.includes(getExt(e.name)); }
   function isVideoEntry(e) { return e && !e.is_dir && VID_EXTS.includes(getExt(e.name)); }
 
+  function thumbUrl(shareId, relPath, w = 360) {
+    return `/nas-api/fs/thumb?share_id=${encodeURIComponent(shareId)}&path=${encodeURIComponent(relPath)}&w=${w}`;
+  }
+
   function renderGridThumb(e) {
     if (isImageEntry(e)) {
-      const u = fileUrl(state.shareId, e.path, true);
-      return `<div class="grid-thumb-box" data-act="open" data-path="${esc(e.path)}" data-isdir="0"><img class="grid-thumb-media" loading="lazy" src="${u}" alt="${esc(e.name)}" /></div>`;
+      const u = thumbUrl(state.shareId, e.path, 360);
+      return `<div class="grid-thumb-box" data-act="open" data-path="${esc(e.path)}" data-isdir="0"><img class="grid-thumb-media" loading="lazy" decoding="async" src="${u}" alt="${esc(e.name)}" /></div>`;
     }
     if (isVideoEntry(e)) {
-      const u = fileUrl(state.shareId, e.path, true);
-      return `<div class="grid-thumb-box" data-act="open" data-path="${esc(e.path)}" data-isdir="0"><video class="grid-thumb-media" preload="metadata" muted playsinline src="${u}#t=0.5"></video><span class="grid-vid-badge">▶ 影片</span></div>`;
+      const u = thumbUrl(state.shareId, e.path, 360);
+      return `<div class="grid-thumb-box" data-act="open" data-path="${esc(e.path)}" data-isdir="0"><img class="grid-thumb-media" loading="lazy" decoding="async" src="${u}" alt="${esc(e.name)}" onerror="this.style.display='none'" /><span class="grid-vid-badge">▶ 影片</span></div>`;
     }
     return `<div class="grid-icon" data-act="open" data-path="${esc(e.path)}" data-isdir="${e.is_dir ? '1' : '0'}">${fileIcon(e)}</div>`;
   }
 
   function renderListThumb(e) {
     if (isImageEntry(e)) {
-      const u = fileUrl(state.shareId, e.path, true);
-      return `<span class="list-thumb-box"><img class="list-thumb-media" loading="lazy" src="${u}" alt="" /></span>`;
+      const u = thumbUrl(state.shareId, e.path, 120);
+      return `<span class="list-thumb-box"><img class="list-thumb-media" loading="lazy" decoding="async" src="${u}" alt="" /></span>`;
     }
     if (isVideoEntry(e)) {
-      const u = fileUrl(state.shareId, e.path, true);
-      return `<span class="list-thumb-box"><video class="list-thumb-media" preload="metadata" muted playsinline src="${u}#t=0.5"></video><span class="list-vid-dot">▶</span></span>`;
+      const u = thumbUrl(state.shareId, e.path, 120);
+      return `<span class="list-thumb-box"><img class="list-thumb-media" loading="lazy" decoding="async" src="${u}" alt="" onerror="this.style.display='none'" /><span class="list-vid-dot">▶</span></span>`;
     }
     return `<span>${fileIcon(e)}</span>`;
   }
@@ -475,6 +479,15 @@
           stepPreview(1, true);
         }
       };
+    }
+
+    // 背景預載下一張圖片，讓按「下一個」時零延遲秒切
+    if (hasMulti) {
+      const nextEntry = list[(state.previewIdx + 1) % list.length];
+      if (nextEntry && isImageEntry(nextEntry)) {
+        const preImg = new Image();
+        preImg.src = fileUrl(nextEntry.share_id || state.shareId, nextEntry.path, true);
+      }
     }
 
     // Touch swipe for mobile/iPad
