@@ -254,8 +254,18 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     async def lifespan(_app: FastAPI):
         await listener.start()
         try:
+            st = listener.tg_nas_backup.get_status()
+            if st.get("enabled") and st.get("bot_token_set"):
+                listener.tg_nas_backup.start()
+        except Exception:
+            pass
+        try:
             yield
         finally:
+            try:
+                listener.tg_nas_backup.stop()
+            except Exception:
+                pass
             await listener.stop()
 
     _enable_docs = os.environ.get("RACKMASTER_ENABLE_DOCS", "").strip().lower() in ("1", "true", "yes")
@@ -1371,15 +1381,6 @@ def create_app(listener: Optional[RackListener] = None) -> FastAPI:
     app.include_router(create_public_pages_router(listener))
     app.include_router(create_audio_dsp_router(listener))
     app.include_router(create_v15_ops_router(listener))
-
-    @app.on_event("startup")
-    async def _start_tg_nas_backup_if_enabled():
-        try:
-            st = listener.tg_nas_backup.get_status()
-            if st.get("enabled") and st.get("bot_token_set"):
-                listener.tg_nas_backup.start()
-        except Exception:
-            pass
 
     # --- 靜態網頁託管 (100% 離線內嵌資源之 Vite + Vue 3 儀表板) ---
     static_dir = os.path.join(os.path.dirname(__file__), "static")
