@@ -134,8 +134,21 @@
             </div>
           </nav>
 
-          <!-- 邊欄底部：即時連線狀態 -->
-          <div class="p-3 border-t border-rack-border shrink-0">
+          <!-- 邊欄底部：情境精簡切換 + 即時連線狀態 -->
+          <div class="p-3 border-t border-rack-border shrink-0 space-y-2">
+            <div v-show="!sidebarCollapsed || mobileNavOpen" class="space-y-1">
+              <div class="text-[10px] font-medium rm-text-muted px-1">{{ $t('工作區情境') }}</div>
+              <select
+                v-model="workspaceProfile"
+                @change="saveWorkspaceProfile"
+                class="w-full px-2 py-1 text-[11px] rounded border border-rack-border bg-rack-dark rm-text"
+              >
+                <option value="full">{{ $t('全能完整模式') }}</option>
+                <option value="core">{{ $t('極簡核心模式 (Core 4 頁)') }}</option>
+                <option value="nas">{{ $t('私有雲 NAS 模式') }}</option>
+                <option value="ai">{{ $t('AI 算力池模式') }}</option>
+              </select>
+            </div>
             <div class="flex items-center gap-2 py-1 text-[11px] rm-text-secondary"
               :class="sidebarCollapsed && !mobileNavOpen ? 'justify-center px-0' : 'justify-between px-1.5'">
               <div class="flex items-center gap-2 min-w-0">
@@ -185,6 +198,12 @@
                 class="px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap flex items-center gap-1.5 rm-btn-ghost">
                 <span class="w-1.5 h-1.5 rounded-full" :class="snapshot.night_mode?.active ? 'bg-zinc-500' : 'bg-emerald-600'"></span>
                 <span class="hidden sm:inline">{{ snapshot.night_mode?.active ? $t('喚醒機櫃') : $t('夜間模式') }}</span>
+              </button>
+
+              <button @click="rackCardOpen = true"
+                class="px-2.5 h-8 rounded-md rm-btn-ghost inline-flex items-center gap-1.5 text-xs font-medium"
+                :title="$t('機櫃戰力卡片匯出')">
+                <span class="hidden lg:inline">{{ $t('戰力卡') }}</span>
               </button>
 
               <button @click="toggleTheme"
@@ -305,7 +324,13 @@
 
                   <div class="flex items-center justify-between gap-2 text-xs">
                     <span class="rm-text-secondary">{{ $t('介面主題') }}</span>
-                    <button @click="toggleTheme" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md rm-btn-ghost text-[11px]">
+                    <button @click="rackCardOpen = true"
+                class="px-2.5 h-8 rounded-md rm-btn-ghost inline-flex items-center gap-1.5 text-xs font-medium"
+                :title="$t('機櫃戰力卡片匯出')">
+                <span class="hidden lg:inline">{{ $t('戰力卡') }}</span>
+              </button>
+
+              <button @click="toggleTheme" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md rm-btn-ghost text-[11px]">
                       <EditorialIcon :name="theme === 'dark' ? 'sun' : 'moon'" :size="12" />
                       <span>{{ theme === 'dark' ? $t('切換亮色') : $t('切換暗色') }}</span>
                     </button>
@@ -603,6 +628,7 @@
       </nav>
 
       <WebSshModal v-if="sshTarget" :device="sshTarget" @close="sshTarget = null" />
+      <RackCardModal :open="rackCardOpen" :snapshot="snapshot" :rack-name="rackName" :app-version="appVersion" @close="rackCardOpen = false" />
       <CommandPalette
         :open="cmdPaletteOpen"
         :nodes="snapshot.nodes"
@@ -690,6 +716,7 @@ function prefetchTab(tabId) {
 
 const OnboardingWizard = defineAsyncComponent(() => import('./components/OnboardingWizard.vue'))
 const WebSshModal = defineAsyncComponent(() => import('./components/WebSshModal.vue'))
+const RackCardModal = defineAsyncComponent(() => import('./components/RackCardModal.vue'))
 const PrivacyAIConsoleView = defineAsyncComponent(TAB_LOADERS.privacy_ai)
 const AIMarketplaceView = defineAsyncComponent(TAB_LOADERS.ai)
 const QuantTradingView = defineAsyncComponent(TAB_LOADERS.quant)
@@ -719,6 +746,16 @@ const license = ref({})
 const rackName = ref('Rack Master 智慧機櫃')
 const appVersion = ref('13.0.0')
 const demoMode = ref(false)
+const rackCardOpen = ref(false)
+const workspaceProfile = ref(localStorage.getItem('rm_workspace_profile_v1') || 'full')
+function saveWorkspaceProfile() {
+  try { localStorage.setItem('rm_workspace_profile_v1', workspaceProfile.value) } catch {}
+}
+const PROFILE_ALLOW_TABS = {
+  core: new Set(['rack', 'nas', 'ai', 'v15_ops', 'store', 'settings']),
+  nas: new Set(['rack', 'nas', 'v15_ops', 'settings']),
+  ai: new Set(['rack', 'ai', 'privacy_ai', 'v15_ops', 'settings']),
+}
 function resolveInitialTab() {
   try {
     const rawHash = (window.location.hash || '').replace(/^#/, '')
@@ -1079,8 +1116,10 @@ const navGroups = computed(() => {
   ]
 
   const pNav = snapshot.value.plugins_nav
+  const profAllow = PROFILE_ALLOW_TABS[workspaceProfile.value] || null
   if (!pNav || !Array.isArray(pNav.enabled_tabs)) {
-    return rawGroups
+    if (!profAllow) return rawGroups
+    return rawGroups.map(grp => ({ ...grp, items: grp.items.filter(i => profAllow.has(i.id)) })).filter(g => g.items.length > 0)
   }
   const enabledSet = new Set(pNav.enabled_tabs)
   const overrides = pNav.tab_overrides || {}
@@ -1089,7 +1128,10 @@ const navGroups = computed(() => {
   return rawGroups
     .map(grp => {
       const kept = grp.items
-        .filter(item => enabledSet.has(item.id) || item.id === 'rack' || item.id === 'settings' || item.id === 'store')
+        .filter(item => {
+          if (profAllow && !profAllow.has(item.id)) return false
+          return enabledSet.has(item.id) || item.id === 'rack' || item.id === 'settings' || item.id === 'store'
+        })
         .map(item => {
           const ov = overrides[item.id]
           if (!ov) return item
