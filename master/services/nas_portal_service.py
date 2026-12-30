@@ -2364,6 +2364,48 @@ class NasPortalService:
             self._remote_http_client = cli
         return cli
 
+    def _maybe_schedule_thumb_prune(self, thumb_dir: str, max_bytes: int = 500 * 1024 * 1024, max_age_days: int = 30):
+        """每小時最多執行一次背景 LRU 清理，限制縮圖快取上限 500 MB / 30 天，防止 Pi 4 SD 卡爆滿"""
+        now = time.time()
+        last = getattr(self, "_thumb_prune_ts", 0.0)
+        if (now - last) < 3600.0:
+            return
+        self._thumb_prune_ts = now
+
+        def _prune():
+            try:
+                cutoff = now - max_age_days * 86400
+                entries = []
+                total = 0
+                for fn in os.listdir(thumb_dir):
+                    fp = os.path.join(thumb_dir, fn)
+                    try:
+                        st = os.stat(fp)
+                        if st.st_mtime < cutoff:
+                            os.remove(fp)
+                            continue
+                        entries.append((st.st_mtime, st.st_size, fp))
+                        total += st.st_size
+                    except OSError:
+                        pass
+                if total > max_bytes:
+                    entries.sort(key=lambda x: x[0])  # 最舊先清
+                    for _, sz, fp in entries:
+                        if total <= int(max_bytes * 0.8):
+                            break
+                        try:
+                            os.remove(fp)
+                            total -= sz
+                        except OSError:
+                            pass
+            except Exception:
+                pass
+
+        try:
+            asyncio.get_running_loop().run_in_executor(None, _prune)
+        except RuntimeError:
+            pass
+
     def resolve_local_file_path(self, share_id: str, rel_path: str, user: Dict[str, Any]) -> Optional[str]:
         """若目標檔案位於本機 master，回傳其安全實體絕對路徑以供零複製 FileResponse / 縮圖生成"""
         node_id, root_path, sub_prefix, _ = self._resolve_share_target(user, share_id, need_write=False)
@@ -2423,6 +2465,7 @@ class NasPortalService:
         w = max(100, min(400, int(width or 240)))
         thumb_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "nas_thumbs")
         os.makedirs(thumb_dir, exist_ok=True)
+        self._maybe_schedule_thumb_prune(thumb_dir)
 
         local_path = None
         if node_id == "local_master":

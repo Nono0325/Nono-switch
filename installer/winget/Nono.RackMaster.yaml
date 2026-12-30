@@ -1,0 +1,18 @@
+# Winget Package Manifest Template for microsoft/winget-pkgs
+# Replace <VERSION> and <SHA256_FROM_RELEASE> after pushing a GitHub Release tag (e.g. v13.0.0)
+PackageIdentifier: Nono.RackMaster
+PackageVersion: 13.0.0
+PackageLocale: zh-TW
+Publisher: Nono
+PublisherUrl: https://github.com/Nono0325/Nono-switch
+PackageName: Rack Master OS Installer
+PackageUrl: https://github.com/Nono0325/Nono-switch
+License: MIT
+ShortDescription: Local-first Edge AI, Cloud NAS & Heterogeneous Rack Controller Installer
+InstallerType: portable
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/Nono0325/Nono-switch/releases/latest/download/RackMaster-Installer.exe
+    InstallerSha256: <SHA256_FROM_RELEASE>
+ManifestType: singleton
+ManifestVersion: 1.6.0

@@ -19,6 +19,9 @@ export default defineConfig({
           if (id.includes('node_modules/vue') || id.includes('node_modules/@vue')) {
             return 'vendor-vue'
           }
+          if (id.includes('/i18n/locales/') || id.includes('\\i18n\\locales\\')) {
+            return 'i18n-locales'
+          }
         }
       }
     }
